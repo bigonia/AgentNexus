@@ -176,7 +176,8 @@ BusinessFlow {
 真机验收为零；`rgb.effect`/`audio.record` 类平台步骤按 R5 不闭环。
 
 **本期范围外**：Agent 接入（MCP 编辑工具 + 本地桥，R10）、`session` 多轮作用域（R7）、
-通用工作流引擎 / DAG / 并行分支（非目标）、平台内 AI 实现（R3）。
+通用工作流引擎 / DAG / 并行分支（非目标）、平台内 AI 实现（R3）、
+群组（应用）层与临时占用主屏（方向见 [业务模型](BUSINESS_MODEL.md) §10）。
 
 **已无待裁决项**：原 R11（按键语义处置）与 R12（scene 额度分配）随 [业务模型](BUSINESS_MODEL.md) 定稿关闭，
 见 §5 决策记录。
