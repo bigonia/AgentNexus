@@ -27,9 +27,10 @@ macOS / Linux：
 | 文档 | 作用 |
 | --- | --- |
 | [项目总览](docs/PROJECT_OVERVIEW.md) | 系统边界、模块和文档权威性约定。 |
-| [SDUI 文档入口](docs/sdui/README.md) | LCD_085 平台重构的四份权威文档与维护规则。 |
+| [SDUI 文档入口](docs/sdui/README.md) | LCD_085 活跃文档、终端素材与维护规则。 |
 | [平台重构指南](docs/sdui/PLATFORM_REFACTOR.md) | 目标架构、职责边界、工作流闭环与迁移顺序。 |
-| [端云契约](docs/sdui/TERMINAL_CONTRACT.md) | v2 协议基线与 T1–T16 终端确认项。 |
+| [端云契约](docs/sdui/TERMINAL_CONTRACT.md) | v2 协议基线与 C1–C4 / M1–M3 确认项。 |
+| [业务构建](docs/sdui/BUSINESS_BUILDING.md) | 工作流/业务流的模型对照、待裁决议题与决策记录。 |
 | [交付台账](docs/sdui/DELIVERY_CHECKLIST.md) | 已实现、待实现、阻塞项与真机验收矩阵。 |
 | [HTTP API](docs/API_REFERENCE.md) | API 分组、版本策略及 Swagger 使用方法。 |
 

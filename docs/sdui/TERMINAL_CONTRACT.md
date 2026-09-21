@@ -1,16 +1,22 @@
 # LCD_085 端云契约基线与开发前确认
 
 > 目的：先确定哪些信息已经有效、哪些材料存在冲突、还缺哪些输入。只有“必须裁决”项会阻塞正式开发。  
-> 基线日期：2026-09-20。
+> 基线日期：2026-09-20。**材料更新：2026-09-21**（见下）。
+
+> ⚠ **裁决记录（2026-09-21）**：已确认 [终端接入指南 `lcd085.v2`](terminal/README.md) 与
+> [模拟脚本](terminal/lcd085_platform_simulator.py) 为终端权威输入。据此 **C1、C2、C3 裁决为方案 B**，
+> **M1 视为已提供**；仅 **C4**（`audio.abort`）、**M2**（配置完整错误边界）、**M3**（生产认证）仍开放。
+> 平台的编译目标固定为 `business.scenes.replace` + 双 Schema 协商。
 
 ## 1. 信息来源与采用规则
 
 | 优先级 | 来源 | 用途 |
 | ---: | --- | --- |
-| 1 | `platform/lcd085_platform_simulator.py` | 可执行的线协议样例；明确报文名称、字段和 Binary 形态 |
-| 2 | 终端提供的《平台接入指南》归档稿 | 完整接入语义、能力边界和容量限制 |
-| 3 | 交互、系统边界、UI、协议设计文档 | 解释设计意图和职责边界 |
-| 4 | 当前 Java 平台实现 | 只说明平台现状，不反向定义终端协议 |
+| 1 | [terminal/lcd085_platform_simulator.py](terminal/lcd085_platform_simulator.py) | 可执行的线协议样例；明确报文名称、字段和 Binary 形态 |
+| 2 | [terminal/README.md](terminal/README.md)（《LCD_085 平台接入指南 lcd085.v2》） | 完整接入语义、能力边界和容量限制 |
+| 3 | [terminal/lcd085_dev_server.py](terminal/lcd085_dev_server.py) | 模拟平台的开发服务器，用于固件侧验证 |
+| 4 | 归档的交互、系统边界、UI、协议设计文档（`archive/2026-09-20-pre-consolidation/`） | 解释设计意图和职责边界 |
+| 5 | 当前 Java 平台实现 | 只说明平台现状，不反向定义终端协议 |
 
 采用原则：脚本已经明确且其他材料没有冲突的内容，直接作为开发契约，不再询问终端。材料互相冲突时只确认“最终以哪一种为准”。脚本没有模拟硬件效果不代表协议未定义，应列入真机验收而不是协议确认。
 
@@ -91,28 +97,42 @@ UTF-8(JSON，separators=(",", ":")，保留对象插入顺序)
 
 | ID | 冲突 | 方案 A | 方案 B | 建议 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| C1 | 协议版本 | 接入指南：`lcd085.v1`、单 `capability_hash` | 最新脚本：`lcd085.v2`、command/ui 双 hash | 以最新脚本 `lcd085.v2` 为准，并同步接入指南 | 待裁决 |
-| C2 | Schema 模型 | 接入指南：单个 `device.schema` Event | 最新脚本：command/ui 两份 Schema，经 begin + `0x31` chunks + end | 以脚本的双 Schema 分片流程为准 | 待裁决 |
-| C3 | 业务配置 | 设计/接入指南：`business.update {bindings}` | 最新脚本：`business.scenes.replace {scenes[]}`，显示用 `scene_id` 激活 | 以 scenes 模型为准；它能表达预装多场景和本地切换 | 待裁决 |
-| C4 | 音频异常结束 | 设计稿包含 `audio.abort(reason)` / `buffer_full` | 脚本能力列表和处理逻辑只有 `audio.start/stop` | 明确固件是否实现 abort；若未实现，平台以断流超时收敛 | 待裁决 |
+| C1 | 协议版本 | 接入指南：`lcd085.v1`、单 `capability_hash` | 最新脚本：`lcd085.v2`、command/ui 双 hash | 以最新脚本 `lcd085.v2` 为准，并同步接入指南 | **已裁决：方案 B**（2026-09-21） |
+| C2 | Schema 模型 | 接入指南：单个 `device.schema` Event | 最新脚本：command/ui 两份 Schema，经 begin + `0x31` chunks + end | 以脚本的双 Schema 分片流程为准 | **已裁决：方案 B**（2026-09-21） |
+| C3 | 业务配置 | 设计/接入指南：`business.update {bindings}` | 最新脚本：`business.scenes.replace {scenes[]}`，显示用 `scene_id` 激活 | 以 scenes 模型为准；它能表达预装多场景和本地切换 | **已裁决：方案 B**（2026-09-21） |
+| C4 | 音频异常结束 | 设计稿包含 `audio.abort(reason)` / `buffer_full` | 脚本能力列表和处理逻辑只有 `audio.start/stop` | 明确固件是否实现 abort；若未实现，平台以断流超时收敛 | 待终端确认（脚本无 `audio.abort`，倾向未支持） |
 
-裁决的最小回复可以只有四行：
+### 3.1 裁决依据（材料 vs 代码现状）
+
+| ID | 采纳取值 | 依据 | 代码现状（待改造） |
+| --- | --- | --- | --- |
+| C1 | `lcd085.v2` + command/ui **双 hash** | 指南 §3.1；脚本 `CAPABILITY_SCHEMA` / `UI_SCHEMA` 两份 hash | 单一 `capability.get`，无双 hash |
+| C2 | 双 Schema 分片：`device.schema.get` → `device.schema.begin` + Binary `0x31` 分片 + `device.schema.end` → `device.schemas.ready` → `device.ready` | 指南 §3.1–3.2；脚本分片处理 | 无协商流程，仅 `device.hello` + `capability.get` |
+| C3 | `business.scenes.replace{scenes[]}`，scene ≤8 / binding ≤16 / responses 1–4 | 指南 §5.1；脚本 requests 列表 | `business.update{configVersion, triggers[]}` |
+| C4 | 待定；按未支持设计（平台以断流超时收敛） | 脚本 `CAPABILITY_SCHEMA.requests` | 代码已实现 `audio.abort` |
+
+§4 的缺失信息同步收敛：
+
+- **M1**：**已提供**（指南 §6.2 给出 `width/height`、`bits_per_index`、`palette` RGB565、行序与位打包顺序、`max_frame_bytes`）；仅需真机验证颜色与方向。
+- **M2**：指南 §5.1 给出 scene/binding/response 数量上限与字段示例；**完整 JSON Schema 与错误边界仍需终端补充**。
+- **M3**：仍未提供，生产接入定版前必须补。
+
+仍需终端回复的最小集只有一项：
 
 ```text
-C1: v1 / v2
-C2: single-event / dual-schema-chunks
-C3: business.update / business.scenes.replace
 C4: audio.abort supported / unsupported
 ```
 
-若明确“以当前模拟脚本为唯一基线”，则 C1、C2、C3 自动选择方案 B，只剩 C4 需要回答。
+C1–C3 已按“以 v2 指南与模拟脚本为唯一基线”裁决，平台侧据此进入改造：
+文本面改用 `business.scenes.replace`、`display.section.set`、`device.schema.get`/`schemas.ready`；
+Binary 面改用单片类型字节；能力 hash 按终端的规范化规则复现。
 
 ## 4. 现有材料确实缺失的信息
 
 | ID | 缺失信息 | 为什么需要 | 是否阻塞 |
 | --- | --- | --- | --- |
-| M1 | `display.image.begin` / `display.canvas.open` 的完整 body 示例：palette 字段名、RGB565 字节序、索引行序和位打包顺序 | 平台必须生成终端可正确显示的像素数据 | 阻塞图片/Canvas；不阻塞连接、Section、交互和音频 |
-| M2 | `business.scenes.replace` 的完整 JSON Schema及上限：scene、binding、response 的字段和数量限制 | 当前只能从 Python 解析逻辑反推，缺少正式示例和错误边界 | 若 C3 选 scenes，则阻塞业务配置开发 |
+| M1 | `display.image.begin` / `display.canvas.open` 的完整 body 示例：palette 字段名、RGB565 字节序、索引行序和位打包顺序 | 平台必须生成终端可正确显示的像素数据 | **已提供**（指南 §6.2，2026-09-21） |
+| M2 | `business.scenes.replace` 的完整 JSON Schema及上限：scene、binding、response 的字段和数量限制 | 当前只能从 Python 解析逻辑反推，缺少正式示例和错误边界 | 部分提供：数量上限与字段示例已有；**错误边界与完整 Schema 待补** |
 | M3 | 生产设备认证方式：仅 `deviceId`、设备密钥、签名 token 或网关认证 | query 中的 MAC 不能独立证明设备身份 | 不阻塞本地联调，阻塞生产接入定版 |
 
 建议终端侧直接补充两个可执行 JSON/Binary 样例解决 M1/M2，不需要再写长篇设计说明。
@@ -130,9 +150,21 @@ C4: audio.abort supported / unsupported
 
 ## 6. 正式开发启动条件
 
-1. C1–C4 有结论；如果声明脚本为唯一基线，只需补 C4。
-2. C3 若选择 scenes，提供 M2；若选择 bindings，M2 自动关闭。
-3. 图片/Canvas 可后置时，M1 不阻塞第一阶段；生产部署前补 M3。
+1. ~~C1–C3 有结论~~ **已满足（2026-09-21，方案 B）**；仍需终端回答 C4。
+2. C3 已取 scenes；M2 的完整 Schema 与错误边界需在业务配置开发前补齐（可先按指南 §5.1 的上限实现并留校验扩展点）。
+3. M1 已满足；生产部署前补 M3。
 4. 将最终结论固化到模拟脚本并作为平台契约测试输入。
 
 达到以上条件后，不再增加泛化的“待终端确认”项。后续差异按契约缺陷或真机验收问题处理。
+
+## 7. 平台待改造清单（据 C1–C3 裁决）
+
+| 面 | 现状（代码） | 目标（v2 指南/脚本） |
+| --- | --- | --- |
+| 能力协商 | `device.hello` + `capability.get`，单 hash | `device.hello`（双 hash）→ `device.schema.get(kind)` → `begin`/`0x31` 分片/`end` → `device.schemas.ready` → `device.ready` |
+| 业务配置 | `business.update{configVersion, triggers[]}` | `business.scenes.replace{scenes[]}` |
+| 主视图 | `display.section` | `display.section.set`（可带 `scene_id`） |
+| Binary | 8 字节头（magic `0x414E` + version + dataType + length） | 单首字节类型 + payload |
+| 音频 | 已实现 `audio.abort` | 待 C4 决定保留或移除 |
+
+改造顺序与门禁见 [交付台账](DELIVERY_CHECKLIST.md)；业务构建侧的模型决策见 [业务构建](BUSINESS_BUILDING.md)。

@@ -3,14 +3,13 @@
 ## 文档约定
 
 - `docs/` 是权威来源；设计与实现说明变更时必须同步更新对应 Markdown。
-- LCD_085 重构相关文档统一放在 `docs/sdui/lcd085-refactor/<日期>/`：
-  - `01_`–`04_` 是终端侧设计专题（交互模型、系统边界、UI 模型、协议模型），由终端方向维护。
-  - `10_`–`12_` 是平台侧实施文档（升级方案、功能清单、设计问题与决策），**固定为三份，不再新增**。
-- 平台侧实施文档的分工：设计理由写 `10_`，逐条状态写 `11_`，缺口与裁决写 `12_`。不要把状态表复制到 `10_`。
-- 终端待确认项（T1–T16）**唯一维护位置是 `docs/sdui/terminal/TERMINAL_CONFIRMATIONS.md`**，其余文档只做引用。每项固定五段：问终端什么 / 对应缺口 / 平台当前假设（须从代码取证并附类名）/ 阻塞面 / 改动代价与确认回填位。新增措辞用"平台当前假设"而非"平台实现"——它是待核对的临时取值，不是已定稿行为。
-- 待确认项按**耦合**分批次确认，不按重要性：同批内任一项不一致会让整批无法联调。最小可联通集是连接层（握手 / hash / 帧头 / 错误名），这几项定完终端即可开工。
+- LCD_085 活跃文档固定为 5 份，均在 `docs/sdui/`：`README.md`（入口）、`PLATFORM_REFACTOR.md`（目标架构与迁移顺序）、`TERMINAL_CONTRACT.md`（端云契约，确认项编号 **C1–C4 / M1–M3**，2026-09-20 由 T1–T16 收敛）、`BUSINESS_BUILDING.md`（业务构建主线，D1–D8 待裁决 + §5 决策记录）、`DELIVERY_CHECKLIST.md`（交付台账）。新内容归入现有职责，不新增平行文档。
+- `docs/sdui/terminal/` 是**终端权威素材**（v2 接入指南 + 两个联调脚本），只读不改；`docs/sdui/proposals/` 是**未裁决设计输入**（`business-flow/` 七份），可以矛盾，不得被活跃文档当事实引用；`docs/sdui/archive/` 冻结历史（含 2026-09-20 前的 `lcd085-refactor/<日期>/`、`terminal/TERMINAL_CONFIRMATIONS.md`、`front/CLIENT_API.md`）。
+- 旧的 `docs/sdui/lcd085-refactor/*`、`docs/sdui/terminal/TERMINAL_CONFIRMATIONS.md`、`docs/sdui/front/CLIENT_API.md` 路径**已全部归档**，引用它们等于引用历史，需要恢复结论时先在活跃文档中重新核对代码与终端事实。
+- 待确认项按**耦合**分批次确认，不按重要性：同批内任一项不一致会让整批无法联调。最小可联通集是连接层（握手 / hash / 帧头 / 错误名）。
 - 判断某待确认项是"平台假设待核对"还是"缺输入"：若平台已有实现取值 → 待核对；若平台根本没实现（如五类 Section 字段、Canvas 上限、本地响应动作名全集）→ 缺输入，需终端提供定义，不能问成"你们是不是也这样"。
-- 设计文档未定义但必须实现的内容，一律在代码中标注 `// TODO(lcd085-refactor):` 并在 `12_DESIGN_NOTES.md` 登记缺口编号（G*）、自实现编号（S*）或未决问题（Q*）。
+- 设计文档未定义但必须实现的内容，一律在代码中标注 `// TODO(lcd085-refactor):`；缺口/决策的登记位置随文档体系变更：契约项进 `TERMINAL_CONTRACT.md`，业务构建项进 `BUSINESS_BUILDING.md`，进度与缺口摘要进 `DELIVERY_CHECKLIST.md`。
+- 文档体系最近一次整理：2026-09-21（`platform/` → `terminal/`，`platform/业务流程/` → `proposals/business-flow/`，新增 `BUSINESS_BUILDING.md`，修复提案内失效链接）。
 
 ## 代码约定
 
@@ -41,7 +40,7 @@
 
 ## 对外接口集
 
-- 契约文档 `docs/sdui/front/CLIENT_API.md` 是前端/管理端 HTTP 面的权威定义，按闭环组织：上线 → 能力核验 → 编排 → 部署 → 终端本地执行 → 交互上报 → 平台续接 → 观测。接口取舍判据只有一条：**它在闭环某一步上是否承担不可替代的职责**。
+- 契约文档 `docs/sdui/front/CLIENT_API.md`（**2026-09-20 已归档**至 `docs/sdui/archive/2026-09-20-pre-consolidation/front/CLIENT_API.md`）曾是前端/管理端 HTTP 面的权威定义，按闭环组织：上线 → 能力核验 → 编排 → 部署 → 终端本地执行 → 交互上报 → 平台续接 → 观测。接口取舍判据只有一条：**它在闭环某一步上是否承担不可替代的职责**。
 - 四条单一来源约束（改接口时必须守住）：在线态 = `DeviceConnectionRegistry`；能力 = v2 `CapabilitySchemaV2`（经 `CapabilityQueryService`）；校验器 = `BusinessConfigValidator`；出站路径 = `PlatformRequestService`（经 `PlatformRequestDispatcher` 供调试域）。出现第二份来源即视为回归。
 - 路径一律用 v2 词汇（`actions` / `triggers` / `view` / `requests` / `bindings`），**不复用旧协议词**（`commands` / `sections`）。路径里出现旧词，就一定有人往回接旧模型。
 - 能力的 `usableIn` 是前端必须尊重的分界线：只声明 `binding` 的动作平台发不出请求，接口如实返回 `unsupported`，不伪造下行。
@@ -61,6 +60,9 @@
 
 ## 待办主线
 
+- **2026-09-21 文档体系整理**：`docs/sdui/platform/` → `docs/sdui/terminal/`（终端权威素材：v2 接入指南 + 两个脚本），`platform/业务流程/` → `docs/sdui/proposals/business-flow/`（明确为未裁决设计输入），新增 `docs/sdui/BUSINESS_BUILDING.md`（业务构建主线，D1–D8 + §5 决策记录）；活跃文档固定 5 份。顺带修掉 `CLAUDE.md` 里已不存在的 `sdui/statemachine/` 与 `docs/sdui/STATE_MACHINE_ARCHITECTURE.md` 等引用。全库文档链接检查 0 断链。**未提交**。
+- **契约裁决（2026-09-21）**：确认 `docs/sdui/terminal/README.md`（lcd085.v2 指南）+ 模拟脚本为终端权威输入 → C1–C3 取方案 B（v2 双 hash / 双 Schema 分片 / `business.scenes.replace`），M1 已提供。代码改造清单见 `TERMINAL_CONTRACT.md` §7（能力协商、业务配置、`display.section.set`、单字节 Binary 头）。仍开放：C4（`audio.abort`，脚本未声明，倾向不支持）、M2（配置错误边界）、M3（生产认证）。
+- **业务构建已确认（2026-09-21）**：D2 值传递用 `@name` + `text/number/series/image/audio` 五契约 + 编译报错（转换器显式插入）；D3 部署即冻结版本、token 由 `(deploymentId, bindingIndex)` 派生并随重部署作废。**D1（编排形态：线性绑定数组 vs 保留节点图）与 §4.1（scene 设备全局性、按键语义 P1/P2/P3）用户要求后置**，待单独讨论；在此之前不要按任一种形态改代码。
 - **0.14.0 已完成**：闭环接口集（契约 `CLIENT_API.md` + 全部控制器改写 + `CapabilityQueryService` / `PlatformRequestDispatcher` / `DebugStreamHub`）、在线态单一来源落地。
 - **0.14.1 已完成**：撤销 Q10、修正引用图两处口径（释放量逐个推演、保留闭包）、纠正两处误标弃用。代码仅注释变更。
 - **0.14.2 已完成（T17 结项）**：切两条边解耦 `ui`/`v2` 与旧能力·事件模型，保留闭包 **39 → 22**。

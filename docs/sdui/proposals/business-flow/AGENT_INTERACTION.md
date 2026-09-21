@@ -4,8 +4,8 @@
 > **范围**：编写期接入与运行期接入（外部触发、外部能力调用）。
 > **关系**：业务模型（配置什么）见 [业务流模型](./BUSINESS_MODEL.md)；
 > 机器契约（能力/触发器/编辑 API）见 [能力与交互契约](./CONTRACTS.md)；
-> 终端协议见 [协议总览](../protocol/PROTOCOL.md) 与
-> [平台接入指南](../platform-integration/lcd085/README.md)。
+> 终端协议见 [协议总览](../../archive/2026-09-20-pre-consolidation/PROTOCOL.md) 与
+> [平台接入指南](../../terminal/README.md)。
 > 实施安排见 [实施计划](./IMPLEMENTATION_PLAN.md)。
 > **边界**：本文不定义实现细节，只定义交互面、契约与约定。
 

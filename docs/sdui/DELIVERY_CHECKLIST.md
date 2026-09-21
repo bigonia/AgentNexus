@@ -1,6 +1,12 @@
 # LCD_085 平台交付台账
 
 > 基线：2026-09-20 的代码盘点。`已实现` 只表示平台代码与聚焦测试存在；只有真实终端通过才可改为 `已验收`。
+>
+> ⚠ 本表基于 2026-09-20 17:13 的代码盘点，**未包含**同日 18:07 引入的 [lcd085.v2 接入指南](terminal/README.md)。
+> C1–C3 已于 2026-09-21 裁决为 v2 方案，代码改造清单见 [端云契约](TERMINAL_CONTRACT.md) §7；
+> 下表「能力域 / 业务配置 / 显示」三行的判断在改造完成后需整体回填。
+>
+> 业务构建侧的完整任务范围与顺序见 [业务构建](BUSINESS_BUILDING.md) §6；本表只负责状态回填与验收证据。
 
 ## 1. 总体状态
 
@@ -35,17 +41,19 @@
 | 工作流生成设备配置 | `WorkflowBusinessConfigAssembler`、`WorkflowActionMapper` | 内部编排可复用；输出需在 C3/M2 后适配 |
 | 交互回流和平台续接 | `NodeWorkflowRuntimeService`、`WorkflowPlatformStepExecutor` | token wire 已明确；动态节点策略属于平台产品决策 |
 | 管理 API 和调试闭环 | `sdui/controller/*`、`static/sdui-v2-console.html` | Controller 测试存在 |
-| 无真机平台模拟 | `docs/sdui/platform/lcd085_platform_simulator.py`、测试模拟设备 | 可用于协议回归，不能替代真机验收 |
+| 无真机平台模拟 | `docs/sdui/terminal/lcd085_platform_simulator.py`、测试模拟设备 | 可用于协议回归，不能替代真机验收 |
 
 ## 3. 待办清单
 
 ### P0：先冻结最小契约（正式开发门禁）
 
-- [ ] 裁决 C1：最终协议版本和 hello hash 字段。
-- [ ] 裁决 C2：最终 Schema 协商采用单 Event 还是双 Schema 分片。
-- [ ] 裁决 C3：业务配置采用 bindings 还是 scenes，并在选择 scenes 时补 M2。
+- [x] 裁决 C1：最终协议版本和 hello hash 字段。→ `lcd085.v2` + 双 hash（2026-09-21）
+- [x] 裁决 C2：最终 Schema 协商采用单 Event 还是双 Schema 分片。→ 双 Schema 分片（2026-09-21）
+- [x] 裁决 C3：业务配置采用 bindings 还是 scenes。→ `business.scenes.replace`（2026-09-21）
 - [ ] 裁决 C4：固件是否支持 `audio.abort(reason)`。
-- [ ] 把最终脚本作为契约测试输入；不再以当前 Java 临时模型验证自身。
+- [ ] 补 M2：向终端要 `business.scenes.replace` 的完整 Schema 与错误边界。
+- [x] 把最终脚本作为契约测试输入；不再以当前 Java 临时模型验证自身。→ 脚本已入库（`docs/sdui/terminal/`），待接入测试。
+- [ ] 按《端云契约》§7 改造平台：能力协商、业务配置、主视图名、Binary 帧头、音频。
 
 ### P1：完成分域联调
 

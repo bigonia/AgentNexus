@@ -46,7 +46,7 @@ Main class: `DbCrawlerV4Application.java` (legacy name from the project's origin
 | `ai` | (Auxiliary) Agent runtime, chat with SSE streaming, model registry, tool management, MCP connections, dynamic LLM provider registration |
 | `common` | Shared web config (CORS, GlobalContext ThreadLocal), ApiResponse wrapper, exception handling, JPA converters, FreeMarker config |
 | `drawthings` | AI image generation via local DrawThings (Stable Diffusion) server. Conditionally enabled (`drawthings.enabled=true`). Exposes `local:generateImage` as a Spring AI `@Tool`. |
-| `sdui` | **Server-Driven UI for IoT devices** — the project's main focus. WebSocket, binary protocol, section orchestration, device management, capability system, event system, state machine engine. |
+| `sdui` | **Server-Driven UI for IoT devices** — the project's main focus. WebSocket, binary protocol, section orchestration, device management, capability system, event system, node-workflow orchestration. |
 | `security` | JWT auth, RBAC (admin/editor/guest), stateless sessions |
 | `space` | Multi-tenant business space CRUD (`BusinessSpace` entity, `SpaceRepository`, `SpaceService`, `SpaceController`) |
 | `utils` | `MapUtil` (map flattening), `StringListConverter` (JPA `AttributeConverter`), `TemplateRenderService` (FreeMarker-based string template rendering) |
@@ -101,34 +101,17 @@ The SDUI (Server-Driven UI) system is the project's primary focus. It enables ES
 - `SectionTypeCatalog` — static registry of all 12 types with field definitions, interaction events, constraints, and compact-mode field filtering.
 - `SectionCapabilityAdapter` — adapts sections to device capabilities (RICH vs COMPACT render modes).
 
-### UI State Machine (`sdui/statemachine/`) — **Core Engine**
+### 业务编排 (`sdui/workflow/` + `sdui/v2/business/`)
 
-Replaces the old DAG-based workflow engine (fully removed — the `workflow/` package is empty; `StateMachineLegacyWorkflowCleanup` drops legacy tables at startup). Treats each "state" as a complete page of Section UI; transitions are triggered by device events, command lifecycle events, cron, or manual invocation.
+The platform currently expresses a "business" as a **node graph**: `NodeWorkflowDefinition` (slots + nodes + edges + uiTemplates). `NodeWorkflowEdge` carries only `from`/`to` with no condition field, and `NodeWorkflowSupport.executionPlan` topologically sorts the reachable subgraph into a **linear plan** — in practice a linear flow with a graph editor.
 
-**Four-layer architecture (see `docs/sdui/STATE_MACHINE_ARCHITECTURE.md`):**
+- Definitions and runtime: `NodeWorkflowService` / `NodeWorkflowManagementService` (CRUD, pre-flight), `NodeWorkflowDeploymentService` (deploy), `NodeWorkflowRuntimeService` (interaction hand-back), `NodeWorkflowRunContextService`.
+- Parameter binding: `NodeWorkflowParameterResolver` resolves `{"$ref": nodeId}`, with types declared in `NodeTypeRegistry` (hard-coded node output/param types in Java).
+- Compilation to devices: `WorkflowBusinessConfigAssembler` pushes down the static prefix per slot at deploy time, truncates at the first non-sinkable node, and freezes the rest as `platformSteps` in the deployment record; `WorkflowActionMapper` maps node types to v2 actions/messages.
+- Runtime hand-back: device `platform.interaction.report(token)` → the token's `contextRef` (`wf:<workflowId>:<triggerNodeId>`) → `WorkflowPlatformStepExecutor`.
+- Device-side config model lives in `sdui/v2/business/`: `BusinessConfig{configVersion, triggers[]}` (wire name `business.update`).
 
-| Layer | What | Key Entity |
-|-------|------|------------|
-| L1: Platform Type Registry | All section types, command schemas, event types pre-registered centrally | `SectionTypeCatalog`, `EventRegistry`, `CommandSchemaRegistry`, `CapabilityCatalog` |
-| L2: Flow Definition | Static blueprint: states + transitions + actions, using **slots** instead of device IDs | `StateMachine` (JPA entity, JSON columns for states/transitions) |
-| L3: Deployment Instance | Binds a definition to real device IDs, carries runtime state (`currentStateId`, `contextData`) | `StateMachineDeployment` (JPA entity) |
-| L4: Device Projection + Protocol Adapter | Auto-diffs section state, pushes scenes/patches to devices, dispatches commands | `StateMachineProjectionService`, `CommandDispatcher` |
-
-**Key design principles:**
-- **Section = state carrier**: Everything manifests as section data changes; commands are side effects.
-- **Slot abstraction**: Design with slots (e.g., `{{main_device}}`), deploy with concrete device ID mappings. One definition → many deployments.
-- **Authoritative state + auto diff**: Platform always holds complete section state; `StateMachineProjectionService` calculates scene vs. patch on each change.
-- **Terminal is stateless**: On reconnect, full state is restored from the platform.
-
-**Event bridges feeding the state machine:**
-- `StateMachineEventBridge` — listens to device input events (via `EventInputHandler.PayloadEventListener`) and routes them as state transitions.
-- `StateMachineCommandEventBridge` — listens to command lifecycle events (via `CommandResultStreamService.CommandResultListener`) and routes ACK/timeout/failure as transitions.
-- `CronTriggerScheduler` — `@Scheduled` (every 60s) scans deployed machines for `system:cron`-triggered transitions.
-
-**Controllers and services:**
-- `StateMachineController` — REST CRUD at `/api/v1/sdui/state-machines`, plus deploy/undeploy/manual trigger operations.
-- `StateMachineService` — core business logic: CRUD for definitions, deploy/undeploy, event handling, state machine execution coordination.
-- `StateMachineValidationService` — validates JSON definitions against `EventRegistry` and section type schemas.
+> This section describes **current implementation, not the target design**. The target business-construction model, its gap to the terminal's `lcd085.v2` (`business.scenes.replace`), and the confirmed decisions R1–R12 plus the implementation plan live in `docs/sdui/BUSINESS_BUILDING.md`.
 
 ### Capability System (`sdui/capability/`)
 
@@ -179,7 +162,7 @@ REST APIs under `/api/v1/sdui/` serving the frontend management console:
 
 ### DrawThings Image Generation
 
-Calls a local DrawThings (Stable Diffusion) server at `http://127.0.0.1:7860` by default via the Automatic1111-compatible `/sdapi/v1/txt2img` endpoint. See `docs/sdui/DRAWTHINGS_GRPC_INTEGRATION.md`.
+Calls a local DrawThings (Stable Diffusion) server at `http://127.0.0.1:7860` by default via the Automatic1111-compatible `/sdapi/v1/txt2img` endpoint.
 
 ## AI Agent Platform (`ai/`) — Auxiliary
 
@@ -206,14 +189,17 @@ When debugging frontend-reported issues:
 - The frontend sends requests with `Origin: http://localhost:8001` and `X-Space-Id` header for multi-tenant isolation
 - CORS is configured in `common/web/WebConfig.java` allowing all origins for `/api/**`
 - The `GlobalContextInterceptor` extracts `X-Space-Id` into the ThreadLocal context; missing header defaults to `"default"`
-- All SDUI REST endpoints are under `/api/v1/sdui/` (spread across `sdui/controller/` and `sdui/statemachine/StateMachineController`)
+- All SDUI REST endpoints are under `/api/v1/sdui/` (spread across `sdui/controller/` and `sdui/workflow/` controllers)
 - Use the curl commands from the frontend's actual requests (Origin + X-Space-Id + Authorization headers) to reproduce issues on the backend side
 
 ## Documentation
 
 - `docs/PROJECT_OVERVIEW.md` — current project overview (SDUI Terminal Platform focus)
-- `docs/sdui/README.md` — the only entry point for active SDUI documentation
+- `docs/sdui/README.md` — the only entry point for active SDUI documentation (5 active docs + material/history)
 - `docs/sdui/PLATFORM_REFACTOR.md` — target architecture, boundaries, and migration order
-- `docs/sdui/TERMINAL_CONTRACT.md` — v2 wire contract and terminal confirmations T1–T16
+- `docs/sdui/TERMINAL_CONTRACT.md` — v2 wire contract, conflicts C1–C4 and missing inputs M1–M3
+- `docs/sdui/BUSINESS_BUILDING.md` — business-construction (workflow/business-flow) model, confirmed decisions R1–R12, implementation plan (§6)
 - `docs/sdui/DELIVERY_CHECKLIST.md` — implementation status, remaining work, and acceptance gates
-- `docs/api/` — API reference docs for ai, datasource, document, file, security/space modules
+- `docs/sdui/terminal/` — terminal-authored v2 access guide and simulator scripts (wire facts, do not edit)
+- `docs/sdui/proposals/` — undecided design inputs (no contractual force)
+- `docs/API_REFERENCE.md` — HTTP API grouping and Swagger usage

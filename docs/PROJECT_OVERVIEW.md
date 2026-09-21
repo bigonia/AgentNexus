@@ -34,17 +34,20 @@ HTTP 客户端 ── REST / SSE ──> 管理与调试 API
 | 主题 | 权威来源 |
 | --- | --- |
 | HTTP 请求、响应与鉴权 | 运行中的 Swagger/OpenAPI，其次是 `*Controller`。 |
-| LCD_085 WebSocket 与二进制帧 | `sdui/v2/` 实现与 `sdui/TERMINAL_CONTRACT.md`；未确认项以 T 编号跟踪。 |
+| LCD_085 设备 wire（文本与二进制） | `docs/sdui/terminal/`（接入指南与模拟脚本）；平台现状见 `sdui/v2/`。 |
+| 平台待改造差距与确认项 | `docs/sdui/TERMINAL_CONTRACT.md`（C/M 编号）与 `docs/sdui/DELIVERY_CHECKLIST.md`。 |
+| 业务构建（工作流/业务流） | `docs/sdui/BUSINESS_BUILDING.md`（2026-09-21 定稿）：决策记录 R1–R12 与 §6 实施计划。 |
 | 设备能力 | 终端 `CapabilitySchemaV2`；旧 `sdui-event-catalog.yml` 仅在目录收敛前兼容。 |
 | Section Java 数据模型 | `SectionData`、`SectionDataCodec`。 |
-| 工作流执行语义 | `sdui/workflow/` 与 Node Workflow 文档。 |
+| 工作流执行语义 | `sdui/workflow/`（当前实现）。 |
 
-变更以上来源时，应在同一变更中更新 SDUI 四份活跃文档中的对应内容；设计尚未实现时写入交付台账，不再新增平行提案文档。不要在文档或示例中写入真实凭据。
+变更以上来源时，应在同一变更中更新 SDUI 五份活跃文档中的对应内容；设计尚未实现时写入交付台账或《业务构建》待裁决区，不再新增平行提案文档。不要在文档或示例中写入真实凭据。
 
 ## 文档导航
 
 - [SDUI 文档入口](sdui/README.md)
 - [平台重构指南](sdui/PLATFORM_REFACTOR.md)
 - [端云契约](sdui/TERMINAL_CONTRACT.md)
+- [业务构建](sdui/BUSINESS_BUILDING.md)
 - [交付台账](sdui/DELIVERY_CHECKLIST.md)
 - [HTTP API](API_REFERENCE.md)

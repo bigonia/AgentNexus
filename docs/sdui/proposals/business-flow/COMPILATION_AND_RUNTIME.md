@@ -2,7 +2,7 @@
 
 > **状态**：提案，待平台侧确认。
 > **关系**：模型见[业务流模型](./BUSINESS_MODEL.md)，契约见[能力与交互契约](./CONTRACTS.md)，
-> 终端协议见[协议总览](../protocol/PROTOCOL.md)。
+> 终端协议见[协议总览](../../archive/2026-09-20-pre-consolidation/PROTOCOL.md)。
 
 ## 1. 编译总览
 
@@ -67,7 +67,7 @@ business.trigger          （平台→终端触发本地规则）
 | `canvas` | `display.canvas.open` → Binary `0x22`… → `display.canvas.close` |
 
 所有模板字段上限沿用 UI Schema（见
-[平台接入指南](../platform-integration/lcd085/README.md#6-ui-主视图)）。
+[平台接入指南](../../terminal/README.md#6-ui-主视图)）。
 
 ## 4. 槽位绑定与转换器插入
 

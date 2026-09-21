@@ -2,7 +2,7 @@
 
 > **状态**：设计共识，**尚未实现**。用于沉淀"平台如何配置一个业务"的模型。
 > **范围**：终端之上的业务编排层。终端协议（连接、Schema、主视图、音频、二进制数据面）见
-> [协议总览](../protocol/PROTOCOL.md) 与 [平台接入指南](../platform-integration/lcd085/README.md)。
+> [协议总览](../../archive/2026-09-20-pre-consolidation/PROTOCOL.md) 与 [平台接入指南](../../terminal/README.md)。
 > **边界**：本文只定义模型与边界，不定义实现与 API。
 
 ## 1. 总览
@@ -53,7 +53,7 @@
 
 ## 5. 页面
 
-- 选择模板（终端支持的视图类型，见 [UI 模型](../protocol/UI_MODEL.md)）；
+- 选择模板（终端支持的视图类型，见 [UI 模型](../../archive/2026-09-20-pre-consolidation/lcd085-refactor/2026-09-18/03_UI_MODEL.md)）；
 - 槽位用占位符绑定源 / 转换器的输出；
 - 类型不匹配时提示，或按第 4 节插入转换器。
 

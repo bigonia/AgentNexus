@@ -1,7 +1,12 @@
 # 平台侧交付说明（LCD_085 业务流）
 
-> **状态**：设计交付，**尚未实现**。这是平台开发的入口文档，请按下方阅读顺序阅读。
-> **目标**：让平台侧据此开始实现"业务流平台"，无需再回头理解终端固件细节。
+> ⚠ **这是未裁决的设计提案，不是平台开发入口。** 本文集 2026-09-21 从终端侧设计讨论引入，
+> 描述"源 → 转换 → 页面 → 行为"的线性业务模型，与当前 `sdui/workflow/` 的节点图实现
+> **不一致**，也早于终端 `lcd085.v2` 的 `business.scenes.replace` 限制。它只作为讨论业务构建的
+> 素材保留，结论落点见 [docs/sdui/README.md](../../README.md) 与 [业务构建](../../BUSINESS_BUILDING.md)。
+> 文内旧路径链接已改为指向归档或终端素材。
+
+> **原作者标注状态**：设计交付，尚未实现。以下内容保持引入时原样，不作修改。
 
 ## 1. 目标与定位
 
@@ -43,8 +48,8 @@
 
 ## 4. 依赖与前提
 
-- **终端协议**：`lcd085.v2`，见 [协议总览](../protocol/PROTOCOL.md) 与
-  [平台接入指南](../platform-integration/lcd085/README.md)。Schema 协商、主视图、
+- **终端协议**：`lcd085.v2`，见 [协议总览](../../archive/2026-09-20-pre-consolidation/PROTOCOL.md) 与
+  [平台接入指南](../../terminal/README.md)。Schema 协商、主视图、
   音频、二进制数据面**均已定义**。
 - **设备连接**：WebSocket，URL 携带 `deviceId`；连接后 `device.hello` → Schema →
   `device.ready`。
