@@ -142,8 +142,8 @@ BusinessFlow {
 
 | 阶段 | 任务 | 产出 | 验收 | 依赖 |
 | --- | --- | --- | --- | --- |
-| **P0 契约冻结** | 确认 §5.1 能力边界口径 | 口径说明 | 需求方确认 | — |
-| | 冻结 wire 基线：`business.scenes.replace`、双 Schema 分片协商、单首字节 Binary | 《端云契约》更新 | 与 `terminal/lcd085_platform_simulator.py` 逐条一致 | — |
+| **P0 契约对齐（按 v2 改造）** | 确认 §5.1 能力边界口径 | 口径说明 | 需求方确认 | — |
+| | 按已裁决的 v2 契约改造代码：业务配置、主视图名、Binary 帧头、能力协商（清单见 [端云契约](TERMINAL_CONTRACT.md) §7） | 代码与契约一致 | 与 `terminal/lcd085_platform_simulator.py` 逐条对拍通过 | — |
 | | 把模拟脚本接成契约测试输入 | 契约测试骨架 | 脚本可直接作回归基线 | — |
 | **P1 模型与存储** | `BusinessFlow` 模型：`slots` + 有序 `bindings`（`trigger`/`steps`/`present`/`onError`） | 模型类 | 能表达跨设备绑定与有序步骤 | P0 |
 | | 校验器 | 校验结果（机器可读） | 引用可解析、契约可满足、scene 额度、trigger 全局唯一、菜单冲突五类错误可复现 | P1.1 |
@@ -172,8 +172,9 @@ BusinessFlow {
 
 **关键路径**：P0 → P1 → P2 → P3 → P4。P5 可与 P3/P4 并行；P6 卡在真机切换。
 
-**已知阻塞**：M2（`business.scenes.replace` 完整 Schema 与错误边界）待终端补齐；C4（`audio.abort`）待确认；
-真机验收为零；`rgb.effect`/`audio.record` 类平台步骤按 R5 不闭环。
+**已知阻塞（均有兜底，不阻塞开工）**：M2（`business.scenes.replace` 完整 Schema 与错误边界）待终端补齐——
+先按已知上限与字段示例实现并留校验扩展点；C4（`audio.abort`）待确认——平台以断流超时收敛；
+M3 仅阻塞生产接入；真机验收为零；`rgb.effect`/`audio.record` 类平台步骤按 R5 不闭环。
 
 **本期范围外**：Agent 接入（MCP 编辑工具 + 本地桥，R10）、`session` 多轮作用域（R7）、
 通用工作流引擎 / DAG / 并行分支（非目标）、平台内 AI 实现（R3）、
