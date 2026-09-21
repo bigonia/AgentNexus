@@ -25,7 +25,7 @@
 ## 当前结论
 
 - 终端素材已明确 Binary 形态、握手、请求/结果/事件判别、消息名与能力边界；这些无需重复确认。
-- **C1–C3 已裁决为 v2 方案**（2026-09-21）：`lcd085.v2` 双 hash、双 Schema 分片协商、`business.scenes.replace`；M1 已提供。仅 C4（`audio.abort`）、M2（配置错误边界）、M3（生产认证）仍开放。
+- **C1–C4 已全部裁决**（2026-09-21）：`lcd085.v2` 双 hash、双 Schema 分片协商、`business.scenes.replace`；C4 裁定终端**不支持** `audio.abort`。M1、M2 已提供，**仅 M3（生产认证）仍开放且只阻塞生产接入**。开发启动条件已全部满足。
 - 平台 v2 主体代码按**更早的终端设计稿**实现，与上述裁决目标不兼容（业务配置、主视图、能力协商、Binary 帧头）；改造清单见 [端云契约](TERMINAL_CONTRACT.md) §7。
 - “代码已实现”不等于“契约已对齐”或“端到端已交付”。[业务模型](BUSINESS_MODEL.md) 与 [业务构建](BUSINESS_BUILDING.md) 已于 2026-09-21 定稿（触发器 / UI / 规则 + 决策 R1–R12），实施按《业务构建》§6 推进；wire 改造仍按 [端云契约](TERMINAL_CONTRACT.md) §7 执行。
 - 旧协议和旧 Section 体系仍在代码中。真实设备完成 v2 回归前不得删除；确认切换后按 [交付台账](DELIVERY_CHECKLIST.md) 的清理门禁执行。

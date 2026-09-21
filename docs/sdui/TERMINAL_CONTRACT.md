@@ -4,9 +4,10 @@
 > 基线日期：2026-09-20。**材料更新：2026-09-21**（见下）。
 
 > ⚠ **裁决记录（2026-09-21）**：已确认 [终端接入指南 `lcd085.v2`](terminal/README.md) 与
-> [模拟脚本](terminal/lcd085_platform_simulator.py) 为终端权威输入。据此 **C1、C2、C3 裁决为方案 B**，
-> **M1 视为已提供**；仅 **C4**（`audio.abort`）、**M2**（配置完整错误边界）、**M3**（生产认证）仍开放。
-> 平台的编译目标固定为 `business.scenes.replace` + 双 Schema 协商。
+> [模拟脚本](terminal/lcd085_platform_simulator.py) 为终端权威输入。据此 **C1–C4 全部裁决**、
+> **M1、M2 已提供**；仅 **M3**（生产认证）仍开放，且只阻塞生产接入。
+> 平台的编译目标固定为 `business.scenes.replace` + 双 Schema 协商；**平台不再依赖 `audio.abort`**。
+> 开发启动条件（§6）已全部满足。
 
 ## 1. 信息来源与采用规则
 
@@ -31,6 +32,8 @@
 - 终端结果：`{ "id": "...", "ok": true, "error": "..." }`。
 - 终端事件：`{ "name": "...", "body": {} }`。
 - 同连接的请求 `id` 唯一；主动事件不能当作请求结果。
+- **信封非法（`id` 缺失或超长、`name` 非字符串）时终端直接丢弃、不返回任何 result**，平台侧只能按超时处理。
+  因此平台必须保证 `id`（1–63 字节）与 `name` 合法，并把"超时"视为可能是信封问题的信号。
 - 重连是新会话。平台替换旧连接，重建流生命周期，并重新投影期望业务状态和主视图。
 
 WebSocket 的具体 URL path 由平台部署决定，不属于终端 wire 协议；AgentNexus 计划使用 `/ws/sdui/v2`。
@@ -91,6 +94,53 @@ UTF-8(JSON，separators=(",", ":")，保留对象插入顺序)
 
 平台必须按终端实际发送的 Schema 原始规范化规则复现；不得继续使用平台自定义的字段排序或另一套 `CapabilitySchemaV2` 规范化算法。
 
+### 2.5 业务配置：`business.scenes.replace`（M2 完整结构，2026-09-21 终端提供）
+
+**信封**
+
+```jsonc
+{ "id": "req-1", "name": "business.scenes.replace", "body": { "scenes": [ /* scene */ ] } }
+```
+
+`id` 为 1–63 字节字符串；**信封非法时终端直接丢弃、不返回 result**（平台只能按超时处理，见 §2.1）。
+
+**body**
+
+```jsonc
+{ "scenes": [                     // ≤ 8 个
+  { "id": "dashboard",            // 1–31 字节，组内唯一
+    "bindings": [                 // ≤ 16 条，可为空
+      { "trigger": "button.pwr.short_press",   // 1–63 字节，需受支持，组内唯一
+        "responses": [            // 1–4 条
+          { "name": "audio.record.start" },
+          { "name": "platform.interaction.report", "body": { "token": "voice-started" } }
+        ] } ] } ] }
+```
+
+受支持的 trigger：`button.pwr|plus.{down|up|short_press|long_press}`、`platform.trigger.<token>`。
+受支持的 response（未列出即非法）：`audio.record.start|stop|toggle`（无 body）、`feedback.rgb.off`（无 body）、
+`feedback.rgb.set`（`r/g/b` 0–255、`brightness` 0–100，全部必填）、`platform.interaction.report`（`token` 1–95 字节）。
+
+**语义**
+
+- **全量原子替换**：先解析成新结构，成功后在锁内整体换入；任一处失败则保留旧配置。
+- `{"scenes":[]}` 合法，表示清空全部规则组。
+- 替换后 `active_scene = -1`：**必须再下发一次带 `scene_id` 的主视图，规则才生效**。
+- **按键释放门**：替换时若某按键正被按住，会被标记"需先释放"，避免旧按压立刻触发新规则。
+
+**错误边界**
+
+| error | 触发条件 |
+| --- | --- |
+| `not_ready` | 尚未 `device.ready` |
+| `resource_limit` | 为新配置分配内存失败 |
+| `invalid_config` | **所有**结构 / 上限 / 命名 / 重复 / 参数问题的统一错误码 |
+| `busy` | 执行锁或配置锁 100ms 内未取得 |
+
+> ⚠ **`invalid_config` 没有字段级细节**：平台与 AI 只能知道"配置非法"，不知道错在哪。
+> **因此平台必须在下发前完成全量本地校验**，终端错误码只作兜底信号、不用于定位；
+> "AI 通过结构化错误自愈"也只能建立在平台侧校验之上。若要更好的报错体验，需终端侧补细节。
+
 ## 3. 开发前必须裁决的冲突
 
 这里只保留会改变平台核心数据模型或 wire 协议的事项。
@@ -100,7 +150,7 @@ UTF-8(JSON，separators=(",", ":")，保留对象插入顺序)
 | C1 | 协议版本 | 接入指南：`lcd085.v1`、单 `capability_hash` | 最新脚本：`lcd085.v2`、command/ui 双 hash | 以最新脚本 `lcd085.v2` 为准，并同步接入指南 | **已裁决：方案 B**（2026-09-21） |
 | C2 | Schema 模型 | 接入指南：单个 `device.schema` Event | 最新脚本：command/ui 两份 Schema，经 begin + `0x31` chunks + end | 以脚本的双 Schema 分片流程为准 | **已裁决：方案 B**（2026-09-21） |
 | C3 | 业务配置 | 设计/接入指南：`business.update {bindings}` | 最新脚本：`business.scenes.replace {scenes[]}`，显示用 `scene_id` 激活 | 以 scenes 模型为准；它能表达预装多场景和本地切换 | **已裁决：方案 B**（2026-09-21） |
-| C4 | 音频异常结束 | 设计稿包含 `audio.abort(reason)` / `buffer_full` | 脚本能力列表和处理逻辑只有 `audio.start/stop` | 明确固件是否实现 abort；若未实现，平台以断流超时收敛 | 待终端确认（脚本无 `audio.abort`，倾向未支持） |
+| C4 | 音频异常结束 | 设计稿包含 `audio.abort(reason)` / `buffer_full` | 脚本能力列表和处理逻辑只有 `audio.start/stop` | 明确固件是否实现 abort；若未实现，平台以断流超时收敛 | **已裁决：方案 B（2026-09-21）**：终端**不支持** `audio.abort`；平台移除依赖，异常结束以断流超时（15s）收敛 |
 
 ### 3.1 裁决依据（材料 vs 代码现状）
 
@@ -109,7 +159,7 @@ UTF-8(JSON，separators=(",", ":")，保留对象插入顺序)
 | C1 | `lcd085.v2` + command/ui **双 hash** | 指南 §3.1；脚本 `CAPABILITY_SCHEMA` / `UI_SCHEMA` 两份 hash | 单一 `capability.get`，无双 hash |
 | C2 | 双 Schema 分片：`device.schema.get` → `device.schema.begin` + Binary `0x31` 分片 + `device.schema.end` → `device.schemas.ready` → `device.ready` | 指南 §3.1–3.2；脚本分片处理 | 无协商流程，仅 `device.hello` + `capability.get` |
 | C3 | `business.scenes.replace{scenes[]}`，scene ≤8 / binding ≤16 / responses 1–4 | 指南 §5.1；脚本 requests 列表 | `business.update{configVersion, triggers[]}` |
-| C4 | 待定；按未支持设计（平台以断流超时收敛） | 脚本 `CAPABILITY_SCHEMA.requests` | 代码已实现 `audio.abort` |
+| C4 | 不支持；平台以断流超时收敛 | 终端确认（2026-09-21） | 代码已实现 `audio.abort`——**待移除**（含 `V2Names`、`AudioCommandService.abortDownlink`、上行事件注册与测试模拟终端） |
 
 §4 的缺失信息同步收敛：
 
@@ -132,10 +182,11 @@ Binary 面改用单片类型字节；能力 hash 按终端的规范化规则复�
 | ID | 缺失信息 | 为什么需要 | 是否阻塞 |
 | --- | --- | --- | --- |
 | M1 | `display.image.begin` / `display.canvas.open` 的完整 body 示例：palette 字段名、RGB565 字节序、索引行序和位打包顺序 | 平台必须生成终端可正确显示的像素数据 | **已提供**（指南 §6.2，2026-09-21） |
-| M2 | `business.scenes.replace` 的完整 JSON Schema及上限：scene、binding、response 的字段和数量限制 | 当前只能从 Python 解析逻辑反推，缺少正式示例和错误边界 | 部分提供：数量上限与字段示例已有；**错误边界与完整 Schema 待补** |
+| M2 | `business.scenes.replace` 的完整 JSON Schema及上限：scene、binding、response 的字段和数量限制 | 当前只能从 Python 解析逻辑反推，缺少正式示例和错误边界 | **已提供**（2026-09-21）：完整结构、上限、语义与错误边界见 §2.5 |
 | M3 | 生产设备认证方式：仅 `deviceId`、设备密钥、签名 token 或网关认证 | query 中的 MAC 不能独立证明设备身份 | 不阻塞本地联调，阻塞生产接入定版 |
 
 建议终端侧直接补充两个可执行 JSON/Binary 样例解决 M1/M2，不需要再写长篇设计说明。
+（M1、M2 已于 2026-09-21 提供，本行仅作历史说明。）
 
 ## 5. 不再列为协议待确认的事项
 
@@ -147,24 +198,27 @@ Binary 面改用单片类型字节；能力 hash 按终端的规范化规则复�
 - 音频基础格式和方向：接入指南与脚本已明确。
 - 真机屏幕颜色、按键、RGB、I2S、扬声器效果：属于验收，不是协议问题。
 - 动态工作流节点是否生成临时绑定：属于平台产品和编排设计，不要求终端替平台决策。
+- 业务配置 `business.scenes.replace` 的结构、上限、语义与错误边界：终端已提供（§2.5）。
+- 音频异常结束：终端**不支持** `audio.abort`，平台按断流超时收敛（C4 已裁决）。
 
 ## 6. 正式开发启动条件
 
-1. ~~C1–C3 有结论~~ **已满足（2026-09-21，方案 B）**；仍需终端回答 C4。
-2. C3 已取 scenes；M2 的完整 Schema 与错误边界需在业务配置开发前补齐（可先按指南 §5.1 的上限实现并留校验扩展点）。
-3. M1 已满足；生产部署前补 M3。
-4. 将最终结论固化到模拟脚本并作为平台契约测试输入。
+1. ~~C1–C3 有结论~~、~~C4~~ **已满足（2026-09-21）**：C1–C3 取方案 B，C4 裁定终端**不支持** `audio.abort`。
+2. ~~M2 的完整 Schema 与错误边界~~ **已满足（2026-09-21）**：见 §2.5。
+3. ~~M1~~ **已满足**；M3 仍缺，但**只阻塞生产接入**，本地联调与开发不受影响。
+4. 待办：把最终结论固化到模拟脚本（含**移除 `audio.abort`**）并作为平台契约测试输入。
 
-达到以上条件后，不再增加泛化的“待终端确认”项。后续差异按契约缺陷或真机验收问题处理。
+**结论：正式开发启动条件已全部满足**，可以进入平台改造与业务构建实现。
+此后不再新增泛化的“待终端确认”项；后续差异按契约缺陷或真机验收问题处理。
 
-## 7. 平台待改造清单（据 C1–C3 裁决）
+## 7. 平台待改造清单（据 C1–C4 裁决）
 
 | 面 | 现状（代码） | 目标（v2 指南/脚本） |
 | --- | --- | --- |
 | 能力协商 | `device.hello` + `capability.get`，单 hash | `device.hello`（双 hash）→ `device.schema.get(kind)` → `begin`/`0x31` 分片/`end` → `device.schemas.ready` → `device.ready` |
-| 业务配置 | `business.update{configVersion, triggers[]}` | `business.scenes.replace{scenes[]}` |
+| 业务配置 | `business.update{configVersion, triggers[]}` | `business.scenes.replace{scenes[]}`（结构与错误边界见 §2.5）；因 `invalid_config` 无字段细节，**校验必须全部在平台侧完成** |
 | 主视图 | `display.section` | `display.section.set`（可带 `scene_id`） |
 | Binary | 8 字节头（magic `0x414E` + version + dataType + length） | 单首字节类型 + payload |
-| 音频 | 已实现 `audio.abort` | 待 C4 决定保留或移除 |
+| 音频 | 已实现 `audio.abort` | **移除对 `audio.abort` 的依赖**（C4：终端不支持）；异常结束以断流超时（15s）收敛 |
 
 改造顺序与门禁见 [交付台账](DELIVERY_CHECKLIST.md)；业务构建侧的模型决策见 [业务构建](BUSINESS_BUILDING.md)。
