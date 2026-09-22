@@ -105,7 +105,7 @@ BusinessFlow {
 - `menu_section` 原生占用 `button.plus.short_press`（切换选项）与 `button.pwr.short_press`（确认），
   菜单页的 scene 不得再绑定这两个 trigger；**该冲突会导致整份规则下发失败，必须在平台侧预检**。
 
-历史处置方案（P1 全局统一 / P2 平台决策 / P3 混合）**不再需要**，保留在 [业务模型](BUSINESS_MODEL.md) §9 的否定清单中备查。
+历史处置方案（P1 全局统一 / P2 平台决策 / P3 混合）**不再需要**，保留在 [业务模型](BUSINESS_MODEL.md) §12 的否定清单中备查。
 
 ## 5. 决策记录
 
@@ -181,7 +181,7 @@ C4 已裁决（终端不支持 `audio.abort`，平台移除依赖、以断流超
 
 **本期范围外**：Agent 接入（MCP 编辑工具 + 本地桥，R10）、`session` 多轮作用域（R7）、
 通用工作流引擎 / DAG / 并行分支（非目标）、平台内 AI 实现（R3）、
-群组（应用）层与临时占用主屏（方向见 [业务模型](BUSINESS_MODEL.md) §10）。
+群组（应用）层与临时占用主屏（方向见 [业务模型](BUSINESS_MODEL.md) §11）。
 
 **已无待裁决项**：原 R11（按键语义处置）与 R12（scene 额度分配）随 [业务模型](BUSINESS_MODEL.md) 定稿关闭，
 见 §5 决策记录。
