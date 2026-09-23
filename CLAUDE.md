@@ -203,3 +203,18 @@ When debugging frontend-reported issues:
 - `docs/sdui/terminal/` — terminal-authored v2 access guide and simulator scripts (wire facts, do not edit)
 - `docs/sdui/proposals/` — undecided design inputs (no contractual force)
 - `docs/API_REFERENCE.md` — HTTP API grouping and Swagger usage
+
+## 需求讨论方式（与需求方协作，务必遵守）
+
+SDUI 业务模型的讨论按以下方式推进。**新会话先读这一节，再读 `docs/sdui/`**——
+会话内的记忆不跨会话，只有仓库里的文档是长期记忆，所以结论必须落文档。
+
+1. **业务语言优先**：先说业务怎么用，再说配置怎么写；不主动引入实现细节（类、字段、线程、错误码）。
+2. **先骨架后展开**：一次只推进一步；先给结构和页面/交互形态，需求方点头再往下拆。
+3. **逐项接住**：需求方提出的每一点都编号回应，不合并、不遗漏、不挑着答。
+4. **不脑补**：没定下来的不写进文档；未实现的不描述成现状（标注"方向，非现状"）。
+5. **被否定的说法留档**：写进 `docs/sdui/BUSINESS_MODEL.md` §12，避免反复讨论同一件事。
+6. **每轮结论立即落文档并提交**：中文祈使句提交信息，如 `docs(sdui): ...`。
+7. **判断归属**：出现新东西先问"这是用户配的，还是平台功能"——**配置要薄，能兜底的都兜底**。
+8. **粒度以用户操作与交互为准**，不以模块或类为准；说清"在哪个区域、做什么、做完什么结果"。
+9. **协议事实以 `docs/sdui/terminal/` 为准**（只读，不修改）；涉及终端能力/限制先查证再回答。
