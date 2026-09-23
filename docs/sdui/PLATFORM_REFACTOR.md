@@ -37,7 +37,7 @@
 
 终端上报的 command/ui Schema 是设备能力事实。平台目录只能投影或解释该事实，不能用当前平台自定义的 `CapabilitySchemaV2` 反向要求终端改变格式。
 
-终端业务配置负责表达本地 Trigger → Response。最终采用单配置 `business.update` 还是多场景 `business.scenes.replace`，必须先完成契约 C3 裁决：
+终端业务配置负责表达本地 Trigger → Response。C3 已裁决为多场景 `business.scenes.replace{scenes[]}`（≤8 scene / ≤16 binding / 1–4 responses，见 [端云契约](TERMINAL_CONTRACT.md) §2.5、§7）：
 
 ```text
 trigger -> [有限、有序、不可编程的 response]
@@ -67,7 +67,10 @@ trigger -> [有限、有序、不可编程的 response]
 - 遇到第一个平台步骤后截断本地后缀，防止顺序倒置。
 - 只能由终端本地执行、平台又没有请求能力的动作返回 `terminal_action_required`，不得退化到旧协议遥控。
 
-> 平台内"业务"用什么模型表达（已定为有序 bindings + slots）、值怎么传、能力目录谁是单一来源、场景与主视图怎么组织，已于 2026-09-21 裁决，见 [业务构建](BUSINESS_BUILDING.md) §5 决策记录（R1–R12）与 §6 实施计划；本节只固定"下沉与续接"的边界。
+> 平台内"业务"用什么模型表达（已定为**环节**：触发器 + 屏幕 + 一条有序步骤列表，两个设备槽位）、
+> 值怎么传、能力目录谁是单一来源、场景与主视图怎么组织，已于 2026-09-21 裁决、2026-09-23 按
+> [业务模型](BUSINESS_MODEL.md) 对齐，见 [业务构建](BUSINESS_BUILDING.md) §3.1、§5 决策记录（R1–R27）与 §6 实施计划；
+> 本节只固定"下沉与续接"的边界。
 
 ## 3. 管理面边界
 

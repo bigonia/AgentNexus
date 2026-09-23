@@ -14,11 +14,11 @@
 | --- | --- | --- |
 | v2 协议内核 | 部分实现 | 请求生命周期和连接接管可复用；Binary 帧头与终端样例不兼容 |
 | 能力域 | 部分实现 | 缓存和准入思路可复用；Schema/hash/协商流程需按 C1/C2 重做 |
-| 业务配置 | 部分实现 | reset/trigger/token 思路可复用；配置 wire 模型受 C3 阻塞 |
+| 业务配置 | 部分实现 | reset/trigger/token 思路可复用；配置 wire 需按 C3 裁决改为 `business.scenes.replace` |
 | 显示 | 部分实现 | 三种视图和状态机已实现；Section 名称需改，图片编码缺 M1 |
 | 音频 | 部分实现 | 上下行状态机和 WAV 拆解已实现；真实链路与上行消费未完成 |
 | 系统命令 | 已实现 | 消息名称和 0–100 参数范围已有终端依据，待真机验收 |
-| 工作流 | 部分实现 | 配置生成、回流、平台步骤已落地；需在 C3 后改成最终 wire 模型 |
+| 工作流 | 部分实现 | 配置生成、回流、平台步骤已落地；模型需按《业务构建》§3.1 换成环节，wire 需按 C3 改造 |
 | 管理与调试 | 已实现 | v2 HTTP 闭环、SSE 和调试页已存在 |
 | 旧路径退出 | 延期清理 | 必须等真实终端验收和调用方迁移 |
 
@@ -33,13 +33,13 @@
 | 单连接接管与旧代次隔离 | `v2/session/DeviceConnectionRegistry` | 单元测试存在 |
 | 请求登记、完成、超时 | `v2/session/PendingRequestRegistry` | 单元测试存在 |
 | 能力 hash、缓存和同步 | `v2/capability/*`、`V2SessionBootstrapService` | 缓存可复用；hash 和同步 wire 与脚本不一致，受 C1/C2 阻塞 |
-| 业务配置校验和全量下发 | `v2/business/BusinessConfigService` | 内部能力可复用；`business.update` 与脚本 scenes 模型冲突，受 C3 阻塞 |
+| 业务配置校验和全量下发 | `v2/business/BusinessConfigService` | 内部能力可复用；`business.update` 与脚本 scenes 模型冲突，待按 C3 改造 |
 | 两类 token 分离 | `v2/business/InteractionTokenService` | 单元测试存在 |
 | Section/Image/Canvas | `v2/display/*` | Section wire 名称需对齐；图片/Canvas 待 M1 和真机验收 |
 | 音频生命周期与 PCM 处理 | `v2/audio/*`、`transport/sink/Audio*` | 基础格式已有依据；异常结束受 C4 阻塞，Binary codec 需改造 |
 | 系统命令与重连恢复 | `v2/system/SystemCommandService` | 聚焦测试存在，协议依据充分，待真机验收 |
-| 工作流生成设备配置 | `WorkflowBusinessConfigAssembler`、`WorkflowActionMapper` | 内部编排可复用；输出需在 C3/M2 后适配 |
-| 交互回流和平台续接 | `NodeWorkflowRuntimeService`、`WorkflowPlatformStepExecutor` | token wire 已明确；动态节点策略属于平台产品决策 |
+| 工作流生成设备配置 | `WorkflowBusinessConfigAssembler`、`WorkflowActionMapper` | 内部编排可复用；输出需按 C3 与 M0/M5 适配 |
+| 交互回流和平台续接 | `NodeWorkflowRuntimeService`、`WorkflowPlatformStepExecutor` | token wire 已明确；续接与跨设备编译见《业务构建》M5/M6 |
 | 管理 API 和调试闭环 | `sdui/controller/*`、`static/sdui-v2-console.html` | Controller 测试存在 |
 | 无真机平台模拟 | `docs/sdui/terminal/lcd085_platform_simulator.py`、测试模拟设备 | 可用于协议回归，不能替代真机验收 |
 
@@ -74,7 +74,7 @@
 - [ ] 续接（`platform.callback`）：用户配置单位是【触发器 → 执行】，可无限往下配；执行没做完时平台隐含**一次上报 + 一个隐藏触发器**，**用户不可见、不限次数**，留在当前环节并保留上下文；之后的设备侧执行靠运行期进入入口。
 - [ ] 补齐 action 的自然语言说明和参数速查，供前端和调试台使用。
 - [ ] 为 `AudioUplinkConsumer` 接入 v2 artifact/STT 消费链，结束 TODO。
-- [ ] 平台自行决定动态节点采用预置场景/绑定还是标记不支持，并约束工作流编辑器。
+- [ ] 动态节点处置按 R5/R6 落地：跨设备步骤（本机 ↔ 对端）保留，平台侧不可下沉动作在编译期显式拒绝（见《业务构建》M5）。
 - [ ] 对终端上报的 Canvas/音频上限做生成前预检，不依赖设备事后拒绝。
 - [ ] 处理配置版本回显与漂移可观测性；若终端不回显，明确替代证据。
 
@@ -92,7 +92,7 @@
 | --- | --- | --- |
 | 连接 | 新连接接管旧连接，旧消息不生效，未完成请求可观测结束 | 待真机 |
 | 能力 | hash 命中不重复上传；未命中上传并校验；非法 Schema 被拒绝 | 待真机 |
-| 配置 | update 原子生效；reset 只清业务态；重连恢复同一完整配置 | 待真机 |
+| 配置 | `business.scenes.replace` 原子生效；reset 只清业务态；重连恢复同一完整配置 | 待真机 |
 | 交互 | 实体输入执行本地序列；有效 token 续接工作流；无效 token 明确失败 | 待真机 |
 | 显示 | 三类视图互斥；图片颜色/方向正确；Canvas 超载只保留最新 | 待真机 |
 | 音频 | 上下行完整；并发被拒绝；abort/超时无泄漏；产物可消费 | 待实现 + 待真机 |
