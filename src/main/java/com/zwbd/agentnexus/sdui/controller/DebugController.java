@@ -828,7 +828,7 @@ public class DebugController {
         data.put("deviceId", deviceId);
         data.put("schemaSynced", schema != null);
         data.put("count", entries.size());
-        data.put("actions", entries.stream().map(this::contractEntryToMap).toList());
+        data.put("actions", entries.stream().map(entry -> contractEntryToMap(schema, entry)).toList());
         return ApiResponse.ok(data);
     }
 
@@ -839,7 +839,7 @@ public class DebugController {
             @RequestParam(required = false) String deviceId) {
         CapabilitySchemaV2 schema = deviceId == null ? null : capabilities.schemaOf(deviceId).orElse(null);
         return actionCatalog.entryOf(schema, action)
-                .map(entry -> ApiResponse.ok(contractEntryToMap(entry)))
+                .map(entry -> ApiResponse.ok(contractEntryToMap(schema, entry)))
                 .orElseGet(() -> ApiResponse.error(40400, "动作未登记: " + action));
     }
 
@@ -856,7 +856,7 @@ public class DebugController {
         return ApiResponse.ok(data);
     }
 
-    private Map<String, Object> contractEntryToMap(ContractEntry entry) {
+    private Map<String, Object> contractEntryToMap(CapabilitySchemaV2 schema, ContractEntry entry) {
         ActionContract contract = entry.contract();
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("action", contract.action());
@@ -872,6 +872,7 @@ public class DebugController {
         map.put("timeoutMs", contract.timeoutMs());
         map.put("errors", contract.errors());
         map.put("idempotent", contract.idempotent());
+        map.putAll(actionCatalog.documentation(schema, entry));
         return map;
     }
 

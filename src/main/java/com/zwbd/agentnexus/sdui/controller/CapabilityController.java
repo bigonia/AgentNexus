@@ -1,6 +1,7 @@
 package com.zwbd.agentnexus.sdui.controller;
 
 import com.zwbd.agentnexus.common.web.ApiResponse;
+import com.zwbd.agentnexus.sdui.orchestration.contract.ActionCatalogService;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilitySchemaV2;
 import lombok.RequiredArgsConstructor;
@@ -11,6 +12,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 
 /**
  * 能力查询 API。
@@ -29,6 +33,7 @@ import java.util.Optional;
 public class CapabilityController {
 
     private final CapabilityQueryService capabilities;
+    private final ActionCatalogService actionCatalog;
 
     /** 全平台能力概览：设备数、在线数、已完成能力同步的设备数、板型分布。 */
     @GetMapping("/catalog")
@@ -54,10 +59,22 @@ public class CapabilityController {
     /** 动作目录，含 {@code usableIn} 与参数约束。 */
     @GetMapping("/{deviceId}/actions")
     public ApiResponse<Map<String, Object>> actions(@PathVariable String deviceId) {
+        CapabilitySchemaV2 schema = capabilities.schemaOf(deviceId).orElse(null);
+        List<Map<String, Object>> actions = new ArrayList<>();
+        for (Map<String, Object> capabilityAction : capabilities.actions(deviceId)) {
+            Map<String, Object> action = new LinkedHashMap<>(capabilityAction);
+            String name = String.valueOf(action.get("name"));
+            actionCatalog.entryOf(schema, name).ifPresent(entry -> {
+                Map<String, Object> documentation = actionCatalog.documentation(schema, entry);
+                action.put("description", documentation.get("description"));
+                action.put("parameters", documentation.get("parameters"));
+            });
+            actions.add(action);
+        }
         return ApiResponse.ok(Map.of(
                 "deviceId", deviceId,
                 "online", capabilities.online(deviceId),
-                "actions", capabilities.actions(deviceId)));
+                "actions", actions));
     }
 
     /** 可配置触发源目录。 */

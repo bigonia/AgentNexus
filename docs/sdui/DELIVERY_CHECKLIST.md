@@ -88,7 +88,7 @@
 - [ ] 部署状态与屏幕归属：**逐台**记录部署状态（含"未生效（设备离线）"与手动重试）、批量部分成功显示台数不回滚；**谁最近被触发，屏幕就归谁**。
 - [ ] 执行记录表：六列（时间 / 设备 / 业务 / 环节 / 触发来源 / 结果与停在哪步），保留最近 N 条或 N 天。
 - [ ] 续接（`platform.callback`）：用户配置单位是【触发器 → 执行】，可无限往下配；执行没做完时平台隐含**一次上报 + 一个隐藏触发器**，**用户不可见、不限次数**，留在当前环节并保留上下文；之后的设备侧执行靠运行期进入入口。
-- [ ] 补齐 action 的自然语言说明和参数速查，供前端和调试台使用。
+- [x] 补齐 action 的自然语言说明和参数速查，供前端和调试台使用。2026-09-24：`/api/v1/sdui/debug/actions/catalog` 列表与单项响应、`/api/v1/sdui/capabilities/{deviceId}/actions` 新增 `description`、`parameters`；终端参数由设备 Schema 投影（含类型、必填、范围、枚举），`usableIn` 同时透出；平台 STT/TTS 参数由平台值契约生成。
 - [x] 为 `AudioUplinkConsumer` 接入 v2 artifact/STT 消费链，结束 TODO。→ `UplinkAudioCapture` 聚合上行 PCM，`AudioStreamService` 统一收敛显式停止、缓冲满与超时并在设备租户上下文归档 `audio/recording` artifact；`FlowRuntimeService` 在同次 `platform.interaction` 续接中按 `ai.stt.with.audio` 的缺失引用注入该录音。`AudioLifecycleEventSinkTest` 防止下行 `audio.stop` 误结算为上行录音；`AudioStreamServiceTest` 覆盖超时通知；全量测试 405/405。
 - [ ] 动态节点处置按 R5/R6 落地：跨设备步骤（本机 ↔ 对端）保留，平台侧不可下沉动作在编译期显式拒绝（见《业务构建》M5）。
 - [ ] 对终端上报的 Canvas/音频上限做生成前预检，不依赖设备事后拒绝。
@@ -239,7 +239,7 @@
 | --- | --- | --- | --- |
 | M8.1 | 装上 = 显示第一个界面并激活规则；卸下 = 设备默认页（与业务无关） | `已实现` | 2026-09-24：`DeploymentService` 下发 `business.scenes.replace` 后推初始界面（`ScenePlanCodec.initialUiOf`）并激活首个 scene（R16）。"设备默认页"是终端状态（与业务无关），平台侧不下发占位界面——无快照时不猜不造（`PrimaryViewPublisher` 既有语义），故卸下/无业务的默认页由终端自理，平台不伪造 |
 | M8.2 | 离线不下发 + 用户手动重试 + 逐台状态（不回滚） | `已实现` | 2026-09-24：`DeploymentService` 离线设备记 `skipped`（`device_offline`），不下发不排队（R17）；`updateDeviceStatus` 逐台记状态不回滚，并在规则确已下发时固化含 token 的 `appliedConfig`（即使随后初始界面下发失败也保留该事实）；重试 = 对同一 deploymentId 再次 `deploy`（已装设备重推幂等） |
-| M8.3 | 屏幕归属：谁最近被触发，屏幕就归谁 | `已实现` | 新增设备级持久记录 `ScreenOwnershipStore`：部署初始界面、有效设备交互、外部触发和续接运行都会写入业务 / 部署 / 环节 / 触发来源 / 时间；业务清理和调试手动换屏时清除。`GET /api/v1/sdui/debug/{deviceId}/view/state` 的 `screenOwnership` 独立于 Section 快照，切换到 Image / Canvas 时仍可查询。Hibernate `ddl-auto=update` 自动建表 `sdui_screen_ownership` |
+| M8.3 | 屏幕归属：谁最近被触发，屏幕就归谁 | `已实现` | 新增设备级持久记录 `ScreenOwnershipStore`：部署初始界面、有效设备交互、外部触发和续接运行都会写入业务 / 部署 / 环节 / 触发来源 / 时间；业务清理、设备解绑和调试手动换屏时清除。`GET /api/v1/sdui/debug/{deviceId}/view/state` 的 `screenOwnership` 独立于 Section 快照，切换到 Image / Canvas 时仍可查询。Hibernate `ddl-auto=update` 配置会在应用启动时创建 `sdui_screen_ownership` 表 |
 | M8.4 | 对端 = 部署时绑定（可留空做单设备） | `已实现` | 2026-09-24：`DeploymentFreezeService` 已按 R22 条件式绑定（声明对端才要求 `targetDeviceId`，否则允许留空）；`CompilationService` 镜像编译对端 |
 | M8.5 | 换版本 = 重新部署；凭证与地址一键导出 | `已实现` | 2026-09-24：`prepareForDeployment` 每次部署签发新 token（report token 带 `deploymentId`+`flowKey`），`retainOnly` 撤销旧 token（换版本即重部署）；`GET /deployments/{id}/credential` 导出 endpoint 模板 + 外部触发器名（凭据由 freeze 响应返回） |
 

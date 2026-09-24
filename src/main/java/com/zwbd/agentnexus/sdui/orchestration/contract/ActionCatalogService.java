@@ -127,6 +127,63 @@ public class ActionCatalogService implements ActionContractSource {
         return Optional.empty();
     }
 
+    /** 面向编辑器和调试台的动作说明；终端参数仍以设备 Schema 为唯一依据。 */
+    public Map<String, Object> documentation(CapabilitySchemaV2 schema, ContractEntry entry) {
+        Map<String, Object> documentation = new LinkedHashMap<>();
+        String action = entry.action();
+        documentation.put("description", descriptionOf(action));
+        CapabilitySchemaV2.ActionSpec spec = schema == null ? null : schema.action(action);
+        if (entry.source() == ContractSource.TERMINAL && spec != null) {
+            documentation.put("parameters", spec.params() == null ? List.of() : spec.params().stream()
+                    .map(param -> {
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("name", param.name());
+                        item.put("type", param.type());
+                        item.put("required", param.required());
+                        item.put("min", param.min());
+                        item.put("max", param.max());
+                        item.put("values", param.values());
+                        return item;
+                    }).toList());
+            documentation.put("usableIn", spec.usableIn() == null ? List.of() : spec.usableIn());
+        } else {
+            documentation.put("parameters", entry.contract().in().entrySet().stream()
+                    .map(input -> Map.<String, Object>of("name", input.getKey(),
+                            "type", input.getValue().id(), "required", true)).toList());
+        }
+        return documentation;
+    }
+
+    private String descriptionOf(String action) {
+        if (PlatformActionContracts.AI_STT.equals(action)) return "将音频输入转写为文本";
+        if (PlatformActionContracts.AI_TTS.equals(action)) return "将文本输入合成为音频";
+        return switch (action) {
+            case "audio.record.start" -> "开始录音";
+            case "audio.record.stop" -> "停止录音";
+            case "audio.record.toggle" -> "切换录音状态";
+            case "feedback.rgb.set" -> "设置 RGB 指示灯颜色与亮度";
+            case "feedback.rgb.off" -> "关闭 RGB 指示灯";
+            case "platform.interaction.report" -> "向平台报告交互令牌";
+            case "display.section.set" -> "设置屏幕分区内容";
+            case "display.image.begin" -> "开始接收图像显示数据";
+            case "display.image.end" -> "结束图像显示数据接收";
+            case "display.canvas.open" -> "打开画布显示";
+            case "display.canvas.close" -> "关闭画布显示";
+            case "audio.start" -> "开始播放音频";
+            case "audio.stop" -> "停止音频播放";
+            case "system.volume.set" -> "设置设备音量";
+            case "system.brightness.set" -> "设置设备亮度";
+            case "system.reboot" -> "重启设备";
+            case "system.provisioning.start" -> "启动设备配网";
+            case "device.schema.get" -> "请求设备能力 Schema";
+            case "device.schemas.ready" -> "通知设备能力 Schema 已就绪";
+            case "business.scenes.replace" -> "替换设备业务场景";
+            case "business.reset" -> "清除设备业务配置";
+            case "business.trigger" -> "触发设备业务流程";
+            default -> "设备声明的动作：" + action;
+        };
+    }
+
     /** 平台内置动作的完整契约（含 role/version/timeout/errors/idempotent）。 */
     private ActionContract platformContract(String action) {
         Map<String, ValueType> in = parametersOf(action);
