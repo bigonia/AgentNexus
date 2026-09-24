@@ -1,110 +1,58 @@
 package com.zwbd.agentnexus.sdui.v2.capability;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.zwbd.agentnexus.sdui.v2.sim.SimulatedLcd085Device;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * capability_hash：稳定性、字段顺序无关性、变化敏感性。
+ * Schema hash：终端定义的算法。
  *
- * <p>这些性质是 04_PROTOCOL_MODEL.md §4 缓存机制成立的前提：hash 必须只由内容决定。</p>
+ * <p>算法是**终端定义的**（接入指南 §3.1 / §3.2）：64 位小写 SHA-256，对终端发来的原始字节计算。
+ * 平台不再做 JSON 规范化——规范化后的字节与终端实际发送的不是同一串，用它当 hash 会导致每次连接
+ * 都判定缓存未命中，而现象是"缓存永远不生效"，不是报错。</p>
  */
 class CapabilityHashTest {
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
     @Test
-    @DisplayName("同一 Schema 多次计算结果相同，且为 16 位小写十六进制")
-    void isStable() {
-        String first = CapabilityHash.compute(SimulatedLcd085Device.SCHEMA, objectMapper);
-        String second = CapabilityHash.compute(SimulatedLcd085Device.SCHEMA, objectMapper);
+    @DisplayName("hash 为 64 位小写十六进制，与标准 SHA-256 一致")
+    void matchesStandardSha256() {
+        String hash = CapabilityHash.sha256Hex("abc");
 
-        assertEquals(first, second);
-        assertEquals(CapabilityHash.HASH_LENGTH, first.length());
-        assertTrue(first.matches("[0-9a-f]{16}"));
+        // 标准测试向量，用来锁住"没有引入任何平台自定义变换"
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hash);
+        assertEquals(CapabilityHash.HASH_LENGTH, hash.length());
     }
 
     @Test
-    @DisplayName("规范化时对象键排序，键顺序不同不改变结果")
-    void canonicalFormSortsObjectKeys() throws Exception {
-        JsonNode left = objectMapper.readTree("{\"b\":1,\"a\":2}");
-        JsonNode right = objectMapper.readTree("{\"a\":2,\"b\":1}");
+    @DisplayName("同一字节序列结果稳定，且只由字节决定")
+    void stableAndContentAddressed() {
+        byte[] raw = "{\"triggers\":[\"button.pwr.short_press\"]}".getBytes(StandardCharsets.UTF_8);
 
-        assertEquals(CapabilityHash.canonicalize(left), CapabilityHash.canonicalize(right));
-        assertEquals("{\"a\":2,\"b\":1}", CapabilityHash.canonicalize(left));
+        assertEquals(CapabilityHash.sha256Hex(raw), CapabilityHash.sha256Hex(raw));
+        // 键顺序不同的文本是不同字节，就是不同 hash —— 这正是"不做规范化"的含义
+        assertFalse(CapabilityHash.sha256Hex("{\"a\":1}").equals(CapabilityHash.sha256Hex("{\"a\": 1}")));
     }
 
     @Test
-    @DisplayName("规范化时剔除 null 字段")
-    void canonicalFormOmitsNullFields() {
-        String canonical = CapabilityHash.canonicalForm(
-                new CapabilitySchemaV2("2", "1", "B", null, null, null), objectMapper);
-
-        assertFalse(canonical.contains("triggers"));
-        assertFalse(canonical.contains("actions"));
-        assertTrue(canonical.contains("\"board\":\"B\""));
+    @DisplayName("空值处理为 null，不抛异常")
+    void nullSafe() {
+        assertNull(CapabilityHash.sha256Hex((byte[]) null));
+        assertNull(CapabilityHash.sha256Hex((String) null));
     }
 
     @Test
-    @DisplayName("任一动作的可用范围变化都会改变 hash")
-    void reactsToConstraintChange() {
-        String baseline = CapabilityHash.compute(SimulatedLcd085Device.SCHEMA, objectMapper);
-
-        CapabilitySchemaV2 changed = new CapabilitySchemaV2(
-                SimulatedLcd085Device.SCHEMA.protocolVersion(),
-                SimulatedLcd085Device.SCHEMA.schemaVersion(),
-                SimulatedLcd085Device.SCHEMA.board(),
-                SimulatedLcd085Device.SCHEMA.triggers(),
-                SimulatedLcd085Device.SCHEMA.actions().stream()
-                        .map(action -> action.name().equals("prompt.play")
-                                ? new CapabilitySchemaV2.ActionSpec(action.name(), action.params(),
-                                List.of("binding", "request"))
-                                : action)
-                        .toList(),
-                SimulatedLcd085Device.SCHEMA.surface());
-
-        assertNotEquals(baseline, CapabilityHash.compute(changed, objectMapper));
-    }
-
-    @Test
-    @DisplayName("数组顺序具有语义：参数顺序变化会改变 hash")
-    void arrayOrderMatters() {
-        CapabilitySchemaV2 left = new CapabilitySchemaV2("2", "1", "B", null,
-                List.of(new CapabilitySchemaV2.ActionSpec("a", List.of(
-                        new CapabilitySchemaV2.ParamSpec("x", "int", true, null, null, null),
-                        new CapabilitySchemaV2.ParamSpec("y", "int", true, null, null, null)
-                ), List.of("binding"))), null);
-        CapabilitySchemaV2 right = new CapabilitySchemaV2("2", "1", "B", null,
-                List.of(new CapabilitySchemaV2.ActionSpec("a", List.of(
-                        new CapabilitySchemaV2.ParamSpec("y", "int", true, null, null, null),
-                        new CapabilitySchemaV2.ParamSpec("x", "int", true, null, null, null)
-                ), List.of("binding"))), null);
-
-        assertNotEquals(CapabilityHash.compute(left, objectMapper), CapabilityHash.compute(right, objectMapper));
-    }
-
-    @Test
-    @DisplayName("null 与空列表语义不同：显式空绑定表会改变 hash")
-    void distinguishesNullFromEmptyList() {
-        CapabilitySchemaV2 withNull = new CapabilitySchemaV2("2", "1", "B", null, null, null);
-        CapabilitySchemaV2 withEmpty = new CapabilitySchemaV2("2", "1", "B", List.of(), null, null);
-
-        assertNotEquals(CapabilityHash.compute(withNull, objectMapper),
-                CapabilityHash.compute(withEmpty, objectMapper));
-    }
-
-    @Test
-    @DisplayName("null Schema 返回 null 而不是抛异常")
-    void handlesNullSchema() {
-        assertEquals(null, CapabilityHash.compute(null, objectMapper));
+    @DisplayName("形状校验只接受 64 位小写十六进制")
+    void wellFormedCheck() {
+        assertTrue(CapabilityHash.isWellFormed(CapabilityHash.sha256Hex("abc")));
+        assertFalse(CapabilityHash.isWellFormed(null));
+        assertFalse(CapabilityHash.isWellFormed("abc"));
+        assertFalse(CapabilityHash.isWellFormed("A".repeat(64)), "大写不接受");
+        assertFalse(CapabilityHash.isWellFormed("g".repeat(64)), "非十六进制字符不接受");
     }
 }

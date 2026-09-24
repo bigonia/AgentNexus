@@ -5,15 +5,15 @@ import java.util.*;
 /**
  * Shared page definition that holds a collection of sections under a layout.
  *
- * Replaces the three previously-duplicated page models:
+ * Consolidates the page representations used by the debug workspace and
+ * business UI resources:
  * <ul>
  *   <li>{@code DebugSectionWorkspaceService.WorkspacePage}</li>
- *   <li>{@code SectionOrchestrationService.PageState}</li>
- *   <li>Inline page handling in {@code SduiUiTemplateService}</li>
+ *   <li>business UI resource page definitions</li>
  * </ul>
  *
  * Sections are stored as raw {@code Map<String, Object>} fields so both the
- * debug workspace and template service can use this type without coupling to
+ * debug workspace and business UI resource handling can use this type without coupling to
  * {@link SectionDataCodec}. The codec is used at conversion boundaries
  * ({@link #toScene} / {@link #fromScene}).
  */
@@ -85,7 +85,7 @@ public record SectionPageDefinition(
 
     /**
      * Build a {@code SectionPageDefinition} from a raw definition map
-     * (as stored in template definitions or received from API requests).
+     * (as stored in business UI definitions or received from API requests).
      *
      * Expected keys: pageId, layout, autoScroll, autoScrollMs, sections[]
      * where each section has: sectionId, sectionType, fields{}
@@ -176,8 +176,8 @@ public record SectionPageDefinition(
      * and that its fields can be built into valid {@link SectionData}.
      * <p>
      * Device-specific capability checks (whether a given device supports the
-     * section types) should be done separately at the call site via
-     * {@link DeviceCapabilityProjection#sections(String)}.
+     * section types) should be done separately at the call site against the
+     * device's current v2 capability schema.
      *
      * @throws IllegalArgumentException if any section fails validation
      */

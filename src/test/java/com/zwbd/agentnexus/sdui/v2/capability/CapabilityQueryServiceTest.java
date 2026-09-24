@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zwbd.agentnexus.common.web.GlobalContext;
 import com.zwbd.agentnexus.sdui.model.SduiDevice;
 import com.zwbd.agentnexus.sdui.repo.SduiDeviceRepository;
+import com.zwbd.agentnexus.sdui.v2.V2TestSupport;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionRegistry;
 import com.zwbd.agentnexus.sdui.v2.sim.SimulatedLcd085Device;
 import org.junit.jupiter.api.AfterEach;
@@ -40,7 +41,7 @@ class CapabilityQueryServiceTest {
     @BeforeEach
     void setUp() {
         GlobalContext.set(GlobalContext.KEY_USER_ID, USER);
-        registry = new CapabilityRegistryV2(new ObjectMapper());
+        registry = new CapabilityRegistryV2(new InMemoryCapabilitySnapshotStore());
         connections = mock(DeviceConnectionRegistry.class);
         devices = mock(SduiDeviceRepository.class);
         service = new CapabilityQueryService(registry, connections, devices);
@@ -52,18 +53,18 @@ class CapabilityQueryServiceTest {
     }
 
     @Test
-    @DisplayName("摘要暴露同步状态、hash 与能力规模")
+    @DisplayName("摘要暴露协商进度、两份 Schema hash 与能力规模")
     void summaryExposesSyncState() {
         syncDevice("dev-a");
 
         Map<String, Object> summary = service.summary("dev-a");
 
-        assertEquals("SYNCED", summary.get("syncState"));
-        assertEquals(SimulatedLcd085Device.SCHEMA.board(), summary.get("board"));
+        assertEquals("READY", summary.get("syncState"), "只有 device.ready 之后才是 READY");
         assertEquals(true, summary.get("schemaSynced"));
         assertEquals(SimulatedLcd085Device.SCHEMA.actions().size(), summary.get("actionCount"));
         assertEquals(SimulatedLcd085Device.SCHEMA.triggers().size(), summary.get("triggerCount"));
-        assertNotNull(summary.get("capabilityHash"));
+        assertEquals(SimulatedLcd085Device.COMMAND_SCHEMA_HASH, summary.get("commandSchemaHash"));
+        assertEquals(SimulatedLcd085Device.UI_SCHEMA_HASH, summary.get("uiSchemaHash"));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> surface = (Map<String, Object>) summary.get("surface");
@@ -72,11 +73,22 @@ class CapabilityQueryServiceTest {
     }
 
     @Test
+    @DisplayName("板型目前不可知：终端 Schema 不声明机型，设备表也没有板型列")
+    void boardIsUnavailableUntilTerminalDeclaresIt() {
+        syncDevice("dev-a");
+
+        // 这是已登记的缺口，不是实现遗漏：能力 Schema 描述"能做什么"，不描述"是什么机型"。
+        // 断言成"返回空"是为了让缺口保持可见——若哪天它悄悄有值了，这条用例会提醒回来更新契约。
+        assertTrue(service.boardOf("dev-a").isEmpty());
+        assertNull(service.summary("dev-a").get("board"));
+    }
+
+    @Test
     @DisplayName("未同步设备的摘要不谎报能力")
     void unsyncedDeviceHasNoCapabilities() {
         Map<String, Object> summary = service.summary("dev-x");
 
-        assertEquals("PENDING", summary.get("syncState"));
+        assertEquals("HELLO_PENDING", summary.get("syncState"));
         assertEquals(false, summary.get("schemaSynced"));
         assertNull(summary.get("board"));
         assertEquals(0, summary.get("actionCount"));
@@ -93,7 +105,7 @@ class CapabilityQueryServiceTest {
 
         List<Map<String, Object>> actions = service.actions("dev-a");
 
-        Map<String, Object> rgb = find(actions, "rgb.effect.set");
+        Map<String, Object> rgb = find(actions, "feedback.rgb.set");
         assertEquals(false, rgb.get("usableInRequest"));
         assertEquals(true, rgb.get("usableInBinding"));
 
@@ -101,13 +113,10 @@ class CapabilityQueryServiceTest {
         assertEquals(true, reboot.get("usableInRequest"));
         assertEquals(false, reboot.get("usableInBinding"));
 
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> params = (List<Map<String, Object>>) find(actions, "rgb.effect.set").get("params");
-        Map<String, Object> red = params.stream()
-                .filter(p -> "r".equals(p.get("name"))).findFirst().orElseThrow();
-        assertEquals(0, red.get("min"));
-        assertEquals(255, red.get("max"));
-        assertEquals(true, red.get("required"));
+        // 终端 Schema 只声明动作名清单，不声明参数取值域；投影不编造参数约束，
+        // 参数级校验属于平台能力契约（M7）。
+        assertTrue(service.actions("dev-a").stream()
+                .allMatch(action -> ((List<?>) action.get("params")).isEmpty()));
     }
 
     @Test
@@ -129,14 +138,12 @@ class CapabilityQueryServiceTest {
 
         Map<String, Object> sync = service.sync("dev-a");
 
-        assertEquals("SYNCED", sync.get("state"));
-        assertEquals(true, sync.get("hashKnown"));
-        assertEquals(false, sync.get("needsSchemaUpload"));
+        assertEquals("READY", sync.get("state"));
         assertEquals(true, sync.get("businessAllowed"));
     }
 
     @Test
-    @DisplayName("板型是设备聚合：按板型分组，未同步设备单独计数")
+    @DisplayName("设备按板型聚合；板型不可知时归入未归类桶而不是被丢弃")
     void boardsAggregateDevices() {
         syncDevice("dev-a");
         SduiDevice unsynced = device("dev-b");
@@ -145,16 +152,12 @@ class CapabilityQueryServiceTest {
 
         List<Map<String, Object>> boards = service.boards();
 
-        Map<String, Object> lcd085 = boards.stream()
-                .filter(b -> SimulatedLcd085Device.SCHEMA.board().equals(b.get("board")))
-                .findFirst().orElseThrow();
-        assertEquals(1, lcd085.get("deviceCount"));
-        assertEquals(1, lcd085.get("onlineCount"));
-
+        // 两台设备都进"未归类"：一台是没有板型信息，另一台还没同步。
         Map<String, Object> unclassified = boards.stream()
                 .filter(b -> b.get("board") == null)
                 .findFirst().orElseThrow();
-        assertEquals(1, unclassified.get("deviceCount"));
+        assertEquals(2, unclassified.get("deviceCount"));
+        assertEquals(1, unclassified.get("onlineCount"));
         assertNotNull(unclassified.get("label"));
     }
 
@@ -166,8 +169,8 @@ class CapabilityQueryServiceTest {
         when(devices.findByOwnerUserId(USER)).thenReturn(List.of(device("dev-a"), device("dev-b")));
         when(connections.isOnline("dev-b")).thenReturn(true);
 
-        assertEquals(Optional.of("dev-b"),
-                service.representativeDevice(SimulatedLcd085Device.SCHEMA.board()));
+        // 板型不可知，因此按"未归类"这个桶来选代表设备（board 传 null 表示不限板型）
+        assertEquals(Optional.of("dev-b"), service.representativeDevice(null));
     }
 
     @Test
@@ -205,10 +208,14 @@ class CapabilityQueryServiceTest {
 
     // ── 辅助 ───────────────────────────────────────────────────────────────
 
-    /** 把模拟固件的 Schema 入缓存并让设备以该 hash 完成握手，效果等价于一次成功的能力同步。 */
+    /**
+     * 让设备完成一次真实的能力协商（hello → 两份 Schema → ready）。
+     *
+     * <p>走真实路径而不是直接塞缓存：{@code schemaFor} 的可用性判定读的是协商进度，
+     * 绕过它会让"未 ready 却查得到能力"这类问题测不出来。</p>
+     */
     private void syncDevice(String deviceId) {
-        String hash = registry.cache(SimulatedLcd085Device.SCHEMA);
-        registry.onHandshake(deviceId, hash);
+        V2TestSupport.bootstrapCapability(registry, deviceId);
     }
 
     private static SduiDevice device(String deviceId) {

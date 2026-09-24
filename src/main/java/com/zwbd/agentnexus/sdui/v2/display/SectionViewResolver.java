@@ -13,7 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 把平台侧的富 UI 产物收敛为 v2 主视图的<b>单个完整 Section</b>。
@@ -45,15 +44,25 @@ public class SectionViewResolver {
     private final SectionDataCodec sectionDataCodec;
 
     /**
-     * 平台侧维护的"当前主视图 Section"。
+     * 平台侧维护的"当前主视图"的存放处。
      *
-     * <p>v2 没有 Patch，补丁必须在平台侧合成为完整 Section 再下发。这份快照既是合成的基底，
-     * 也是"平台最后下发了什么"的真值。设备断开或业务清理时应丢弃，见 {@link #forget}。</p>
+     * <p>两份信息缺一不可：{@code section} 是 Patch 合成的基底，也是"平台最后下发了什么"的真值；
+     * {@code sceneId} 是这块界面上正在生效的规则组。</p>
+     *
+     * <p>为什么必须把 {@code sceneId} 一起记住：终端的规则组<b>不能单独激活</b>，只能随一次视图下发
+     * 原子生效（指南 §5.2），而 {@code business.scenes.replace} 每次都会取消当前激活组（§5.1）。
+     * 因此"替换规则后重推视图"必须用<b>同一个</b> {@code scene_id}——不记就只剩"猜一个"这条路。
+     * 「沿用当前界面 + 换规则组」这条语义（BUSINESS_MODEL §8）也只有靠它才成立。</p>
+     *
+     * <p>为什么不再自己持一个 {@code Map}：那是"第二份来源"。重启后内存为空、库里还在，
+     * 两个答案必然分叉，而分叉的代价是"界面还在、按键却不响应"。唯一真值放在
+     * {@link PrimaryViewStore}，本类只做收敛与规则。</p>
      */
-    private final Map<String, Map<String, Object>> currentByDevice = new ConcurrentHashMap<>();
+    private final PrimaryViewStore store;
 
-    public SectionViewResolver(SectionDataCodec sectionDataCodec) {
+    public SectionViewResolver(SectionDataCodec sectionDataCodec, PrimaryViewStore store) {
         this.sectionDataCodec = sectionDataCodec;
+        this.store = store;
     }
 
     // ── 主视图收敛：Scene → 单 Section ──────────────────────────────────────
@@ -138,11 +147,12 @@ public class SectionViewResolver {
     }
 
     private Optional<Map<String, Object>> applyPatchEntries(String deviceId, List<Map<String, Object>> entries) {
-        Map<String, Object> current = currentByDevice.get(deviceId);
-        if (current == null) {
+        Optional<Map<String, Object>> existing = current(deviceId);
+        if (existing.isEmpty()) {
             log.debug("无当前主视图快照，无法在平台侧合成 Patch: device={}", deviceId);
             return Optional.empty();
         }
+        Map<String, Object> current = existing.get();
 
         Map<String, Object> merged = new LinkedHashMap<>(current);
         for (Map<String, Object> entry : entries) {
@@ -176,20 +186,56 @@ public class SectionViewResolver {
 
     // ── 当前主视图快照 ──────────────────────────────────────────────────────
 
-    /** 记住设备当前主视图。下发成功后调用，作为后续 Patch 合成的基底。 */
+    /**
+     * 只更新主视图内容，不改动规则组归属。
+     *
+     * <p>用于"界面没换、只有字段变了"的下发：Patch 合成后的完整 Section、模板变量更新、模板预览。
+     * 这些路径下若把 {@code scene_id} 丢掉，终端会认为新视图没有携带激活组，从而<b>静默卸载</b>当前
+     * 规则——界面还在，按键却不再响应。</p>
+     */
     public void remember(String deviceId, Map<String, Object> section) {
+        remember(deviceId, section, currentSceneId(deviceId).orElse(null));
+    }
+
+    /**
+     * 记住设备当前主视图，并记录这块界面上生效的规则组。
+     *
+     * @param sceneId 本次下发携带的 {@code scene_id}；{@code null} 表示视图生效但不激活规则组
+     *                （指南 §5.2）。此时连同旧的归属一起清掉——终端的事实就是"没有激活组"。
+     */
+    public void remember(String deviceId, Map<String, Object> section, String sceneId) {
         if (deviceId == null) {
             return;
         }
         if (section == null || section.isEmpty()) {
-            currentByDevice.remove(deviceId);
+            store.delete(deviceId);
             return;
         }
-        currentByDevice.put(deviceId, normalize(section));
+        store.save(deviceId, normalize(section), blankToNull(sceneId));
     }
 
+    /**
+     * 当前主视图快照（内容 + 生效的规则组），一次读全。
+     *
+     * <p>两个字段是同一行数据，分开读会多一次查询，也容易出现"读内容成功、读规则组失败"的瞬时错位。
+     * 调试域用它回答"平台认为屏幕上现在是什么"，M1 的验收正是靠它证明快照跨重启还在。</p>
+     */
+    public Optional<PrimaryViewStore.Snapshot> snapshot(String deviceId) {
+        return deviceId == null ? Optional.empty() : store.find(deviceId);
+    }
+
+    /** 当前主视图 Section；无快照时为空。 */
     public Optional<Map<String, Object>> current(String deviceId) {
-        return Optional.ofNullable(currentByDevice.get(deviceId));
+        return snapshot(deviceId).map(PrimaryViewStore.Snapshot::section);
+    }
+
+    /**
+     * 当前主视图上生效的规则组 id；无快照或未绑定规则组时为空。
+     *
+     * <p>这是"重推视图时该带哪个 {@code scene_id}"的唯一依据，见 {@link #store}。</p>
+     */
+    public Optional<String> currentSceneId(String deviceId) {
+        return snapshot(deviceId).map(PrimaryViewStore.Snapshot::sceneId).filter(sceneId -> sceneId != null);
     }
 
     /**
@@ -200,7 +246,7 @@ public class SectionViewResolver {
      */
     public void forget(String deviceId) {
         if (deviceId != null) {
-            currentByDevice.remove(deviceId);
+            store.delete(deviceId);
         }
     }
 
@@ -266,5 +312,10 @@ public class SectionViewResolver {
 
     private static String string(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    /** {@code scene_id} 为空串与没带是同一件事：都不激活规则组（指南 §5.2）。 */
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 }

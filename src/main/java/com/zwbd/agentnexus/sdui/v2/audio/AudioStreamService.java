@@ -50,10 +50,12 @@ public class AudioStreamService {
     }
 
     private final V2ProtocolProperties properties;
+    private final List<AudioStreamLifecycleListener> lifecycleListeners;
     private final Map<String, StreamState> streams = new ConcurrentHashMap<>();
 
-    public AudioStreamService(V2ProtocolProperties properties) {
+    public AudioStreamService(V2ProtocolProperties properties, List<AudioStreamLifecycleListener> lifecycleListeners) {
         this.properties = properties;
+        this.lifecycleListeners = List.copyOf(lifecycleListeners);
     }
 
     public Direction directionOf(String deviceId) {
@@ -102,10 +104,12 @@ public class AudioStreamService {
         if (current == null || !current.isActive()) {
             return OperationResult.failure(ProtocolErrors.NO_ACTIVE_STREAM);
         }
-        streams.put(deviceId, new StreamState(current.direction(), State.IDLE,
-                current.startedAt(), now(), current.bytesReceived(), "stopped"));
+        StreamState ended = new StreamState(current.direction(), State.IDLE,
+                current.startedAt(), now(), current.bytesReceived(), "stopped");
+        streams.put(deviceId, ended);
         log.info("音频流正常结束: device={}, direction={}, bytes={}",
                 deviceId, current.direction(), current.bytesReceived());
+        notifyEnded(deviceId, ended);
         return OperationResult.success();
     }
 
@@ -115,10 +119,12 @@ public class AudioStreamService {
         if (current == null || !current.isActive()) {
             return OperationResult.failure(ProtocolErrors.NO_ACTIVE_STREAM);
         }
-        streams.put(deviceId, new StreamState(current.direction(), State.ABNORMAL,
-                current.startedAt(), now(), current.bytesReceived(), reason));
+        StreamState ended = new StreamState(current.direction(), State.ABNORMAL,
+                current.startedAt(), now(), current.bytesReceived(), reason);
+        streams.put(deviceId, ended);
         log.warn("音频流异常终止: device={}, direction={}, reason={}, receivedBytes={}",
                 deviceId, current.direction(), reason, current.bytesReceived());
+        notifyEnded(deviceId, ended);
         return OperationResult.success();
     }
 
@@ -175,6 +181,7 @@ public class AudioStreamService {
         if (removed != null) {
             ended.add(removed.direction().name().toLowerCase());
         }
+        lifecycleListeners.forEach(listener -> listener.onStreamDiscarded(deviceId));
         return ended;
     }
 
@@ -184,5 +191,9 @@ public class AudioStreamService {
 
     protected long now() {
         return System.currentTimeMillis();
+    }
+
+    private void notifyEnded(String deviceId, StreamState state) {
+        lifecycleListeners.forEach(listener -> listener.onStreamEnded(deviceId, state));
     }
 }

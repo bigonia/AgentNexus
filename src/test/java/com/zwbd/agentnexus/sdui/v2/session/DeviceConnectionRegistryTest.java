@@ -101,15 +101,15 @@ class DeviceConnectionRegistryTest {
     }
 
     @Test
-    @DisplayName("能力同步状态保存在连接对象上")
-    void tracksCapabilitySyncFlag() {
+    @DisplayName("连接对象持有两份 Schema hash，且不镜像协商进度")
+    void keepsDeclaredSchemaHashes() {
         DeviceConnection connection = registry.attach("dev-1", V2TestSupport.openSession("s-1"),
-                V2TestSupport.handshake("dev-1", "hash-a"));
+                V2TestSupport.handshake("dev-1", "cmd-hash", "ui-hash"));
 
-        assertFalse(connection.isCapabilitySynced());
-        connection.markCapabilitySynced();
-        assertTrue(connection.isCapabilitySynced());
-        assertEquals("hash-a", connection.capabilityHash());
+        // 协商进度归 CapabilityRegistryV2，连接对象只存"终端声明了什么"。
+        // 曾经这里还有一个 capabilitySynced 开关，等于把同一事实存在两处——两处必然漂移。
+        assertEquals("cmd-hash", connection.commandSchemaHash());
+        assertEquals("ui-hash", connection.uiSchemaHash());
     }
 
     @Test

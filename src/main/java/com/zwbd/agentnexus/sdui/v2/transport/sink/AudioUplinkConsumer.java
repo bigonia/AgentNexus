@@ -3,15 +3,15 @@ package com.zwbd.agentnexus.sdui.v2.transport.sink;
 /**
  * 上行音频数据的下游消费点。
  *
- * <p>v2 音频通道只负责协议与生命周期（{@code audio.start} → Binary → {@code audio.stop/abort}），
- * 不承担 PCM 的业务用途。旧实现把 PCM 直接送进 {@code AudioRecordSessionManager} 并串接
- * 转码与 STT，v2 这里留出显式接缝，避免协议层与业务处理再次耦合在同一个类里。</p>
- *
- * <p><b>TODO(lcd085-refactor)</b>：终端采用 v2 音频后，需要提供一个把
- * {@code AudioRecordSessionManager} / {@code AudioConversionService} / STT 链接起来的实现，
- * 替换当前的空实现。见 {@code 11_FEATURE_MATRIX.md} 4.8~4.11。</p>
+ * <p>v2 音频通道只负责协议与生命周期（{@code audio.start} → Binary → {@code audio.stop}），
+ * PCM 由显式消费者接走。当前 {@code UplinkAudioCapture} 归档完整流，运行时再按业务步骤
+ * 取用，避免协议层与业务处理耦合。</p>
  */
 public interface AudioUplinkConsumer {
+
+    /** 上行录音流已开始。重复通知必须按幂等处理。 */
+    default void onStreamStarted(String deviceId) {
+    }
 
     /** 收到一段上行 PCM。 */
     void onAudioChunk(String deviceId, byte[] pcm);

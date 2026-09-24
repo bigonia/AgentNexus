@@ -5,6 +5,7 @@ import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilitySchemaV2;
 import com.zwbd.agentnexus.sdui.v2.display.DisplayCommandService;
+import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
 import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolErrors;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
 import com.zwbd.agentnexus.sdui.v2.system.SystemCommandService;
@@ -41,6 +42,7 @@ public class PlatformRequestDispatcher {
 
     private final PlatformRequestService requests;
     private final DisplayCommandService display;
+    private final PrimaryViewPublisher primaryView;
     private final AudioCommandService audio;
     private final SystemCommandService system;
     private final BusinessConfigService business;
@@ -110,8 +112,9 @@ public class PlatformRequestDispatcher {
             case V2Names.SYSTEM_PROVISIONING_START -> system.startProvisioning(deviceId);
             case V2Names.AUDIO_START -> audio.startDownlink(deviceId);
             case V2Names.AUDIO_STOP -> audio.stopDownlink(deviceId);
-            case V2Names.AUDIO_ABORT -> audio.abortDownlink(deviceId, stringParam(params, "reason"));
-            case V2Names.DISPLAY_SECTION -> display.sendSection(deviceId, params.get("section"));
+            // v2 没有 audio.abort（C4）：异常结束由平台侧状态收敛 + 终端断流超时处理
+            case V2Names.DISPLAY_SECTION_SET -> display.sendSection(deviceId, params.get("section"),
+                    stringParam(params, DisplayCommandService.SCENE_ID_FIELD));
             case V2Names.DISPLAY_IMAGE_END -> display.endImage(deviceId);
             case V2Names.DISPLAY_CANVAS_CLOSE -> display.closeCanvas(deviceId);
             case V2Names.BUSINESS_TRIGGER -> business.trigger(deviceId, stringParam(params, "token"));
@@ -124,6 +127,12 @@ public class PlatformRequestDispatcher {
 
     /**
      * 下发主视图。v2 只有完整替换，没有增量 Patch——因此 {@code section} 模式始终是整段 Section。
+     *
+     * <p>Section 模式刻意走 {@link PrimaryViewPublisher} 而不是直接调 {@code DisplayCommandService}：
+     * 平台需要记住"当前主视图是什么、上面生效的是哪个规则组"（Patch 合成的基底、{@code
+     * scenes.replace} 之后的重推都要用它）。调试域若另开一条捷径直接下发，平台侧的快照就会与设备
+     * 实际显示的界面脱节，之后业务往这块界面上打补丁时会在一个过时的基底上合成。这与本类开篇
+     * "调试与业务走同一条出站路径"的原则是同一条理由。</p>
      *
      * @param body {@code {mode: section|image|canvas, ...}}；image / canvas 可带 {@code payloadBase64}
      */
@@ -140,11 +149,13 @@ public class PlatformRequestDispatcher {
             result = switch (mode) {
                 case "section" -> {
                     if (body.get("section") == null) {
-                        yield failure(requestId, "display.section", ProtocolErrors.INVALID_VALUE,
+                        yield failure(requestId, V2Names.DISPLAY_SECTION_SET, ProtocolErrors.INVALID_VALUE,
                                 "section is required when mode=section");
                     }
-                    yield from(requestId, "display.section",
-                            await(display.sendSection(deviceId, body.get("section"))));
+                    // scene_id 透传：视图与规则组原子激活（指南 §5.2）
+                    yield from(requestId, V2Names.DISPLAY_SECTION_SET,
+                            primaryView.deliver(deviceId, body.get("section"),
+                                    stringParam(body, "scene_id")));
                 }
                 case "image" -> publishImage(deviceId, requestId, body);
                 case "canvas" -> publishCanvas(deviceId, requestId, body);

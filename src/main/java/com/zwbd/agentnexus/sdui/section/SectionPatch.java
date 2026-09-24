@@ -4,7 +4,7 @@ import java.util.List;
 
 // 保留（修正 2026-09-18）：本类不是旧协议路径，是 v2 单 Section 收敛点的输入模型之一。
 // v2.display.PrimaryViewPublisher / SectionViewResolver 用它承载平台内部既有的类型化补丁，
-// 再由 SectionViewResolver 合成为完整 Section，以 display.section 下发。
+// 再由 SectionViewResolver 合成为完整 Section，以 display.section.set 下发。
 // v2 协议层面确实没有 Patch（§4.17），要移除的是"把 Patch 直接下发给设备"的旧路径，不是本类。
 // 详见 docs/sdui/PLATFORM_REFACTOR.md §2.3 与旧路径删除门禁。
 public record SectionPatch(

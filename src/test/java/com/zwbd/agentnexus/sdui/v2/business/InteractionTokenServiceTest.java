@@ -18,7 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class InteractionTokenServiceTest {
 
-    private final InteractionTokenService service = new InteractionTokenService();
+    private final InMemoryInteractionTokenStore store = new InMemoryInteractionTokenStore();
+    private final InteractionTokenService service = new InteractionTokenService(store);
 
     @Test
     @DisplayName("触发 token 不能被当作上报 token 解析，反之亦然")
@@ -40,8 +41,8 @@ class InteractionTokenServiceTest {
         String triggerToken = service.issueTriggerToken("dev-1", "platform.trigger", "ctx");
         String reportToken = service.issueReportToken("dev-1", "button.ok", "ctx");
 
-        assertTrue(triggerToken.startsWith(InteractionTokenService.Domain.TRIGGER.prefix()));
-        assertTrue(reportToken.startsWith(InteractionTokenService.Domain.REPORT.prefix()));
+        assertTrue(triggerToken.startsWith(InteractionToken.Domain.TRIGGER.prefix()));
+        assertTrue(reportToken.startsWith(InteractionToken.Domain.REPORT.prefix()));
         assertTrue(triggerToken.length() <= 48);
         assertTrue(reportToken.length() <= 48);
     }
@@ -101,5 +102,43 @@ class InteractionTokenServiceTest {
         assertTrue(service.resolveTrigger(null).isEmpty());
         assertTrue(service.resolveReport(null).isEmpty());
         assertFalse(service.resolveTrigger("").isPresent());
+    }
+
+    @Test
+    @DisplayName("换一个服务实例、共享同一存放处，旧 token 仍可解析——重启恢复的单元形态")
+    void tokensSurviveNewServiceInstance() {
+        String token = service.issueTriggerToken("dev-1", "flow-a", "wf:1:flow-a");
+
+        // 平台重启：服务对象重建，但存放处（生产是数据库）保留
+        InteractionTokenService restarted = new InteractionTokenService(store);
+
+        assertEquals("flow-a", restarted.resolveTrigger(token).orElseThrow().triggerId());
+        assertTrue(restarted.resolveReport(token).isEmpty(), "方向不因重启而串台");
+    }
+
+    @Test
+    @DisplayName("按部署撤销：同设备换部署后，旧部署 token 失效而新部署不受牵连")
+    void revokeByDeployment() {
+        String oldToken = service.issue(InteractionToken.Domain.TRIGGER, "dev-1", "flow-a", "ctx", "dep-1", "flow-a");
+        String newToken = service.issue(InteractionToken.Domain.TRIGGER, "dev-1", "flow-a", "ctx", "dep-2", "flow-a");
+
+        List<String> revoked = service.revokeAllOfDeployment("dep-1");
+
+        assertEquals(List.of(oldToken), revoked);
+        assertTrue(service.resolveTrigger(oldToken).isEmpty());
+        assertTrue(service.resolveTrigger(newToken).isPresent(), "新部署的 token 不能被旧部署的撤销牵连");
+    }
+
+    @Test
+    @DisplayName("已撤销的 token 仍占主键，不会被重新签发覆盖")
+    void revokedTokenIsNotReused() {
+        String token = service.issueTriggerToken("dev-1", "flow-a", "ctx");
+        service.revoke(token);
+        String reissued = service.issueTriggerToken("dev-1", "flow-a", "ctx");
+
+        assertTrue(store.exists(token), "撤销是标记而不是删除，行必须留着");
+        assertTrue(service.resolveTrigger(token).isEmpty());
+        assertNotEquals(token, reissued, "重新签发不得覆盖已撤销的历史凭据");
+        assertTrue(service.resolveTrigger(reissued).isPresent());
     }
 }

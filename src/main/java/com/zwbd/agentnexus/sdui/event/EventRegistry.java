@@ -448,22 +448,6 @@ public class EventRegistry {
         ));
     }
 
-    /** @deprecated Internal lifecycle events are no longer in the public tree. */
-    @Deprecated
-    private List<Map<String, Object>> groupedCommandLifecycleEvents() {
-        List<EventDefinition> lifecycle = commandEvents.values().stream()
-                .filter(EventDefinition::isCommandLifecycle)
-                .toList();
-        if (lifecycle.isEmpty()) {
-            return List.of();
-        }
-        return List.of(Map.of(
-                "capability", "command.lifecycle",
-                "label", "内部生命周期",
-                "events", lifecycle.stream().map(EventDefinition::toMap).toList()
-        ));
-    }
-
     private Map<String, Object> fieldToMap(EventCatalogProperties.FieldEntry field) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("name", field.getName());

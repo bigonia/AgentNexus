@@ -1,13 +1,9 @@
 package com.zwbd.agentnexus.sdui.v2.transport;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.zwbd.agentnexus.sdui.v2.protocol.Envelope;
-import com.zwbd.agentnexus.sdui.v2.protocol.EnvelopeCodec;
-import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolException;
-import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnection;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionRegistry;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceHandshake;
+import com.zwbd.agentnexus.sdui.v2.session.DevicePresenceService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.BinaryMessage;
@@ -24,72 +20,58 @@ import java.util.Optional;
 /**
  * v2 WebSocket 接入端点（{@code /ws/sdui/v2}）。
  *
- * <p>与旧 {@code SduiWebSocketHandler} 的差异：</p>
- * <ul>
- *   <li>不再对每条消息重复解析 {@code device_id}；设备标识只在连接建立时确定一次
- *       （04_PROTOCOL_MODEL.md §2）；</li>
- *   <li>不再在连接建立时自动重放 UI 或派发命令；接管后由 {@link V2SessionBootstrapService}
- *       按"先确认能力、再重发业务配置"的顺序处理；</li>
- *   <li>上行消息做连接代次校验，旧连接的迟到消息被明确忽略。</li>
- * </ul>
+ * <p>设备标识只在连接建立时从 URL query 的 {@code deviceId} 确定一次（指南 §1）。
+ * 连接建立后平台**不做任何主动下发**——包括能力请求：终端会先发 {@code device.hello}，
+ * 协商由 {@code V2SessionBootstrapService} 按"先确认能力、再恢复业务"的顺序推进。</p>
  *
- * <p>握手字段的承载位置为缺口 G1：优先取连接查询参数，缺失时允许由首条
- * {@code device.hello} 请求补齐。</p>
+ * <p>上行消息做连接代次校验，旧连接的迟到消息被明确忽略（指南 §1「新连接应替换旧连接」）。</p>
  */
 @Slf4j
 @Component
 public class SduiV2WebSocketHandler extends TextWebSocketHandler {
 
     private static final String[] DEVICE_ID_PARAMS = {"deviceId", "deviceid", "device_id"};
-    private static final String[] PROTOCOL_VERSION_PARAMS = {"protocolVersion", "protocol_version"};
-    private static final String[] CAPABILITY_HASH_PARAMS = {"capabilityHash", "capability_hash"};
 
     private final DeviceConnectionRegistry connections;
-    private final EnvelopeCodec codec;
     private final SduiV2MessageRouter router;
-    private final DeviceSender sender;
+    private final DevicePresenceService presence;
 
     public SduiV2WebSocketHandler(DeviceConnectionRegistry connections,
-                                  EnvelopeCodec codec,
                                   SduiV2MessageRouter router,
-                                  DeviceSender sender) {
+                                  DevicePresenceService presence) {
         this.connections = connections;
-        this.codec = codec;
         this.router = router;
-        this.sender = sender;
+        this.presence = presence;
     }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
-        Map<String, List<String>> params = queryParams(session);
-        String deviceId = firstNonNull(params, DEVICE_ID_PARAMS);
+        String deviceId = firstNonNull(queryParams(session), DEVICE_ID_PARAMS);
         if (deviceId == null) {
-            log.info("v2 连接已建立，等待 device.hello 绑定设备: session={}", session.getId());
+            // 没有设备标识就无法归属消息与租户；不猜、不建立隐式身份，等对端重连
+            log.warn("v2 连接缺少 deviceId 查询参数，已拒绝绑定: session={}", session.getId());
             return;
         }
-        DeviceHandshake handshake = DeviceHandshake.of(deviceId,
-                firstNonNull(params, PROTOCOL_VERSION_PARAMS),
-                firstNonNull(params, CAPABILITY_HASH_PARAMS));
-        connections.attach(deviceId, session, handshake);
-        log.info("v2 设备连接已建立: device={}, session={}, protocolVersion={}, capabilityHash={}",
-                deviceId, session.getId(), handshake.protocolVersion(), handshake.capabilityHash());
+        connections.attach(deviceId, session, DeviceHandshake.pending(deviceId));
+        // 建档与在场标记：v2 没有心跳，连接建立就是首次接触。放在 attach 之后、等 hello 之前——
+        // 设备行存在是管理面可见性与后续部署归属的前提，不该等到协商成功才做（协商失败的设备
+        // 同样"来过"，运维需要看到它）。
+        presence.markConnected(deviceId, session.getId());
+        log.info("v2 设备连接已建立，等待 device.hello: device={}, session={}", deviceId, session.getId());
     }
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
-        String payload = message.getPayload();
         String deviceId = connections.deviceIdOfSession(session.getId());
         if (deviceId == null) {
-            deviceId = bindViaHello(session, payload);
-            if (deviceId == null) {
-                return;
-            }
+            log.debug("未绑定设备的连接发送文本帧，已忽略: session={}", session.getId());
+            return;
         }
         Long generation = currentGeneration(deviceId, session);
         if (generation == null) {
             return;
         }
-        router.onText(deviceId, generation, payload);
+        router.onText(deviceId, generation, message.getPayload());
     }
 
     @Override
@@ -111,47 +93,19 @@ public class SduiV2WebSocketHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         String deviceId = connections.deviceIdOfSession(session.getId());
+        // 先读 deviceId 再 detach：detach 会清掉 session → deviceId 的映射
         connections.detach(session);
-        // 04§6：网络断开不触发业务 reset，也不清理终端业务状态；平台侧等待接管或超时兜底
+        // 网络断开不触发业务 reset，也不清理终端业务状态；平台侧等待重连或由接管兜底（指南 §4）
         log.info("v2 连接已关闭: device={}, session={}, status={}", deviceId, session.getId(), status.getCode());
+        // 在场记录要回落，否则管理面会一直显示"在线"。序号在 registry 里已经判过一次接管，
+        // 这里再按 sessionId 判一次是为了防止"新连接已接管、旧连接的 close 才姗姗来迟"这种顺序。
+        presence.markDisconnected(deviceId, session.getId());
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
 
     /**
-     * 用首条 {@code device.hello} 绑定设备标识。
-     *
-     * @return 绑定后的设备标识；无法绑定返回 null
-     */
-    private String bindViaHello(WebSocketSession session, String payload) {
-        Envelope envelope;
-        try {
-            envelope = codec.decode(payload);
-        } catch (ProtocolException e) {
-            log.warn("未绑定设备的连接发送了非法报文，已忽略: session={}, error={}", session.getId(), e.code());
-            return null;
-        }
-        if (!(envelope instanceof Envelope.Request request) || !V2Names.DEVICE_HELLO.equals(request.name())) {
-            log.warn("未绑定设备的首条消息不是 device.hello，已忽略: session={}", session.getId());
-            return null;
-        }
-        JsonNode body = request.body();
-        String deviceId = textOf(body, "deviceId", "device_id");
-        if (deviceId == null) {
-            log.warn("device.hello 缺少设备标识: session={}", session.getId());
-            return null;
-        }
-        DeviceHandshake handshake = DeviceHandshake.of(deviceId,
-                textOf(body, "protocolVersion", "protocol_version"),
-                textOf(body, "capabilityHash", "capability_hash"));
-        connections.attach(deviceId, session, handshake);
-        sender.sendControl(deviceId, codec.encodeResult(request.id(), true, null));
-        log.info("通过 device.hello 绑定设备: device={}, session={}", deviceId, session.getId());
-        return deviceId;
-    }
-
-    /**
-     * 代次校验。连接已被新连接接管时返回 null，消息被忽略（04_PROTOCOL_MODEL.md §2）。
+     * 代次校验。连接已被新连接接管时返回 null，消息被忽略。
      */
     private Long currentGeneration(String deviceId, WebSocketSession session) {
         Optional<DeviceConnection> current = connections.find(deviceId);
@@ -187,19 +141,6 @@ public class SduiV2WebSocketHandler extends TextWebSocketHandler {
             String value = values.get(0);
             if (value != null && !value.isBlank()) {
                 return value.trim();
-            }
-        }
-        return null;
-    }
-
-    private static String textOf(JsonNode body, String... names) {
-        if (body == null) {
-            return null;
-        }
-        for (String name : names) {
-            JsonNode value = body.get(name);
-            if (value != null && value.isTextual() && !value.asText().isBlank()) {
-                return value.asText().trim();
             }
         }
         return null;

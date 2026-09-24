@@ -24,18 +24,35 @@ public class V2ProtocolProperties {
     /** 单设备控制消息出站队列上限（条）。 */
     private int maxControlQueue = 256;
 
-    /** 单个业务配置允许的绑定数量上限。 */
-    private int maxBindingsPerConfig = 32;
+    /** 单份业务配置允许的规则组（scene）数量上限。终端接入指南 §5.1：最多 8 个。 */
+    private int maxScenes = 8;
 
-    /** 单条绑定允许的 Response 数量上限。 */
-    private int maxResponsesPerBinding = 8;
+    /** 单个规则组允许的绑定数量上限。终端接入指南 §5.1：最多 16 个。 */
+    private int maxBindingsPerScene = 16;
 
-    /** token 最大长度（字节），对应 01_INTERACTION_MODEL.md §4「有长度上限」。 */
-    private int maxTokenLength = 48;
+    /** 单条绑定允许的 Response 数量上限。终端接入指南 §5.1：最多 4 个。 */
+    private int maxResponsesPerBinding = 4;
+
+    /** {@code scene.id} 的最大字节数。终端接入指南 §5.1：1～31 bytes，按 UTF-8 计。 */
+    private int maxSceneIdBytes = 31;
+
+    /** token 最大长度（字节）。01§4「有长度上限」，终端侧对上报 token 声明为 95 bytes。 */
+    private int maxTokenLength = 95;
 
     /** 平台侧音频接收超时（毫秒），超时后标记异常终止。 */
     private long audioReceiveTimeoutMs = 15_000L;
 
     /** Canvas 待发帧队列深度。固定为 1 表示只保留最新帧。 */
     private int canvasPendingFrameDepth = 1;
+
+    /**
+     * 设备任务跑道的条数。
+     *
+     * <p>由设备消息触发的重活（平台续接：TTS、音频下行）不能跑在连接的读线程上，否则该设备后续的
+     * 入站消息无人读取，续接里等的那条回包永远到不了。见 {@code DeviceTaskExecutor}。</p>
+     */
+    private int deviceTaskStripes = 4;
+
+    /** 每条跑道的待执行队列深度。超限如实丢弃并记 WARN，不做无限缓存。 */
+    private int deviceTaskQueueDepth = 64;
 }

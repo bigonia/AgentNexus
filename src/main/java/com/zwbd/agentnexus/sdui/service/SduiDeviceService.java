@@ -1,20 +1,13 @@
 package com.zwbd.agentnexus.sdui.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zwbd.agentnexus.common.web.GlobalContext;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionRegistry;
-import com.zwbd.agentnexus.sdui.dto.SduiControlDispatchResult;
-import com.zwbd.agentnexus.sdui.dto.SduiDeviceControlRequest;
 import com.zwbd.agentnexus.sdui.model.SduiDevice;
 import com.zwbd.agentnexus.sdui.model.SduiDeviceTelemetry;
-import com.zwbd.agentnexus.sdui.protocol.CapabilitySchema;
-import com.zwbd.agentnexus.sdui.protocol.CapabilitySnapshotParser;
-import com.zwbd.agentnexus.sdui.repo.SduiDeviceCommandRepository;
 import com.zwbd.agentnexus.sdui.repo.SduiDeviceRepository;
 import com.zwbd.agentnexus.sdui.repo.SduiDeviceTelemetryRepository;
-import com.zwbd.agentnexus.sdui.section.SectionOrchestrationService;
 import com.zwbd.agentnexus.sdui.section.SectionPresets;
+import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -31,47 +24,11 @@ import java.util.Optional;
 public class SduiDeviceService {
 
     private final DeviceLifecycleService lifecycleService;
-    private final CommandService commandService;
     private final ClaimService claimService;
-    private final SduiCapabilityService capabilityService;
-    private final SectionOrchestrationService orchestrationService;
+    private final PrimaryViewPublisher primaryViewPublisher;
     private final DeviceConnectionRegistry connections;
     private final SduiDeviceRepository deviceRepository;
     private final SduiDeviceTelemetryRepository telemetryRepository;
-    private final SduiDeviceCommandRepository commandRepository;
-    private final ObjectMapper objectMapper;
-
-    // ── Heartbeat / lifecycle ──
-
-    public SduiDevice onHeartbeat(String deviceId, JsonNode payload) {
-        return lifecycleService.onHeartbeat(deviceId, new DeviceLifecycleService.SduiHeartbeatData(
-                optInt(payload, "wifi_rssi"),
-                optString(payload, "ip"),
-                optDouble(payload, "temperature"),
-                optInt(payload, "free_heap_internal"),
-                optInt(payload, "largest_heap_internal"),
-                optInt(payload, "free_heap_dma"),
-                optInt(payload, "largest_heap_dma"),
-                optInt(payload, "free_heap_psram"),
-                optInt(payload, "largest_heap_psram"),
-                optInt(payload, "free_heap_total"),
-                optInt(payload, "frag_internal_pct"),
-                optInt(payload, "frag_dma_pct"),
-                optInt(payload, "frag_psram_pct"),
-                optInt(payload, "uptime_s"),
-                optBoolean(payload, "power_supported"),
-                optInt(payload, "battery_mv"),
-                optInt(payload, "battery_pct"),
-                optBoolean(payload, "charging"),
-                optBoolean(payload, "ext_power_present"),
-                optBoolean(payload, "ext_power_ctrl"),
-                optBoolean(payload, "ext_power_on")
-        ));
-    }
-
-    public void updateCurrentPage(String deviceId, String pageId) {
-        lifecycleService.updateCurrentPage(deviceId, pageId);
-    }
 
     // ── Device queries ──
 
@@ -103,24 +60,6 @@ public class SduiDeviceService {
         return telemetryRepository.findFirstByDeviceIdOrderByCreatedAtDesc(deviceId);
     }
 
-    // ── Commands ──
-
-    public SduiControlDispatchResult controlDevice(String deviceId, SduiDeviceControlRequest req) {
-        requireOwned(deviceId);
-        return commandService.dispatchCommand(deviceId, req.command(), req.value());
-    }
-
-    public void handleControlAck(String deviceId, JsonNode payload) {
-        String cmdId = payload.path("cmd_id").asText(null);
-        String status = payload.path("status").asText("ERROR").toUpperCase();
-        String reason = payload.path("reason").asText("");
-        if (cmdId != null && !cmdId.isBlank()) {
-            commandService.handleControlAck(deviceId, cmdId, status, reason);
-        }
-    }
-
-    public int markTimedOutCommands() { return commandService.markTimedOutCommands(); }
-
     // ── Update ──
 
     @Transactional
@@ -142,7 +81,7 @@ public class SduiDeviceService {
     public SduiDevice claimDevice(String deviceId, String claimCode, String deviceName) {
         SduiDevice device = claimService.claimDevice(deviceId, claimCode, deviceName, currentUserId());
         try {
-            orchestrationService.sendScene(deviceId, SectionPresets.claimedSuccessScene());
+            primaryViewPublisher.publish(deviceId, SectionPresets.claimedSuccessScene());
         } catch (Exception e) {
             log.warn("Failed to push claimed success scene to device {}: {}", deviceId, e.getMessage());
         }
@@ -156,8 +95,6 @@ public class SduiDeviceService {
                 .orElseThrow(() -> new IllegalArgumentException("device not found or not owned"));
 
         telemetryRepository.deleteByDeviceId(deviceId);
-        commandRepository.deleteByDeviceId(deviceId);
-        capabilityService.clearCapabilitiesCache(deviceId);
         device.setOwnerUserId("");
         device.setRegistrationStatus("UNCLAIMED");
         device.setClaimCode(null);
@@ -170,28 +107,6 @@ public class SduiDeviceService {
         connections.disconnect(deviceId);
 
         log.info("Device {} deleted from user {}, reset to unclaimed", deviceId, currentUserId());
-    }
-
-    // ── Capabilities ──
-
-    @Transactional
-    public void handleCapabilitiesReport(String deviceId, JsonNode payload) {
-        try {
-            String rawJson = payload.toString();
-            CapabilitySchema.CapabilitySnapshot caps = CapabilitySnapshotParser.parse(rawJson, objectMapper);
-            capabilityService.onCapabilitiesReport(deviceId, caps, rawJson);
-
-            SduiDevice device = lifecycleService.onHeartbeat(deviceId,
-                    new DeviceLifecycleService.SduiHeartbeatData(
-                            null, null, null, null, null, null, null, null, null,
-                            null, null, null, null, null, null, null, null, null,
-                            null, null, null));
-            if ("UNCLAIMED".equalsIgnoreCase(device.getRegistrationStatus())) {
-                lifecycleService.pushClaimCodeScene(device);
-            }
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to parse capabilities for device " + deviceId, e);
-        }
     }
 
     // ── Internal ──
@@ -210,25 +125,4 @@ public class SduiDeviceService {
         return userId;
     }
 
-    // ── JSON helpers ──
-
-    private static Integer optInt(JsonNode node, String field) {
-        JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? null : child.asInt();
-    }
-
-    private static Double optDouble(JsonNode node, String field) {
-        JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? null : child.asDouble();
-    }
-
-    private static String optString(JsonNode node, String field) {
-        JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? null : child.asText();
-    }
-
-    private static Boolean optBoolean(JsonNode node, String field) {
-        JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? null : child.asBoolean();
-    }
 }

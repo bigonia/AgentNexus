@@ -1,39 +1,44 @@
 package com.zwbd.agentnexus.sdui.v2.transport.sink;
 
+import com.zwbd.agentnexus.sdui.v2.capability.SchemaStreamAssembler;
 import com.zwbd.agentnexus.sdui.v2.protocol.BinaryDataType;
+import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolException;
 import com.zwbd.agentnexus.sdui.v2.transport.V2Contexts;
-import com.zwbd.agentnexus.sdui.v2.transport.V2SessionBootstrapService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 能力 Schema 上传接收器。
+ * Schema 分片接收器（首字节 {@code 0x31}）。
  *
- * <p>04_PROTOCOL_MODEL.md §4：完整 Schema 属于"有界对象"，与音频、Canvas 等连续数据复用底层
- * 二进制帧封装但生命周期独立。终端不需要知道平台缓存状态，由平台决定是否请求完整内容。</p>
+ * <p>只负责把分片交给组装器；序号的连续性与长度限制由 {@link SchemaStreamAssembler} 判定，
+ * 收尾与校验发生在 {@code device.schema.end} 事件里——两者必须成对，否则半截 Schema
+ * 会被误当成可信能力。</p>
+ *
+ * <p>没有 {@code device.schema.begin} 就到达的分片不建立隐式流，直接丢弃并记录：
+ * Schema 分片不是通用文件传输能力（指南 §3.2）。</p>
  */
 @Slf4j
 @Component
 public class CapabilitySchemaBinarySink implements V2Contexts.BinarySink {
 
-    private final V2SessionBootstrapService bootstrapService;
+    private final SchemaStreamAssembler assembler;
 
-    public CapabilitySchemaBinarySink(V2SessionBootstrapService bootstrapService) {
-        this.bootstrapService = bootstrapService;
+    public CapabilitySchemaBinarySink(SchemaStreamAssembler assembler) {
+        this.assembler = assembler;
     }
 
     @Override
     public BinaryDataType dataType() {
-        return BinaryDataType.CAPABILITY_SCHEMA;
+        return BinaryDataType.SCHEMA_CHUNK;
     }
 
     @Override
     public boolean onData(V2Contexts.BinaryContext context) {
-        if (context.payload() == null || context.payload().length == 0) {
-            log.warn("收到空的 Schema 上传: device={}", context.deviceId());
+        try {
+            return assembler.append(context.deviceId(), context.payload());
+        } catch (ProtocolException e) {
+            log.warn("Schema 分片被拒绝: device={}, error={}", context.deviceId(), e.code());
             return false;
         }
-        bootstrapService.onSchemaUpload(context.deviceId(), context.payload());
-        return true;
     }
 }

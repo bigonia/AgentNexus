@@ -1,6 +1,7 @@
 package com.zwbd.agentnexus.sdui.v2.capability;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 终端上报的机器可校验能力 Schema。
@@ -71,10 +72,27 @@ public record CapabilitySchemaV2(
     public record ScreenSpec(int width, int height, boolean touch) {}
 
     /**
-     * @param sectionTypes 允许的 Section 类型，收敛为 03_UI_MODEL.md §2.1 的五类
-     * @param viewModes    允许的主视图模式：{@code section} / {@code image} / {@code canvas}
+     * @param sectionTypes     允许的 Section 类型，收敛为 03_UI_MODEL.md §2.1 的五类
+     * @param viewModes        允许的主视图模式：{@code section} / {@code image} / {@code canvas}
+     * @param menuNativeInput  菜单类模板**自己消费**的按键，形如 {@code {button.plus.short_press: focus_next}}。
+     *                         这些按键的语义被终端拿去导航菜单了，因此**不能再被平台绑定规则**——
+     *                         绑了终端会以 {@code ui_rule_conflict} 拒绝整次视图下发
+     *                         （{@code lcd085_platform_simulator.py} 第 219～225 行就是这条判据）。
+     *                         终端在 UI Schema 里声明了它，早期投影把它丢掉了，导致平台只能靠平台侧
+     *                         硬编码这份名单；现在如实带上来。为空表示这份 Schema 没有声明
      */
-    public record UiSpec(List<String> sectionTypes, List<String> viewModes) {}
+    public record UiSpec(List<String> sectionTypes, List<String> viewModes,
+                         Map<String, String> menuNativeInput) {
+
+        public UiSpec {
+            menuNativeInput = menuNativeInput == null ? Map.of() : Map.copyOf(menuNativeInput);
+        }
+
+        /** 未声明 {@code menu_native_input} 的旧 Schema。 */
+        public UiSpec(List<String> sectionTypes, List<String> viewModes) {
+            this(sectionTypes, viewModes, Map.of());
+        }
+    }
 
     public record ImageSpec(Integer maxBytes, Integer maxPaletteColors) {}
 

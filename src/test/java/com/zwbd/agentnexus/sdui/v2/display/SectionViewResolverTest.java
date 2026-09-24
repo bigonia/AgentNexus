@@ -27,11 +27,15 @@ import static org.mockito.Mockito.mock;
  */
 class SectionViewResolverTest {
 
+    private PrimaryViewStore store;
     private SectionViewResolver resolver;
 
     @BeforeEach
     void setUp() {
-        resolver = new SectionViewResolver(new SectionDataCodec(mock(SectionTypeCatalog.class)));
+        // 快照存放处换成内存版：本类验的是"收敛规则 + 快照语义"，不是落库。
+        // 重启恢复由 M1 的端到端对拍覆盖（那是唯一能真实验证它的层次）。
+        store = new InMemoryPrimaryViewStore();
+        resolver = new SectionViewResolver(new SectionDataCodec(mock(SectionTypeCatalog.class)), store);
     }
 
     // ── Scene → 主视图 ──────────────────────────────────────────────────────
@@ -175,6 +179,58 @@ class SectionViewResolverTest {
         assertTrue(resolver.current("dev-1").isEmpty());
     }
 
+    // ── 规则组归属 ──────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("快照记住下发时携带的 scene_id")
+    void remembersSceneId() {
+        resolver.remember("dev-1", section("status", "status_section", Map.of()), "wf-abc123");
+
+        assertEquals("wf-abc123", resolver.currentSceneId("dev-1").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("只更新内容时保留原规则组归属")
+    void plainRememberKeepsSceneId() {
+        resolver.remember("dev-1", section("status", "status_section", Map.of("title", "old")), "wf-abc123");
+
+        // 变量更新 / Patch 合成走这条：界面没换，规则组不能跟着丢——否则终端会静默卸载规则，
+        // 界面还在、按键却不再响应。
+        resolver.remember("dev-1", section("status", "status_section", Map.of("title", "new")));
+
+        assertEquals("wf-abc123", resolver.currentSceneId("dev-1").orElseThrow());
+        assertEquals("new", ((Map<?, ?>) resolver.current("dev-1").orElseThrow().get("fields")).get("title"));
+    }
+
+    @Test
+    @DisplayName("显式用不带 scene_id 的视图覆盖时归属被清掉")
+    void explicitNullSceneIdClearsOwnership() {
+        resolver.remember("dev-1", section("status", "status_section", Map.of()), "wf-abc123");
+
+        // 终端的事实就是"没有激活组"（指南 §5.2：不带 scene_id 只换界面）
+        resolver.remember("dev-1", section("other", "text_section", Map.of()), null);
+
+        assertTrue(resolver.currentSceneId("dev-1").isEmpty());
+    }
+
+    @Test
+    @DisplayName("空串的 scene_id 与没带等价")
+    void blankSceneIdIsTreatedAsAbsent() {
+        resolver.remember("dev-1", section("status", "status_section", Map.of()), "  ");
+
+        assertTrue(resolver.currentSceneId("dev-1").isEmpty());
+    }
+
+    @Test
+    @DisplayName("丢弃快照时规则组归属一并消失")
+    void forgetClearsSceneIdToo() {
+        resolver.remember("dev-1", section("status", "status_section", Map.of()), "wf-abc123");
+
+        resolver.forget("dev-1");
+
+        assertTrue(resolver.currentSceneId("dev-1").isEmpty());
+    }
+
     // ── 夹具 ────────────────────────────────────────────────────────────────
 
     private static Map<String, Object> scene(Map<String, Object>... sections) {
@@ -183,6 +239,36 @@ class SectionViewResolverTest {
         scene.put("layout", "vertical_scroll");
         scene.put("sections", List.of(sections));
         return scene;
+    }
+
+    // ── 快照的唯一真值来源 ───────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("快照只存在存放处：新建一个 resolver 实例也能看到同一份快照（重启后接着推的前提）")
+    void snapshotLivesOnlyInTheStoreSoAFreshInstanceStillSeesIt() {
+        resolver.remember("dev-1", section("s1", "status_section", Map.of("title", "hi")), "scene-7");
+
+        // 模拟平台重启：换一个全新的 resolver，共用同一个存放处。
+        // 若本类自己再持一份 Map，这里会读不到——那条路正是"重启后沿用当前失效"的成因。
+        SectionViewResolver afterRestart =
+                new SectionViewResolver(new SectionDataCodec(mock(SectionTypeCatalog.class)), store);
+
+        assertEquals("s1", afterRestart.current("dev-1").orElseThrow().get("sectionId"));
+        assertEquals("scene-7", afterRestart.currentSceneId("dev-1").orElseThrow(),
+                "重启后仍要能回答'重推该带哪个 scene_id'");
+    }
+
+    @Test
+    @DisplayName("丢弃快照后，另一个实例也读不到——不存在只在本地生效的删除")
+    void forgetIsVisibleToEveryInstance() {
+        resolver.remember("dev-2", section("s1", "status_section", Map.of()), "scene-1");
+        resolver.forget("dev-2");
+
+        SectionViewResolver other =
+                new SectionViewResolver(new SectionDataCodec(mock(SectionTypeCatalog.class)), store);
+
+        assertTrue(other.current("dev-2").isEmpty());
+        assertTrue(other.currentSceneId("dev-2").isEmpty());
     }
 
     private static Map<String, Object> section(String sectionId, String sectionType, Map<String, Object> fields) {

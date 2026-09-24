@@ -26,32 +26,28 @@ public class DeviceConnection {
 
     private DeviceHandshake handshake;
 
-    /** 平台是否已确认该设备的完整能力 Schema。 */
-    private volatile boolean capabilitySynced;
-
     public DeviceConnection(String deviceId, long generation, WebSocketSession session, DeviceHandshake handshake) {
         this.deviceId = deviceId;
         this.generation = generation;
         this.session = session;
         this.handshake = handshake;
         this.connectedAt = Instant.now();
-        this.capabilitySynced = false;
     }
 
     public void updateHandshake(DeviceHandshake merged) {
         this.handshake = merged;
     }
 
-    public void markCapabilitySynced() {
-        this.capabilitySynced = true;
-    }
-
     public String protocolVersion() {
         return handshake != null ? handshake.protocolVersion() : null;
     }
 
-    public String capabilityHash() {
-        return handshake != null ? handshake.capabilityHash() : null;
+    public String commandSchemaHash() {
+        return handshake != null ? handshake.commandSchemaHash() : null;
+    }
+
+    public String uiSchemaHash() {
+        return handshake != null ? handshake.uiSchemaHash() : null;
     }
 
     public boolean isOpen() {

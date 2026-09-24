@@ -1,29 +1,37 @@
 package com.zwbd.agentnexus.sdui.v2.protocol;
 
 /**
- * v2 二进制数据类别。
+ * v2 二进制数据类型（首字节）。
  *
- * <p>04_PROTOCOL_MODEL.md §8.1 要求 Binary Frame 携带"最小数据类型标识"，但未定义取值。
- * 这里给出平台侧首期取值，终端升级后需要对齐（缺口 G3）。</p>
+ * <p>取值固定为终端接入指南 §9「Binary 类型表」，不再由平台自定：</p>
  *
- * <p>首期通过"同类数据不并发"约束时序，因此不需要 stream_id / transfer_id。</p>
+ * <pre>
+ * 0x11  终端 → 平台  录音 PCM
+ * 0x12  平台 → 终端  播放 PCM
+ * 0x21  平台 → 终端  一帧 Image 索引像素
+ * 0x22  平台 → 终端  一帧 Canvas 索引像素
+ * 0x31  终端 → 平台  Schema 类型、序号与 JSON 分片
+ * </pre>
+ *
+ * <p>音频按方向分成两个类型：终端用不同首字节区分上行与下行，平台也必须如此，
+ * 否则无法判断收到的 PCM 属于录音还是回环。</p>
  */
 public enum BinaryDataType {
 
-    /** 音频样本，双向。 */
-    AUDIO(1),
+    /** 录音 PCM，终端 → 平台。 */
+    AUDIO_UPLINK(0x11),
 
-    /** 全屏图片数据（调色板索引矩阵）。 */
-    IMAGE(2),
+    /** 播放 PCM，平台 → 终端。 */
+    AUDIO_DOWNLINK(0x12),
 
-    /** Matrix Canvas 单帧。 */
-    CANVAS(3),
+    /** 一帧 Image 索引像素（调色板索引矩阵）。 */
+    IMAGE(0x21),
 
-    /** 能力 Schema（终端 → 平台）。 */
-    CAPABILITY_SCHEMA(4),
+    /** 一帧 Canvas 索引像素。 */
+    CANVAS(0x22),
 
-    /** 其他资源（字体等）。 */
-    RESOURCE(5);
+    /** 能力 Schema 分片（终端 → 平台）。 */
+    SCHEMA_CHUNK(0x31);
 
     private final int code;
 
@@ -35,6 +43,15 @@ public enum BinaryDataType {
         return code;
     }
 
+    /** 首字节取值，便于日志与断言。 */
+    public byte firstByte() {
+        return (byte) code;
+    }
+
+    /**
+     * 未知类型是终端的正常演进路径，调用方应记录后丢弃，不能当作通用文件处理
+     * （接入指南 §9）。
+     */
     public static BinaryDataType fromCode(int code) {
         for (BinaryDataType type : values()) {
             if (type.code == code) {

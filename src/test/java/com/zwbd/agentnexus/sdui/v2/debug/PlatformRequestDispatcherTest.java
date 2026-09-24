@@ -4,6 +4,7 @@ import com.zwbd.agentnexus.sdui.v2.audio.AudioCommandService;
 import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
 import com.zwbd.agentnexus.sdui.v2.display.DisplayCommandService;
+import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
 import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolErrors;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
 import com.zwbd.agentnexus.sdui.v2.sim.SimulatedLcd085Device;
@@ -37,6 +38,7 @@ class PlatformRequestDispatcherTest {
 
     private PlatformRequestService requests;
     private DisplayCommandService display;
+    private PrimaryViewPublisher primaryView;
     private AudioCommandService audio;
     private SystemCommandService system;
     private BusinessConfigService business;
@@ -48,6 +50,7 @@ class PlatformRequestDispatcherTest {
     void setUp() {
         requests = mock(PlatformRequestService.class);
         display = mock(DisplayCommandService.class);
+        primaryView = mock(PrimaryViewPublisher.class);
         audio = mock(AudioCommandService.class);
         system = mock(SystemCommandService.class);
         business = mock(BusinessConfigService.class);
@@ -63,7 +66,8 @@ class PlatformRequestDispatcherTest {
         when(system.setBrightness(anyString(), anyInt()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
 
-        dispatcher = new PlatformRequestDispatcher(requests, display, audio, system, business, capabilities, hub);
+        dispatcher = new PlatformRequestDispatcher(requests, display, primaryView, audio, system, business,
+                capabilities, hub);
     }
 
     @Test
@@ -95,9 +99,9 @@ class PlatformRequestDispatcherTest {
     @Test
     @DisplayName("只声明可用于本地绑定的动作不能作为平台请求下发")
     void bindingOnlyActionIsRefused() {
-        // rgb.effect.set 在模拟固件里只声明了 binding
+        // feedback.rgb.set 在终端 Schema 里只声明了 binding
         PlatformRequestDispatcher.Result result =
-                dispatcher.dispatch(DEVICE, "rgb.effect.set", Map.of("r", 1, "g", 2, "b", 3));
+                dispatcher.dispatch(DEVICE, "feedback.rgb.set", Map.of("r", 1, "g", 2, "b", 3));
 
         assertFalse(result.ok());
         assertEquals(ProtocolErrors.UNSUPPORTED, result.error());
@@ -129,19 +133,23 @@ class PlatformRequestDispatcherTest {
     }
 
     @Test
-    @DisplayName("view 的 section 模式走显示服务并整段下发")
-    void publishViewSectionUsesDisplayService() {
+    @DisplayName("view 的 section 模式走主视图出口、整段下发并透传 scene_id")
+    void publishViewSectionUsesPrimaryViewPublisher() {
         Map<String, Object> section = Map.of("sectionId", "s1", "sectionType", "text_section");
-        when(display.sendSection(eq(DEVICE), any()))
-                .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
+        when(primaryView.deliver(eq(DEVICE), any(), eq("dashboard")))
+                .thenReturn(PlatformRequestService.Outcome.success());
 
         PlatformRequestDispatcher.Result result =
-                dispatcher.publishView(DEVICE, Map.of("mode", "section", "section", section));
+                dispatcher.publishView(DEVICE,
+                        Map.of("mode", "section", "section", section, "scene_id", "dashboard"));
 
         assertTrue(result.ok());
-        assertEquals(V2Names.DISPLAY_SECTION, result.name());
+        assertEquals(V2Names.DISPLAY_SECTION_SET, result.name());
+        // 必须走 PrimaryViewPublisher 而不是直接调 DisplayCommandService：平台侧要记住这块界面上
+        // 生效的规则组，否则 scenes.replace 之后的重推会无据可依。
         ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
-        verify(display).sendSection(eq(DEVICE), captor.capture());
+        verify(primaryView).deliver(eq(DEVICE), captor.capture(), eq("dashboard"));
+        verify(display, never()).sendSection(anyString(), any(), anyString());
         assertEquals(section, captor.getValue());
         verify(hub).record(eq(DEVICE), any());
     }
@@ -153,7 +161,7 @@ class PlatformRequestDispatcherTest {
 
         assertFalse(result.ok());
         assertEquals(ProtocolErrors.INVALID_VALUE, result.error());
-        verify(display, never()).sendSection(anyString(), any());
+        verify(primaryView, never()).deliver(anyString(), any(), anyString());
     }
 
     @Test

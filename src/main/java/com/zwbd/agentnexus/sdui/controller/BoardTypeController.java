@@ -1,8 +1,6 @@
 package com.zwbd.agentnexus.sdui.controller;
 
 import com.zwbd.agentnexus.common.web.ApiResponse;
-import com.zwbd.agentnexus.sdui.capability.node.CapabilityNodeCatalog;
-import com.zwbd.agentnexus.sdui.capability.node.CapabilityNodeCatalogService;
 import com.zwbd.agentnexus.sdui.section.SectionTriggerCatalog;
 import com.zwbd.agentnexus.sdui.section.SectionTriggerCatalogService;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
@@ -33,7 +31,6 @@ import java.util.Optional;
 public class BoardTypeController {
 
     private final CapabilityQueryService capabilities;
-    private final CapabilityNodeCatalogService nodeCatalogService;
     private final SectionTriggerCatalogService sectionTriggerCatalogService;
 
     /** 板型列表。未完成能力同步的设备无法归类，单独计入一个空板型条目。 */
@@ -71,30 +68,10 @@ public class BoardTypeController {
     }
 
     /**
-     * 工作流编辑器的节点目录：这台板型上可以往工作流里放哪些节点。
-     * 不可用的节点会在 {@code unresolvedNodes} 里给出原因。
-     */
-    @GetMapping("/{board}/capability-nodes")
-    public ApiResponse<Map<String, Object>> capabilityNodes(@PathVariable String board) {
-        return withRepresentativeDevice(board, deviceId -> {
-            CapabilityNodeCatalog catalog = nodeCatalogService.buildForDevice(deviceId);
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("board", board);
-            data.put("exampleDeviceId", deviceId);
-            data.put("online", catalog.online());
-            data.put("status", catalog.status());
-            data.put("nodes", catalog.nodes());
-            data.put("unresolvedNodes", catalog.unresolvedNodes());
-            return ApiResponse.ok(data);
-        });
-    }
-
-    /**
      * Section 触发树：Section → 可交互元素 → 该元素可触发的事件。
      *
-     * <p>与 {@code /capability-nodes} 的分工：后者给出工作流图的可用节点，本接口给出
-     * {@code section.trigger} 节点的配置面板数据——节点目录只能说明"有哪些触发源族"，
-     * 回答不了"当前页面里具体有哪些元素可绑"。</p>
+     * <p>供业务编辑器按板型展示可绑定的页面元素与交互事件；它补充通用事件目录，
+     * 回答“当前板型的当前 Section 中有哪些元素可以绑定”。</p>
      *
      * <p><b>数据源与设备协议无关</b>（2026-09-18 复核，原判断已修正）：三级树的输入是平台页面定义
      * （{@code PageService} / {@code SectionPageDefinition}）与平台 Section 类型目录

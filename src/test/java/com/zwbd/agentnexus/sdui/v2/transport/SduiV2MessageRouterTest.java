@@ -96,7 +96,7 @@ class SduiV2MessageRouterTest {
 
         @Override
         public BinaryDataType dataType() {
-            return BinaryDataType.AUDIO;
+            return BinaryDataType.AUDIO_UPLINK;
         }
 
         @Override
@@ -198,7 +198,7 @@ class SduiV2MessageRouterTest {
     @DisplayName("二进制帧按数据类型分发给接收器")
     void dispatchesBinary() {
         byte[] payload = {9, 8, 7};
-        router.onBinary("dev-1", 1L, BinaryFrameCodecV2.encode(BinaryDataType.AUDIO, payload, 4096));
+        router.onBinary("dev-1", 1L, BinaryFrameCodecV2.encode(BinaryDataType.AUDIO_UPLINK, payload, 4096));
 
         assertEquals(1, binarySink.payloads.size());
         assertEquals(3, binarySink.payloads.get(0).length);
@@ -213,7 +213,7 @@ class SduiV2MessageRouterTest {
 
         // 有接收器但未消费
         binarySink.consume = false;
-        router.onBinary("dev-1", 1L, BinaryFrameCodecV2.encode(BinaryDataType.AUDIO, new byte[4], 4096));
+        router.onBinary("dev-1", 1L, BinaryFrameCodecV2.encode(BinaryDataType.AUDIO_UPLINK, new byte[4], 4096));
         assertEquals(2L, router.droppedBinaryFrames());
     }
 

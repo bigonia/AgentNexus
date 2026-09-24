@@ -4,37 +4,46 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zwbd.agentnexus.sdui.v2.V2TestSupport;
 import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityRegistryV2;
+import com.zwbd.agentnexus.sdui.v2.capability.InMemoryCapabilitySnapshotStore;
+import com.zwbd.agentnexus.sdui.v2.capability.SchemaKind;
+import com.zwbd.agentnexus.sdui.v2.capability.SchemaStreamAssembler;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
-import com.zwbd.agentnexus.sdui.v2.session.DeviceConnection;
-import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionRegistry;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionTakenOverEvent;
 import com.zwbd.agentnexus.sdui.v2.sim.SimulatedLcd085Device;
 import com.zwbd.agentnexus.sdui.v2.system.SystemCommandService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 连接接管后的初始化编排：先确认能力，再重发业务配置与系统期望值。
+ * 初始化与 Schema 协商的顺序。
+ *
+ * <p>这是全链路最容易出错的一段：平台与终端互等，任何一步的判定放宽都会表现为"连上了但没反应"。
+ * 因此用例围绕**边界时刻**组织 —— 什么时候允许下发业务，什么时候绝对不允许。</p>
  */
 class V2SessionBootstrapServiceTest {
 
     private static final String DEVICE = "dev-1";
+    private static final String WARMUP = "warmup-device";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private DeviceConnectionRegistry connections;
+
     private CapabilityRegistryV2 capabilities;
     private BusinessConfigService businessConfigService;
     private SystemCommandService systemCommandService;
@@ -43,97 +52,158 @@ class V2SessionBootstrapServiceTest {
 
     @BeforeEach
     void setUp() {
-        connections = new DeviceConnectionRegistry(mock(org.springframework.context.ApplicationEventPublisher.class));
-        capabilities = new CapabilityRegistryV2(objectMapper);
+        capabilities = new CapabilityRegistryV2(new InMemoryCapabilitySnapshotStore());
         businessConfigService = mock(BusinessConfigService.class);
         systemCommandService = mock(SystemCommandService.class);
         requests = mock(PlatformRequestService.class);
         when(requests.send(anyString(), anyString(), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
 
-        bootstrap = new V2SessionBootstrapService(connections, capabilities, businessConfigService,
-                systemCommandService, requests, objectMapper);
+        bootstrap = new V2SessionBootstrapService(capabilities, new SchemaStreamAssembler(objectMapper),
+                businessConfigService, systemCommandService, requests);
     }
 
-    private DeviceConnectionTakenOverEvent attachWithHash(String hash) {
-        DeviceConnection connection = connections.attach(DEVICE, V2TestSupport.openSession("s-1"),
-                V2TestSupport.handshake(DEVICE, hash));
-        return new DeviceConnectionTakenOverEvent(DEVICE, 0L, connection.getGeneration());
-    }
+    // ── 接管 ────────────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("hash 未知：请求完整 Schema，且暂不重发业务配置")
-    void requestsSchemaWhenHashUnknown() {
-        DeviceConnectionTakenOverEvent event = attachWithHash("unknownhash0000");
+    @DisplayName("连接接管只清协商上下文，不在此刻恢复业务")
+    void takeoverResetsNegotiationOnly() {
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+        capabilities.markReady(DEVICE);
 
-        bootstrap.onConnectionTakenOver(event);
+        bootstrap.onConnectionTakenOver(new DeviceConnectionTakenOverEvent(DEVICE, 1L, 2L));
 
-        verify(requests).send(eq(DEVICE), eq(V2Names.CAPABILITY_GET), any());
+        assertEquals(CapabilityRegistryV2.Readiness.HELLO_PENDING, capabilities.readinessOf(DEVICE));
+        // 新连接必须重新走完整 handshake，业务恢复只在 device.ready 之后
         verify(businessConfigService, never()).resendIfActive(anyString());
-        assertEquals(CapabilityRegistryV2.SyncState.PENDING, capabilities.syncStateOf(DEVICE));
+    }
+
+    // ── 请求缺失的 Schema ───────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("hash 未知：请求 command Schema，且不下发 schemas.ready")
+    void requestsMissingSchema() {
+        bootstrap.onHello(DEVICE, "lcd085.v2", "unknown-command-hash", "unknown-ui-hash");
+
+        ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+        verify(requests).send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMA_GET), body.capture());
+        assertEquals("command", ((Map<?, ?>) body.getValue()).get("kind"), "先取 command");
+        verify(requests, never()).send(anyString(), eq(V2Names.DEVICE_SCHEMAS_READY), any());
+        assertFalse(capabilities.businessAllowed(DEVICE));
     }
 
     @Test
-    @DisplayName("hash 已知：跳过完整同步，直接重发业务配置与系统期望值")
-    void skipsSyncWhenHashKnown() {
-        String knownHash = capabilities.cache(SimulatedLcd085Device.SCHEMA);
-        DeviceConnectionTakenOverEvent event = attachWithHash(knownHash);
+    @DisplayName("缓存命中：不再请求，直接下发 schemas.ready，但仍未放行业务")
+    void usesCacheAndSendsSchemasReady() {
+        warmCache();
 
-        bootstrap.onConnectionTakenOver(event);
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
 
-        verify(requests, never()).send(anyString(), eq(V2Names.CAPABILITY_GET), any());
-        verify(businessConfigService).resendIfActive(DEVICE);
-        verify(systemCommandService).resendDesired(DEVICE);
-        assertEquals(CapabilityRegistryV2.SyncState.SYNCED, capabilities.syncStateOf(DEVICE));
-    }
+        verify(requests, never()).send(anyString(), eq(V2Names.DEVICE_SCHEMA_GET), any());
+        ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+        verify(requests).send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMAS_READY), body.capture());
 
-    @Test
-    @DisplayName("Schema 上传校验通过后启用能力并补发业务配置")
-    void acceptsUploadedSchema() {
-        attachWithHash(simulatedDeviceHash());
-        assertEquals(CapabilityRegistryV2.SyncState.PENDING, capabilities.syncStateOf(DEVICE));
+        Map<?, ?> ready = (Map<?, ?>) body.getValue();
+        assertEquals(SimulatedLcd085Device.COMMAND_SCHEMA_HASH, ready.get("command_hash"));
+        assertEquals(SimulatedLcd085Device.UI_SCHEMA_HASH, ready.get("ui_hash"));
 
-        bootstrap.onSchemaUpload(DEVICE, schemaBytes());
-
-        assertEquals(CapabilityRegistryV2.SyncState.SYNCED, capabilities.syncStateOf(DEVICE));
-        assertTrue(capabilities.schemaFor(DEVICE).isPresent());
-        verify(businessConfigService).resendIfActive(DEVICE);
-        verify(systemCommandService).resendDesired(DEVICE);
-    }
-
-    @Test
-    @DisplayName("Schema 无法解析时标记失败且不启用")
-    void rejectsUnparsableSchema() {
-        attachWithHash("unknownhash0000");
-
-        bootstrap.onSchemaUpload(DEVICE, new byte[]{'{', 'o', 'o', 'p', 's'});
-
-        assertEquals(CapabilityRegistryV2.SyncState.FAILED, capabilities.syncStateOf(DEVICE));
+        assertEquals(CapabilityRegistryV2.Readiness.READY_SENT, capabilities.readinessOf(DEVICE));
+        assertFalse(capabilities.businessAllowed(DEVICE), "平台发出 ready ≠ 终端确认");
         verify(businessConfigService, never()).resendIfActive(anyString());
     }
 
     @Test
-    @DisplayName("过期的接管事件被忽略")
-    void ignoresStaleTakeoverEvent() {
-        attachWithHash("unknownhash0000");
-        // 模拟第二次接管后旧事件才到达
-        DeviceConnectionTakenOverEvent stale = new DeviceConnectionTakenOverEvent(DEVICE, 0L, 999L);
+    @DisplayName("两份 Schema 分片都收齐后下发 schemas.ready")
+    void sendsReadyAfterBothSchemasArrive() {
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+        capabilities.bind(DEVICE, V2TestSupport.terminalSchema(
+                SchemaKind.COMMAND, SimulatedLcd085Device.COMMAND_SCHEMA_JSON));
+        capabilities.bind(DEVICE, V2TestSupport.terminalSchema(
+                SchemaKind.UI, SimulatedLcd085Device.UI_SCHEMA_JSON));
 
-        bootstrap.onConnectionTakenOver(stale);
+        bootstrap.onSchemaReceived(DEVICE, SchemaKind.UI);
 
-        verify(requests, never()).send(anyString(), anyString(), any());
+        verify(requests).send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMAS_READY), any());
+        assertEquals(CapabilityRegistryV2.Readiness.READY_SENT, capabilities.readinessOf(DEVICE));
     }
 
-    private String simulatedDeviceHash() {
-        return com.zwbd.agentnexus.sdui.v2.capability.CapabilityHash
-                .compute(SimulatedLcd085Device.SCHEMA, objectMapper);
+    @Test
+    @DisplayName("重复推进不产生第二次 schemas.ready")
+    void readyIsSentOnce() {
+        warmCache();
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+
+        bootstrap.onSchemaReceived(DEVICE, SchemaKind.COMMAND);
+        bootstrap.onSchemaReceived(DEVICE, SchemaKind.UI);
+
+        verify(requests, times(1)).send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMAS_READY), any());
     }
 
-    private byte[] schemaBytes() {
-        try {
-            return objectMapper.writeValueAsBytes(SimulatedLcd085Device.SCHEMA);
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+    // ── 业务可用边界 ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("device.ready 之后才恢复业务配置与系统期望值")
+    void businessResumedOnlyAfterDeviceReady() {
+        warmCache();
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+
+        bootstrap.onDeviceReady(DEVICE);
+
+        assertEquals(CapabilityRegistryV2.Readiness.READY, capabilities.readinessOf(DEVICE));
+        verify(businessConfigService).resendIfActive(DEVICE);
+        verify(systemCommandService).resendDesired(DEVICE);
+    }
+
+    @Test
+    @DisplayName("Schema 未就位时的 device.ready 不放行业务")
+    void prematureDeviceReadyDoesNotResumeBusiness() {
+        bootstrap.onHello(DEVICE, "lcd085.v2", "unknown-command-hash", "unknown-ui-hash");
+
+        bootstrap.onDeviceReady(DEVICE);
+
+        assertEquals(CapabilityRegistryV2.Readiness.FAILED, capabilities.readinessOf(DEVICE));
+        verify(businessConfigService, never()).resendIfActive(anyString());
+        verify(systemCommandService, never()).resendDesired(anyString());
+    }
+
+    @Test
+    @DisplayName("schemas.ready 下发失败时标记协商失败，不放行业务")
+    void readyFailureBlocksBusiness() {
+        when(requests.send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMAS_READY), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        PlatformRequestService.Outcome.failure("invalid_request")));
+        warmCache();
+
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+
+        assertEquals(CapabilityRegistryV2.Readiness.FAILED, capabilities.readinessOf(DEVICE));
+        assertFalse(capabilities.businessAllowed(DEVICE));
+    }
+
+    @Test
+    @DisplayName("device.schema.get 失败时标记协商失败，不放行业务")
+    void schemaGetFailureBlocksBusiness() {
+        when(requests.send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMA_GET), any()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        PlatformRequestService.Outcome.failure("unsupported_request")));
+
+        bootstrap.onHello(DEVICE, "lcd085.v2", "unknown-command-hash", "unknown-ui-hash");
+
+        assertEquals(CapabilityRegistryV2.Readiness.FAILED, capabilities.readinessOf(DEVICE));
+    }
+
+    // ── 辅助 ────────────────────────────────────────────────────────────────
+
+    /** 先用另一台设备把两份 Schema 灌进全局缓存，使后续设备能走缓存命中路径。 */
+    private void warmCache() {
+        V2TestSupport.bootstrapCapability(capabilities, WARMUP);
+        assertTrue(capabilities.isKnown(SchemaKind.COMMAND, SimulatedLcd085Device.COMMAND_SCHEMA_HASH));
+        assertTrue(capabilities.isKnown(SchemaKind.UI, SimulatedLcd085Device.UI_SCHEMA_HASH));
     }
 }

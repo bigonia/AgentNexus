@@ -1,41 +1,94 @@
 package com.zwbd.agentnexus.sdui.v2.business;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 设备的完整业务配置（声明式绑定表）。
+ * 设备的完整业务配置（规则组列表）。
  *
- * <p>对应 01_INTERACTION_MODEL.md §6.2：平台通过 {@code business.update} 下发完整目标配置，
- * 终端先完整解析和校验再原子替换；首期不提供绑定级增删改等增量命令。</p>
+ * <p>终端接入指南 §5.1：规则**只能通过 {@code business.scenes.replace} 全量替换**，终端不提供读取、
+ * patch、单组删除或独立激活命令。平台必须保存完整目标列表 —— 删除某组时在下一次全量列表中省略它，
+ * 清空全部规则时发送 {@code {"scenes":[]}}。因此这里的 body 是完整快照而非增量。</p>
  *
- * <p>{@code configVersion} 由平台自增维护。缺口 G16：文档未规定终端是否回显版本号，
- * 平台侧首期只用它做本地漂移检测与日志关联，不作为协议确认依据。</p>
- *
- * <p>字段名与嵌套结构属于平台侧临时假设（缺口 G13），终端实现完成后需要对齐。</p>
+ * <p><b>{@code configVersion} 不进入 wire。</b>终端不回显版本号，也没有版本仲裁能力；它只是平台侧的
+ * 本地漂移检测与日志关联抓手。把它塞进 body 会让终端按未声明字段处理，徒增 {@code invalid_config}
+ * 风险。缺口 G16 由此收敛为"平台侧自有字段"。</p>
  *
  * @param deviceId      仅平台侧使用，下发时不进入 body（04_PROTOCOL_MODEL.md §2：消息不重复携带设备标识）
- * @param configVersion 平台自增版本号
- * @param triggers      绑定表
+ * @param configVersion 平台自增版本号，仅平台侧使用
+ * @param scenes        规则组列表
  */
-public record BusinessConfig(String deviceId, long configVersion, List<TriggerBinding> triggers) {
+public record BusinessConfig(String deviceId, long configVersion, List<BusinessScene> scenes) {
 
     public BusinessConfig {
-        triggers = triggers == null ? List.of() : List.copyOf(triggers);
+        scenes = scenes == null ? List.of() : List.copyOf(scenes);
+    }
+
+    /**
+     * 单规则组的便捷形态。
+     *
+     * <p>供 {@code /validate} 这类只关心"这段绑定能不能被接受"的调试入口使用，不参与下发。</p>
+     */
+    public static BusinessConfig ofScene(String deviceId, String sceneId, List<TriggerBinding> bindings) {
+        return new BusinessConfig(deviceId, 0L, List.of(new BusinessScene(sceneId, bindings)));
     }
 
     public static BusinessConfig empty(String deviceId, long configVersion) {
         return new BusinessConfig(deviceId, configVersion, List.of());
     }
 
-    /** 绑定数量为 0 也表示一份合法配置，与"无活动业务"是两个不同概念（01§6）。 */
+    /**
+     * 是否"没有任何绑定"。
+     *
+     * <p>注意与"没有规则组"不是一回事：{@code {"scenes":[]}} 与
+     * {@code {"scenes":[{"id":"x","bindings":[]}]}} 都会让终端进入无规则状态，但后者占一个 scene
+     * 名额。判断"有无活动业务"用绑定数，判断"能否跳过下发校验"也用绑定数（空配置没有动作可校验）。</p>
+     */
     public boolean isEmpty() {
-        return triggers.isEmpty();
+        return scenes.stream().allMatch(BusinessScene::isEmpty);
+    }
+
+    public boolean hasNoScenes() {
+        return scenes.isEmpty();
+    }
+
+    public int bindingCount() {
+        return scenes.stream().mapToInt(scene -> scene.bindings().size()).sum();
+    }
+
+    public int responseCount() {
+        return scenes.stream()
+                .flatMap(scene -> scene.bindings().stream())
+                .mapToInt(binding -> binding.responses().size())
+                .sum();
+    }
+
+    /**
+     * 扁平化的绑定视图（跨全部规则组）。
+     *
+     * <p>查找类需求（按下发 token 反查绑定）不需要知道绑定属于哪个规则组，因此保留这个视图，
+     * 让既有调用方不必都改成两级遍历。**写入路径一律走 {@link #scenes()}** —— 扁平视图无法表达
+     * 归属，拿它重建配置会丢掉分组。</p>
+     */
+    public List<TriggerBinding> triggers() {
+        return scenes.stream().flatMap(scene -> scene.bindings().stream()).toList();
+    }
+
+    public BusinessScene findScene(String sceneId) {
+        if (sceneId == null) {
+            return null;
+        }
+        return scenes.stream().filter(scene -> sceneId.equals(scene.id())).findFirst().orElse(null);
+    }
+
+    public boolean hasScene(String sceneId) {
+        return findScene(sceneId) != null;
     }
 
     public TriggerBinding findBinding(String triggerId) {
-        return triggers.stream()
+        return triggers().stream()
                 .filter(binding -> binding.triggerId().equals(triggerId))
                 .findFirst()
                 .orElse(null);
@@ -46,32 +99,89 @@ public record BusinessConfig(String deviceId, long configVersion, List<TriggerBi
         if (token == null) {
             return null;
         }
-        return triggers.stream()
+        return triggers().stream()
                 .filter(TriggerBinding::isPlatformTrigger)
                 .filter(binding -> token.equals(binding.token()))
                 .findFirst()
                 .orElse(null);
     }
 
-    /** 替换绑定表，用于准备阶段注入 token。 */
-    public BusinessConfig withTriggers(List<TriggerBinding> newTriggers) {
-        return new BusinessConfig(deviceId, configVersion, newTriggers);
+    /** 该云端 token 所属的规则组 id；找不到或非云端 token 时返回 {@code null}。 */
+    public String sceneIdOfToken(String token) {
+        if (token == null) {
+            return null;
+        }
+        for (BusinessScene scene : scenes) {
+            for (TriggerBinding binding : scene.bindings()) {
+                if (binding.isPlatformTrigger() && token.equals(binding.token())) {
+                    return scene.id();
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 替换规则组列表，用于准备阶段注入 token。 */
+    public BusinessConfig withScenes(List<BusinessScene> newScenes) {
+        return new BusinessConfig(deviceId, configVersion, newScenes);
     }
 
     public BusinessConfig withVersion(long newVersion) {
-        return new BusinessConfig(deviceId, newVersion, triggers);
+        return new BusinessConfig(deviceId, newVersion, scenes);
     }
 
     /**
-     * {@code business.update} 的 body。不含 {@code deviceId}。
+     * 从**部署记录**里固化的形态还原完整配置。
      *
-     * <p>在 01§6.2 的顺序要求下，终端需要"校验并暂存新配置 → 暂停分发 → 等待当前序列结束 →
-     * 原子替换"，因此 body 是完整快照而非增量。</p>
+     * <p>这是"平台重启后设备重连，把配置原样推回去"的入口。它必须还原**当时那一份**（含冻结的
+     * token），而不是按当前能力 Schema 重新准备一份：设备侧的本地响应序列在部署那一刻就已生效，
+     * 重新准备会签发新 token，与设备手里的那份对不上，结果是"配置推回去了但按键不响应"。
+     * 因此本方法只做形态转换，不签发任何 token、不改动任何字段。</p>
+     *
+     * @param persisted {@code {configVersion?, scenes:[{id,name,bindings:[...]}]}}；
+     *                  {@code configVersion} 缺失时取 {@code 0}（旧记录，只影响日志对照）
+     */
+    public static BusinessConfig fromPersisted(String deviceId, Map<String, Object> persisted) {
+        if (persisted == null) {
+            return empty(deviceId, 0L);
+        }
+        List<BusinessScene> scenes = new ArrayList<>();
+        if (persisted.get("scenes") instanceof List<?> list) {
+            for (Object item : list) {
+                BusinessScene scene = item instanceof Map<?, ?> raw
+                        ? BusinessScene.fromPersisted(asMap(raw)) : null;
+                if (scene != null) {
+                    scenes.add(scene);
+                }
+            }
+        }
+        Object version = persisted.get("configVersion");
+        long restoredVersion = version instanceof Number number ? number.longValue() : 0L;
+        return new BusinessConfig(deviceId, restoredVersion, scenes);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Map<?, ?> raw) {
+        return (Map<String, Object>) raw;
+    }
+
+    /**
+     * {@code business.scenes.replace} 的 body。不含 {@code deviceId}，也不含 {@code configVersion}。
+     *
+     * <p>终端需要"校验并暂存新配置 → 暂停分发 → 等待当前序列结束 → 原子替换"（01§6.2），
+     * 因此 body 是完整快照而非增量。</p>
      */
     public Map<String, Object> toWireBody() {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("configVersion", configVersion);
-        body.put("triggers", triggers.stream().map(TriggerBinding::toWire).toList());
+        body.put("scenes", scenes.stream().map(BusinessScene::toWire).toList());
         return body;
+    }
+
+    /** 实际下发成功的完整快照，包含平台侧版本与已签发的 token。 */
+    public Map<String, Object> toPersisted() {
+        Map<String, Object> persisted = new LinkedHashMap<>();
+        persisted.put("configVersion", configVersion);
+        persisted.put("scenes", scenes.stream().map(BusinessScene::toPersisted).toList());
+        return persisted;
     }
 }

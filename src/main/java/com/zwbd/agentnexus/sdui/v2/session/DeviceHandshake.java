@@ -3,19 +3,25 @@ package com.zwbd.agentnexus.sdui.v2.session;
 /**
  * 连接建立时的轻量握手信息。
  *
- * <p>对应 04_PROTOCOL_MODEL.md §3：除 {@code device_id} 外只需要 {@code protocol_version}
- * 和 {@code capability_hash}。首期不使用 {@code boot_id}。</p>
- *
- * <p>这三个字段的承载位置文档未定（缺口 G1），因此本记录允许任一项为 null，
- * 由接入层决定取连接参数还是首条 {@code device.hello} 请求。</p>
+ * <p>设备标识来自 WebSocket URL query 的 {@code deviceId}（终端接入指南 §1）。
+ * 协议版本与两份 Schema hash 不在 query 里，而是由连接建立后终端主动发送的
+ * {@code device.hello} 事件携带，见 {@code CapabilityRegistryV2#onHello}。本记录因此
+ * 允许两者为空：连接刚建立时只有设备标识是已知的。</p>
  */
-public record DeviceHandshake(String deviceId, String protocolVersion, String capabilityHash) {
+public record DeviceHandshake(String deviceId, String protocolVersion,
+                              String commandSchemaHash, String uiSchemaHash) {
 
-    public static DeviceHandshake of(String deviceId, String protocolVersion, String capabilityHash) {
-        return new DeviceHandshake(deviceId, protocolVersion, capabilityHash);
+    public static DeviceHandshake of(String deviceId, String protocolVersion,
+                                     String commandSchemaHash, String uiSchemaHash) {
+        return new DeviceHandshake(deviceId, protocolVersion, commandSchemaHash, uiSchemaHash);
     }
 
-    /** 用于把首条 hello 消息补齐到连接参数已解析出的设备标识上。 */
+    /** 仅设备标识的连接初始握手。 */
+    public static DeviceHandshake pending(String deviceId) {
+        return new DeviceHandshake(deviceId, null, null, null);
+    }
+
+    /** 用 {@code device.hello} 补齐协议版本与两份 hash。 */
     public DeviceHandshake merge(DeviceHandshake incoming) {
         if (incoming == null) {
             return this;
@@ -23,6 +29,12 @@ public record DeviceHandshake(String deviceId, String protocolVersion, String ca
         return new DeviceHandshake(
                 incoming.deviceId() != null ? incoming.deviceId() : deviceId,
                 incoming.protocolVersion() != null ? incoming.protocolVersion() : protocolVersion,
-                incoming.capabilityHash() != null ? incoming.capabilityHash() : capabilityHash);
+                incoming.commandSchemaHash() != null ? incoming.commandSchemaHash() : commandSchemaHash,
+                incoming.uiSchemaHash() != null ? incoming.uiSchemaHash() : uiSchemaHash);
+    }
+
+    /** 两份 hash 是否都已声明。 */
+    public boolean hasSchemaHashes() {
+        return commandSchemaHash != null && uiSchemaHash != null;
     }
 }

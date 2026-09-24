@@ -10,10 +10,21 @@ import java.util.Map;
  * 分支循环、动态跳转、等待云端业务结果、动态调用外部接口。因此本结构刻意只保留动作名与参数，
  * 不提供任何控制流字段。</p>
  *
+ * <p>wire 形态按终端接入指南 §5.1：{@code {"name":<动作名>,"body":{<参数>}}}。终端把动作名写在
+ * {@code name} 而不是 {@code action}，参数写在 {@code body} 而不是 {@code params}，平台侧字段名
+ * 保持内部语义，只在 {@link #toWire()} 一次映射——下半段改名字段名是最容易漂移的地方，收敛在一个
+ * 方法里比散在调用点可控。</p>
+ *
  * @param action 动作名，必须出现在能力 Schema 的 {@code actions} 中且可用于本地绑定
  * @param params 参数表；缺省为空表
  */
 public record ResponseStep(String action, Map<String, Object> params) {
+
+    /** 终端接入指南 §5.1：单条绑定允许的动作数下限。 */
+    public static final int MIN_PER_BINDING = 1;
+
+    /** 终端接入指南 §5.1：单条绑定允许的动作数上限。 */
+    public static final int MAX_PER_BINDING = 4;
 
     public ResponseStep {
         params = params == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(params));
@@ -32,13 +43,36 @@ public record ResponseStep(String action, Map<String, Object> params) {
         return new ResponseStep(action, newParams);
     }
 
-    /** 供终端使用的 wire 形式；参数为空时省略 {@code params}。 */
+    /** 供终端使用的 wire 形式；参数为空时省略 {@code body}。 */
     public Map<String, Object> toWire() {
         Map<String, Object> wire = new LinkedHashMap<>();
-        wire.put("action", action);
+        wire.put("name", action);
         if (!params.isEmpty()) {
-            wire.put("params", params);
+            wire.put("body", params);
         }
         return wire;
+    }
+
+    /**
+     * 从持久化的 wire 形态还原。
+     *
+     * <p>两个方向都要有：部署记录里固化的就是 wire 形态，而"重启后把配置重新推回设备"必须能把它
+     * 读回模型。只写 {@link #toWire()} 而不写这个方向，就会出现"库里存得下、重启后读不出来"——
+     * 数据看着都在，业务却恢复不了。</p>
+     *
+     * <p>缺 {@code name} 时返回 {@code null} 而不是造一个占位动作名：动作名决定终端执行什么，
+     * 猜一个等于伪造一条下行。</p>
+     */
+    @SuppressWarnings("unchecked")
+    public static ResponseStep fromWire(Map<String, Object> wire) {
+        if (wire == null) {
+            return null;
+        }
+        Object name = wire.get("name");
+        if (!(name instanceof String action) || action.isBlank()) {
+            return null;
+        }
+        Object body = wire.get("body");
+        return new ResponseStep(action, body instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of());
     }
 }

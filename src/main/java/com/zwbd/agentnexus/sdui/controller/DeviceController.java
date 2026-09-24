@@ -12,6 +12,7 @@ import com.zwbd.agentnexus.sdui.service.SduiDeviceService;
 import com.zwbd.agentnexus.sdui.service.TelemetryTrendService;
 import com.zwbd.agentnexus.sdui.v2.business.BusinessConfig;
 import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
+import com.zwbd.agentnexus.sdui.v2.business.BusinessScene;
 import com.zwbd.agentnexus.sdui.v2.business.ResponseStep;
 import com.zwbd.agentnexus.sdui.v2.business.TriggerBinding;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
@@ -202,10 +203,15 @@ public class DeviceController {
     // ── 当前生效的业务绑定 ──
 
     /**
-     * 设备上此刻挂着什么：触发绑定、云端 Trigger token 是否存在、平台侧上下文引用、本地响应序列。
+     * 设备上此刻挂着什么：规则组、触发绑定、云端 Trigger token 是否存在、平台侧上下文引用、
+     * 本地响应序列。
      *
      * <p>这是闭环第⑤⑥步的唯一可观测出口——排查"按钮按了没反应"时，先看这里有没有那条绑定。
      * token 只以"存在与否"的形式暴露，前端不感知其取值。</p>
+     *
+     * <p>按规则组分组返回，并同时给出终端 wire 上的 {@code trigger} 名（{@code wireTrigger}）：
+     * 排查时手上通常只有终端日志里的名字，内部逻辑 {@code triggerId} 与它对不上（云端触发在 wire 上
+     * 是 {@code platform.trigger.<token>}），两栏并排能省掉一次换算。</p>
      */
     @GetMapping("/{deviceId}/bindings")
     public ApiResponse<Map<String, Object>> bindings(@PathVariable String deviceId) {
@@ -215,11 +221,13 @@ public class DeviceController {
         result.put("deviceId", deviceId);
         result.put("online", capabilities.online(deviceId));
         result.put("active", active.isPresent());
-        result.put("maxBindingsPerConfig", businessConfigService.maxBindingsPerConfig());
+        result.put("maxScenes", businessConfigService.maxScenes());
+        result.put("maxBindingsPerScene", businessConfigService.maxBindingsPerScene());
 
         if (active.isEmpty()) {
             result.put("appliedAt", null);
             result.put("configVersion", null);
+            result.put("scenes", List.of());
             result.put("bindings", List.of());
             return ApiResponse.ok(result);
         }
@@ -229,25 +237,44 @@ public class DeviceController {
                 ? active.get().appliedAt().toString() : null);
         result.put("configVersion", config.configVersion());
 
+        List<Map<String, Object>> scenes = new ArrayList<>();
         List<Map<String, Object>> bindings = new ArrayList<>();
-        for (TriggerBinding binding : config.triggers()) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("triggerId", binding.triggerId());
-            entry.put("source", binding.source() != null ? binding.source().wire() : null);
-            entry.put("hasToken", binding.token() != null && !binding.token().isBlank());
-            entry.put("contextRef", binding.contextRef());
-            List<Map<String, Object>> responses = new ArrayList<>();
-            for (ResponseStep step : binding.responses()) {
-                Map<String, Object> stepEntry = new LinkedHashMap<>();
-                stepEntry.put("action", step.action());
-                stepEntry.put("params", step.params());
-                responses.add(stepEntry);
+        for (BusinessScene scene : config.scenes()) {
+            Map<String, Object> sceneEntry = new LinkedHashMap<>();
+            sceneEntry.put("id", scene.id());
+            sceneEntry.put("name", scene.name());
+            List<Map<String, Object>> sceneBindings = new ArrayList<>();
+            for (TriggerBinding binding : scene.bindings()) {
+                Map<String, Object> entry = bindingEntry(binding);
+                sceneBindings.add(entry);
+                bindings.add(entry);
             }
-            entry.put("responses", responses);
-            bindings.add(entry);
+            sceneEntry.put("bindings", sceneBindings);
+            scenes.add(sceneEntry);
         }
+        result.put("scenes", scenes);
+        // 扁平视图保留：既有排查脚本按它取值，改成两级会让"这台设备一共有几条绑定"这个
+        // 最常问的问题多一层遍历。
         result.put("bindings", bindings);
         return ApiResponse.ok(result);
+    }
+
+    private Map<String, Object> bindingEntry(TriggerBinding binding) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("triggerId", binding.triggerId());
+        entry.put("wireTrigger", binding.wireTrigger());
+        entry.put("source", binding.source() != null ? binding.source().wire() : null);
+        entry.put("hasToken", binding.token() != null && !binding.token().isBlank());
+        entry.put("contextRef", binding.contextRef());
+        List<Map<String, Object>> responses = new ArrayList<>();
+        for (ResponseStep step : binding.responses()) {
+            Map<String, Object> stepEntry = new LinkedHashMap<>();
+            stepEntry.put("action", step.action());
+            stepEntry.put("params", step.params());
+            responses.add(stepEntry);
+        }
+        entry.put("responses", responses);
+        return entry;
     }
 
     // ── 遥测 ──

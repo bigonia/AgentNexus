@@ -4,8 +4,8 @@ import com.zwbd.agentnexus.sdui.model.SduiDevice;
 import com.zwbd.agentnexus.sdui.model.SduiDeviceTelemetry;
 import com.zwbd.agentnexus.sdui.repo.SduiDeviceRepository;
 import com.zwbd.agentnexus.sdui.repo.SduiDeviceTelemetryRepository;
-import com.zwbd.agentnexus.sdui.section.SectionOrchestrationService;
 import com.zwbd.agentnexus.sdui.section.SectionPresets;
+import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -21,7 +21,7 @@ public class DeviceLifecycleService {
 
     private final SduiDeviceRepository deviceRepository;
     private final SduiDeviceTelemetryRepository telemetryRepository;
-    private final SectionOrchestrationService orchestrationService;
+    private final PrimaryViewPublisher primaryViewPublisher;
 
     private static final long OFFLINE_TIMEOUT_SECONDS = 90L;
     private static final long CLAIM_CODE_TTL_MINUTES = 15L;
@@ -149,7 +149,7 @@ public class DeviceLifecycleService {
         String code = device.getClaimCode();
         if (code == null || code.isBlank()) return;
         try {
-            orchestrationService.sendScene(device.getDeviceId(),
+            primaryViewPublisher.publish(device.getDeviceId(),
                     SectionPresets.claimCodeScene(code));
         } catch (Exception e) {
             log.warn("Failed to push claim code scene to device {}: {}", device.getDeviceId(), e.getMessage());

@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <ul>
  *   <li><b>请求日志只记录调试下达的请求</b>（内存环形缓冲，重启即失）。工作流驱动的执行不看这里，
- *       看 {@code /node-workflows/{id}/runs/{runId}}——那是有持久化运行记录的正式路径。</li>
+ *       看 {@code /api/v1/sdui/debug/runs/{runId}}——那是有持久化运行记录的正式路径。</li>
  *   <li><b>事件流只转发平台内部已有事件</b>（交互上报、业务清理、连接接管），不自造事件类型。
  *       平台不镜像终端的微观执行状态，所以这里也不会看到"按钮按下"这类终端内部过程。</li>
  * </ul>

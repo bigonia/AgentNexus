@@ -28,44 +28,52 @@ public final class SimulatedLcd085Device {
     /**
      * 一个典型 LCD_085 固件的能力 Schema。
      *
+     * <p><b>取值必须逐字来自终端接入指南</b>（§5.1 的 triggers / responses、§8 的 requests、
+     * §6.1 的五类 Section、§9 的索引面限制）。这份常量是平台侧测试对"终端声明了什么"的唯一替身，
+     * 一旦它用的是平台自己的命名（例如 {@code rgb.effect.set}、{@code prompt.play}），
+     * 测试会全绿而真机必挂——因为校验器的动作门禁查的就是这份清单。</p>
+     *
      * <p>两侧动作都要声明：{@code binding} 侧是终端能在本地响应序列里就地执行的动作，
-     * {@code request} 侧是平台可以主动下发的动作。二者命名空间不同（例如本地绑定是
-     * {@code display.section.show}，平台请求是 {@code display.section}），且方向不可互换——
-     * 只声明一侧就必须在另一侧不可达。早先的桩只声明了 {@code binding} 侧，导致"平台可达性"
-     * 这条判定在测试里无从验证。</p>
+     * {@code request} 侧是平台可以主动下发的动作。二者命名空间不同，且方向不可互换——
+     * 只声明一侧就必须在另一侧不可达。</p>
      */
     public static final CapabilitySchemaV2 SCHEMA = new CapabilitySchemaV2(
             "2",
             "1",
             "LCD_085",
             List.of(
-                    new CapabilitySchemaV2.TriggerSpec("button.ok", "physical", true, 4),
-                    new CapabilitySchemaV2.TriggerSpec("button.up", "physical", true, 4),
-                    new CapabilitySchemaV2.TriggerSpec("button.down", "physical", true, 4),
+                    new CapabilitySchemaV2.TriggerSpec("button.pwr.down", "physical", true, 4),
+                    new CapabilitySchemaV2.TriggerSpec("button.pwr.up", "physical", true, 4),
+                    new CapabilitySchemaV2.TriggerSpec("button.pwr.short_press", "physical", true, 4),
+                    new CapabilitySchemaV2.TriggerSpec("button.pwr.long_press", "physical", true, 4),
+                    new CapabilitySchemaV2.TriggerSpec("button.plus.down", "physical", true, 4),
+                    new CapabilitySchemaV2.TriggerSpec("button.plus.up", "physical", true, 4),
+                    new CapabilitySchemaV2.TriggerSpec("button.plus.short_press", "physical", true, 4),
+                    new CapabilitySchemaV2.TriggerSpec("button.plus.long_press", "physical", true, 4),
                     new CapabilitySchemaV2.TriggerSpec("platform.trigger", "platform", true, 4)
             ),
             List.of(
-                    // ── 本地绑定额 ──
+                    // ── 本地绑定额（指南 §5.1 responses）──
                     new CapabilitySchemaV2.ActionSpec("audio.record.start", List.of(), List.of("binding")),
                     new CapabilitySchemaV2.ActionSpec("audio.record.stop", List.of(), List.of("binding")),
                     new CapabilitySchemaV2.ActionSpec("audio.record.toggle", List.of(), List.of("binding")),
-                    new CapabilitySchemaV2.ActionSpec("rgb.effect.set", List.of(
+                    new CapabilitySchemaV2.ActionSpec("feedback.rgb.set", List.of(
                             new CapabilitySchemaV2.ParamSpec("r", "int", true, 0, 255, null),
                             new CapabilitySchemaV2.ParamSpec("g", "int", true, 0, 255, null),
-                            new CapabilitySchemaV2.ParamSpec("b", "int", true, 0, 255, null)
+                            new CapabilitySchemaV2.ParamSpec("b", "int", true, 0, 255, null),
+                            new CapabilitySchemaV2.ParamSpec("brightness", "int", false, 0, 100, null)
                     ), List.of("binding")),
-                    new CapabilitySchemaV2.ActionSpec("display.section.show", List.of(
-                            new CapabilitySchemaV2.ParamSpec("sectionId", "string", true, null, null, null)
-                    ), List.of("binding")),
-                    new CapabilitySchemaV2.ActionSpec("prompt.play", List.of(
-                            new CapabilitySchemaV2.ParamSpec("preset", "enum", true, null, null,
-                                    List.of("start", "stop", "error"))
+                    new CapabilitySchemaV2.ActionSpec("feedback.rgb.off", List.of(), List.of("binding")),
+                    new CapabilitySchemaV2.ActionSpec("platform.interaction.report", List.of(
+                            new CapabilitySchemaV2.ParamSpec("token", "string", true, null, null, null)
                     ), List.of("binding")),
 
-                    // ── 平台请求侧 ──
-                    new CapabilitySchemaV2.ActionSpec("capability.get", List.of(), List.of("request")),
-                    new CapabilitySchemaV2.ActionSpec("display.section", List.of(
-                            new CapabilitySchemaV2.ParamSpec("section", "object", true, null, null, null)
+                    // ── 平台请求侧（指南 §8 + §5.1 + §6 + §7 + §3）──
+                    // 只列终端真的声明过的请求名。旧协议的两个名字（capability.get、
+                    // display.section）**不在**这里：终端从未声明它们，放进桩里会让
+                    // "平台发了一个终端不认识的请求"这类缺陷在测试里显示为通过。
+                    new CapabilitySchemaV2.ActionSpec("display.section.set", List.of(
+                            new CapabilitySchemaV2.ParamSpec("scene", "object", false, null, null, null)
                     ), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("display.image.begin", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("display.image.end", List.of(), List.of("request")),
@@ -73,7 +81,6 @@ public final class SimulatedLcd085Device {
                     new CapabilitySchemaV2.ActionSpec("display.canvas.close", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("audio.start", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("audio.stop", List.of(), List.of("request")),
-                    new CapabilitySchemaV2.ActionSpec("audio.abort", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("system.volume.set", List.of(
                             new CapabilitySchemaV2.ParamSpec("value", "int", true, 0, 100, null)
                     ), List.of("request")),
@@ -82,7 +89,16 @@ public final class SimulatedLcd085Device {
                     ), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("system.reboot", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("system.provisioning.start", List.of(), List.of("request")),
-                    new CapabilitySchemaV2.ActionSpec("business.update", List.of(), List.of("request")),
+                    new CapabilitySchemaV2.ActionSpec("device.schema.get", List.of(
+                            new CapabilitySchemaV2.ParamSpec("kind", "string", true, null, null, null)
+                    ), List.of("request")),
+                    new CapabilitySchemaV2.ActionSpec("device.schemas.ready", List.of(
+                            new CapabilitySchemaV2.ParamSpec("command_hash", "string", true, null, null, null),
+                            new CapabilitySchemaV2.ParamSpec("ui_hash", "string", true, null, null, null)
+                    ), List.of("request")),
+                    new CapabilitySchemaV2.ActionSpec("business.scenes.replace", List.of(
+                            new CapabilitySchemaV2.ParamSpec("scenes", "array", true, null, null, null)
+                    ), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("business.reset", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("business.trigger", List.of(
                             new CapabilitySchemaV2.ParamSpec("token", "string", true, null, null, null)
@@ -92,12 +108,44 @@ public final class SimulatedLcd085Device {
                     new CapabilitySchemaV2.ScreenSpec(128, 128, false),
                     new CapabilitySchemaV2.UiSpec(
                             List.of("status_section", "metrics_section", "text_section", "menu_section", "chart_section"),
-                            List.of("section", "image", "canvas")),
-                    new CapabilitySchemaV2.ImageSpec(32768, 16),
+                            List.of("template", "image", "canvas")),
+                    new CapabilitySchemaV2.ImageSpec(8192, 16),
                     new CapabilitySchemaV2.CanvasSpec(List.of("16x16", "32x32", "64x64", "128x128"),
                             List.of(1, 2, 4), 10),
-                    new CapabilitySchemaV2.AudioSpec(List.of("pcm_s16le"), 16000, 65536)
+                    new CapabilitySchemaV2.AudioSpec(List.of("pcm_s16le"), 22050, 65536)
             ));
+
+    /**
+     * 终端 Command Schema 的原始 JSON 形态（接入指南 §3.1）。
+     *
+     * <p>为什么与 {@link #SCHEMA} 并存：{@code SCHEMA} 是平台内部的能力投影（带参数约束，供校验器与
+     * 动作映射使用），而协商路径吃的是**终端发来的原始字节**——两者字段完全不同。只留投影的话，
+     * 协商测试会用一个终端永远不会发的东西当输入，测出来的绿没有意义。</p>
+     */
+    public static final String COMMAND_SCHEMA_JSON = """
+            {"protocol_version":"lcd085.v2","schema_version":2,
+             "triggers":["button.pwr.down","button.pwr.up","button.pwr.short_press","button.pwr.long_press",
+                         "button.plus.down","button.plus.up","button.plus.short_press","button.plus.long_press",
+                         "platform.trigger.*"],
+             "responses":["audio.record.start","audio.record.stop","audio.record.toggle",
+                          "feedback.rgb.set","feedback.rgb.off","platform.interaction.report"],
+             "requests":["business.reset","business.scenes.replace","business.trigger",
+                         "system.volume.set","system.brightness.set","display.section.set",
+                         "display.image.begin","display.image.end","display.canvas.open","display.canvas.close",
+                         "system.provisioning.start","system.reboot","audio.start","audio.stop",
+                         "device.schema.get","device.schemas.ready"],
+             "sections":["status_section","metrics_section","text_section","menu_section","chart_section"],
+             "indexed_surface":{"sizes":[16,32,64,128],"palette_sizes":[2,4,16],
+                                "bits_per_index":[1,2,4],"max_frame_bytes":8192}}
+            """;
+
+    /** 终端 UI Schema 的原始 JSON 形态（接入指南 §3.1）。 */
+    public static final String UI_SCHEMA_JSON = """
+            {"templates":["status_section","metrics_section","text_section","menu_section","chart_section"],
+             "primary_view":{"modes":["template","image","canvas"]},
+             "indexed_surface":{"sizes":[16,32,64,128],"palette_sizes":[2,4,16],
+                                "bits_per_index":[1,2,4],"max_frame_bytes":8192}}
+            """;
 
     private final String deviceId;
     private final EnvelopeCodec codec;
@@ -114,23 +162,36 @@ public final class SimulatedLcd085Device {
         return deviceId;
     }
 
-    public String capabilityHash() {
-        return CapabilityHash.compute(SCHEMA, objectMapper);
-    }
+    /** 终端在 {@code device.hello} 中声明的 command schema hash。 */
+    public static final String COMMAND_SCHEMA_HASH = CapabilityHash.sha256Hex(COMMAND_SCHEMA_JSON);
 
-    /** 构造握手用的连接查询参数。 */
+    /** 终端在 {@code device.hello} 中声明的 ui schema hash。 */
+    public static final String UI_SCHEMA_HASH = CapabilityHash.sha256Hex(UI_SCHEMA_JSON);
+
+    /**
+     * 连接查询参数。
+     *
+     * <p>v2 只在 query 里带 {@code deviceId}：协议版本与两份 hash 由连接建立后的
+     * {@code device.hello} 事件携带，不再走 query（接入指南 §1）。</p>
+     */
     public String connectionQuery() {
-        return "?deviceId=" + deviceId + "&protocol_version=2&capability_hash=" + capabilityHash();
+        return "?deviceId=" + deviceId;
     }
 
     // ── 上行：终端 → 平台 ────────────────────────────────────────────────────
 
-    public String helloRequest(String requestId) {
+    /**
+     * 构造 {@code device.hello} 事件。
+     *
+     * <p>v2 里 hello 是**事件**（无 id），字段为 {@code protocol_version} / {@code command_schema_hash} /
+     * {@code ui_schema_hash}；设备标识不重复携带，它来自连接 query（接入指南 §1、§3.1）。</p>
+     */
+    public String hello() {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("deviceId", deviceId);
-        body.put("protocolVersion", "2");
-        body.put("capabilityHash", capabilityHash());
-        return codec.toJson(codec.encodeRequest(requestId, V2Names.DEVICE_HELLO, body));
+        body.put("protocol_version", "lcd085.v2");
+        body.put("command_schema_hash", COMMAND_SCHEMA_HASH);
+        body.put("ui_schema_hash", UI_SCHEMA_HASH);
+        return codec.toJson(codec.encodeEvent(V2Names.DEVICE_HELLO, body));
     }
 
     /** 构造对平台请求的结果回执。 */
@@ -156,7 +217,7 @@ public final class SimulatedLcd085Device {
     public byte[] capabilitySchemaFrame() {
         try {
             byte[] payload = objectMapper.writeValueAsBytes(SCHEMA);
-            return BinaryFrameCodecV2.encode(BinaryDataType.CAPABILITY_SCHEMA, payload, 65_536);
+            return BinaryFrameCodecV2.encode(BinaryDataType.SCHEMA_CHUNK, payload, 65_536);
         } catch (Exception e) {
             throw new IllegalStateException("无法序列化模拟 Schema", e);
         }
@@ -164,7 +225,7 @@ public final class SimulatedLcd085Device {
 
     /** 构造上行 PCM 帧。 */
     public byte[] audioFrame(int byteCount) {
-        return BinaryFrameCodecV2.encode(BinaryDataType.AUDIO, new byte[byteCount], 65_536);
+        return BinaryFrameCodecV2.encode(BinaryDataType.AUDIO_UPLINK, new byte[byteCount], 65_536);
     }
 
     // ── 下行：平台 → 终端 ────────────────────────────────────────────────────

@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 新连接建立 → 平台将新连接设为当前连接 → 旧连接失效 → 旧连接后续消息全部忽略
  * </pre>
  *
- * <p>与旧的 {@code DeviceSessionManager} 的关键差异：</p>
+ * <p>连接与设备生命周期由同一 v2 接入层维护：</p>
  * <ul>
  *   <li>不写设备表、不记连接日志，只维护连接本身（旧实现把连接管理与设备持久化耦合在一起）；</li>
  *   <li>引入 {@code generation}，使上行报文可以做代次校验，旧连接消息被明确忽略而非静默处理。</li>

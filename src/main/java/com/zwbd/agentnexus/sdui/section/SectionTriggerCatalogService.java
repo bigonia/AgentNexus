@@ -84,8 +84,7 @@ public class SectionTriggerCatalogService {
         if (pageJson == null || pageJson.isBlank()) {
             return new SectionTriggerCatalog(null, deviceId, board, online, List.of());
         }
-        // Delegate to the existing JSON parser in CapabilityNodeCatalogService is not accessible,
-        // so we inline a minimal parser here.
+        // Parse the ad-hoc JSON directly; it is not persisted yet.
         try {
             com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
             @SuppressWarnings("unchecked")

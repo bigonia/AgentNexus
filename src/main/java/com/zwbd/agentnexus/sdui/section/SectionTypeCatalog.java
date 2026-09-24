@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import java.util.*;
 
 /**
- * Platform-defined catalog of all Section template types.
+ * Platform-defined catalog of all supported Section types.
  *
  * Each Section type defines:
  * - display fields: what data the platform can send
@@ -25,14 +25,7 @@ import java.util.*;
  */
 @Slf4j
 @Component
-// 保留（修正 2026-09-18）：本类不是旧协议路径。ui.SduiUiTemplateService 用它做 Section 类型与字段校验，
-// 数据由平台配置 sdui-event-catalog.yml 驱动，属于 UI 模板域的类型目录。
-// 待收敛（P5c，依赖 T6 定稿）：YAML 内的类型集合从 14 类收敛为 03_UI_MODEL.md §2.1 的五类；
-// 收敛的是内容，不是本类。见 12_DESIGN_NOTES.md §7 与 11_FEATURE_MATRIX.md 5.15。
-//
-// 解耦（2026-09-20，T17）：原先经 @Lazy EventRegistry 取 sectionTypes，使 v2.display.SectionDataCodec
-// （→ 本类 → EventRegistry）把整个旧事件模型拖进保留闭包。本类只需要 YAML 里的 section type 条目，
-// 那是配置加载器的产物，与运行时事件模型无关，故改为直接依赖 EventCatalogLoader。
+// 目录直接读取事件目录 YAML 的 Section 条目；运行时不依赖旧事件模型。
 public class SectionTypeCatalog {
 
     private final EventCatalogLoader catalogLoader;

@@ -1,0 +1,167 @@
+package com.zwbd.agentnexus.sdui.v2.capability;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolException;
+import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolErrors;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 终端 Schema 分片流的组装与校验。
+ *
+ * <p>对应终端接入指南 §3.2：终端先发 {@code device.schema.begin}，再发若干
+ * {@code 0x31} 二进制分片，最后发 {@code device.schema.end}。平台必须校验：</p>
+ *
+ * <ul>
+ *   <li>kind 与 hash 一致（begin 声明 vs end 声明 vs hello 声明）；</li>
+ *   <li>分片序号连续（从 0 递增，不允许跳号或重复）；</li>
+ *   <li>实收分片数与声明 {@code chunks} 一致；</li>
+ *   <li>实收字节数与声明 {@code length} 一致；</li>
+ *   <li>原始字节 SHA-256 等于声明 hash；</li>
+ *   <li>内容能解析为 JSON object。</li>
+ * </ul>
+ *
+ * <p>任何一项失败都不得确认 ready，也不得缓存失败内容。</p>
+ */
+@Slf4j
+@Component
+public class SchemaStreamAssembler {
+
+    /** 分片负载上限：字节 1(类型) + 2(序号) + 最多 768 字节 JSON。 */
+    public static final int MAX_CHUNK_BYTES = 4 + 768;
+
+    private final Map<String, Map<SchemaKind, Stream>> streams = new ConcurrentHashMap<>();
+    private final ObjectMapper objectMapper;
+
+    public SchemaStreamAssembler(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    /** {@code device.schema.begin}：登记一条待接收的 Schema 流。 */
+    public void begin(String deviceId, SchemaKind kind, String hash, int length, int chunks) {
+        if (hash == null || hash.isBlank() || length < 0 || chunks <= 0) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                    "非法 schema.begin 声明: kind=" + kind + ", length=" + length + ", chunks=" + chunks);
+        }
+        streams.computeIfAbsent(deviceId, key -> new EnumMap<>(SchemaKind.class))
+                .put(kind, new Stream(hash, length, chunks));
+        log.debug("开始接收 Schema 分片: device={}, kind={}, length={}, chunks={}", deviceId, kind, length, chunks);
+    }
+
+    /**
+     * 处理一帧 {@code 0x31} 分片。
+     *
+     * <pre>
+     * payload[0]    Schema 类型：0=command，1=ui
+     * payload[1..2] 分片序号，大端 uint16，从 0 连续递增
+     * payload[3..]  原始 Schema UTF-8 JSON 字节
+     * </pre>
+     *
+     * @return 是否消费（没有对应活动流时返回 false）
+     */
+    public boolean append(String deviceId, byte[] payload) {
+        if (payload == null || payload.length < 3) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "schema 分片过短");
+        }
+        SchemaKind kind = SchemaKind.fromBinary(payload[0] & 0xFF)
+                .orElseThrow(() -> new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                        "未知 schema 分片类型: " + (payload[0] & 0xFF)));
+        Map<SchemaKind, Stream> byKind = streams.get(deviceId);
+        Stream stream = byKind == null ? null : byKind.get(kind);
+        if (stream == null) {
+            // 没有 begin 就来的分片：不建立隐式流，丢弃并记录
+            return false;
+        }
+        int index = ((payload[1] & 0xFF) << 8) | (payload[2] & 0xFF);
+        if (index != stream.next) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                    "schema 分片序号不连续: 期望 " + stream.next + "，实际 " + index);
+        }
+        if (payload.length - 3 > 768) {
+            throw new ProtocolException(ProtocolErrors.FRAME_TOO_LARGE, "schema 分片超过 768 字节");
+        }
+        stream.data.write(payload, 3, payload.length - 3);
+        stream.next++;
+        return true;
+    }
+
+    /**
+     * {@code device.schema.end}：收尾并校验。
+     *
+     * @param declaredHash end 报文中声明的 hash，必须与 begin 一致
+     * @return 校验通过的 Schema
+     */
+    public TerminalSchema finish(String deviceId, SchemaKind kind, String declaredHash) {
+        Map<SchemaKind, Stream> byKind = streams.get(deviceId);
+        Stream stream = byKind == null ? null : byKind.remove(kind);
+        if (stream == null) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "没有对应的 schema 流: " + kind);
+        }
+        if (byKind.isEmpty()) {
+            streams.remove(deviceId);
+        }
+        if (declaredHash == null || !declaredHash.equalsIgnoreCase(stream.hash)) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "schema hash 声明不一致");
+        }
+        byte[] raw = stream.data.toByteArray();
+        if (stream.next != stream.chunks) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                    "schema 分片数不符: 声明 " + stream.chunks + "，实收 " + stream.next);
+        }
+        if (raw.length != stream.length) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                    "schema 长度不符: 声明 " + stream.length + "，实收 " + raw.length);
+        }
+        if (!CapabilityHash.sha256Hex(raw).equalsIgnoreCase(stream.hash)) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "schema 摘要不匹配");
+        }
+        JsonNode json;
+        try {
+            json = objectMapper.readTree(new String(raw, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "schema 不是合法 JSON: " + e.getMessage());
+        }
+        if (json == null || !json.isObject()) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "schema 必须是 JSON object");
+        }
+        log.info("Schema 分片校验通过: device={}, kind={}, hash={}, bytes={}", deviceId, kind, stream.hash, raw.length);
+        return new TerminalSchema(kind, stream.hash.toLowerCase(), raw, json);
+    }
+
+    /** 连接断开或接管时清理未完成的流。 */
+    public void clear(String deviceId) {
+        streams.remove(deviceId);
+    }
+
+    /** 当前是否有等待中的流（用于测试与可观测）。 */
+    public Optional<SchemaKind> pendingKind(String deviceId) {
+        Map<SchemaKind, Stream> byKind = streams.get(deviceId);
+        if (byKind == null || byKind.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(byKind.keySet().iterator().next());
+    }
+
+    private static final class Stream {
+
+        private final String hash;
+        private final int length;
+        private final int chunks;
+        private final ByteArrayOutputStream data = new ByteArrayOutputStream();
+        private int next;
+
+        private Stream(String hash, int length, int chunks) {
+            this.hash = hash;
+            this.length = length;
+            this.chunks = chunks;
+        }
+    }
+}

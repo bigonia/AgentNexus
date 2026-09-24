@@ -167,15 +167,17 @@ sdui:
     language: zh
   # LCD_085 重构后的 v2 协议上限与超时。
   # 当前值是平台保护性默认值，见 docs/sdui/TERMINAL_CONTRACT.md。
-  # 真实终端确认 T4/T5/T8/T9 后需要按固件能力对齐。
+  # 规则组相关上限已按终端接入指南 §5.1 的实际声明取值（8 / 16 / 4 / 31 bytes / 95 bytes）。
   v2:
     request-timeout-ms: 10000
     request-timeout-scan-ms: 1000
     max-binary-frame-bytes: 8192
     max-control-queue: 256
-    max-bindings-per-config: 32
-    max-responses-per-binding: 8
-    max-token-length: 48
+    max-scenes: 8
+    max-bindings-per-scene: 16
+    max-responses-per-binding: 4
+    max-scene-id-bytes: 31
+    max-token-length: 95
     audio-receive-timeout-ms: 15000
     audio-timeout-scan-ms: 2000
     canvas-pending-frame-depth: 1

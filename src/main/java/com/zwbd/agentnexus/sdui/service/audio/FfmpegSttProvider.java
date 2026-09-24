@@ -245,3 +245,4 @@ public class FfmpegSttProvider implements SttProvider {
         return model != null && (model.contains("/") || model.contains("\\") || model.endsWith(".bin"));
     }
 }
+

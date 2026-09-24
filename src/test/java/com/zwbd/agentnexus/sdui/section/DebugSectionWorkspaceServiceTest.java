@@ -1,8 +1,8 @@
 package com.zwbd.agentnexus.sdui.section;
 
-import com.zwbd.agentnexus.sdui.protocol.catalog.DeviceCapabilityProjection;
-import com.zwbd.agentnexus.sdui.protocol.catalog.FieldSpec;
-import com.zwbd.agentnexus.sdui.protocol.catalog.SectionSpec;
+import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
+import com.zwbd.agentnexus.sdui.v2.capability.CapabilitySchemaV2;
+import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -18,8 +18,8 @@ import static org.mockito.Mockito.*;
 
 class DebugSectionWorkspaceServiceTest {
 
-    private DeviceCapabilityProjection capabilityProjection;
-    private SectionOrchestrationService orchestrationService;
+    private CapabilityQueryService capabilities;
+    private PrimaryViewPublisher primaryViewPublisher;
     private SectionTypeCatalog mockCatalog;
     private PageService mockPageService;
     private DebugSectionWorkspaceService service;
@@ -29,8 +29,8 @@ class DebugSectionWorkspaceServiceTest {
 
     @BeforeEach
     void setUp() {
-        capabilityProjection = mock(DeviceCapabilityProjection.class);
-        orchestrationService = mock(SectionOrchestrationService.class);
+        capabilities = mock(CapabilityQueryService.class);
+        primaryViewPublisher = mock(PrimaryViewPublisher.class);
         mockCatalog = mock(SectionTypeCatalog.class);
         when(mockCatalog.get(anyString())).thenReturn(Optional.empty());
         when(mockCatalog.isValidType(anyString())).thenReturn(true);
@@ -96,37 +96,14 @@ class DebugSectionWorkspaceServiceTest {
         doAnswer(inv -> pageStore.remove(inv.getArgument(0)))
                 .when(mockPageService).delete(anyString());
 
-        service = new DebugSectionWorkspaceService(capabilityProjection, new SectionDataCodec(mockCatalog), orchestrationService, mockCatalog, mockPageService);
-
-        when(capabilityProjection.sections("dev-1")).thenReturn(List.of(
-                new SectionSpec(
-                        "hero_section",
-                        List.of(
-                                new FieldSpec("value", "string"),
-                                new FieldSpec("label", "string"),
-                                new FieldSpec("subtitle", "string"),
-                                new FieldSpec("tone", "string"),
-                                new FieldSpec("iconSrc", "string"),
-                                new FieldSpec("iconSymbol", "string"),
-                                new FieldSpec("progress", "int")
-                        ),
-                        true,
-                        List.of("add", "update", "remove"),
-                        List.of()
-                ),
-                new SectionSpec(
-                        "text_section",
-                        List.of(
-                                new FieldSpec("title", "string"),
-                                new FieldSpec("body", "string")
-                        ),
-                        true,
-                        List.of("add", "update", "remove"),
-                        List.of()
-                )
-        ));
-        when(orchestrationService.sendScene(eq("dev-1"), any())).thenReturn(true);
-        when(orchestrationService.sendPatch(eq("dev-1"), any())).thenReturn(true);
+        service = new DebugSectionWorkspaceService(capabilities, new SectionDataCodec(mockCatalog), primaryViewPublisher, mockCatalog, mockPageService);
+        CapabilitySchemaV2 schema = new CapabilitySchemaV2("lcd085.v2", "1", "test",
+                List.of(), List.of(), new CapabilitySchemaV2.Surface(null,
+                new CapabilitySchemaV2.UiSpec(List.of("hero_section", "text_section"), List.of("section")),
+                null, null, null));
+        when(capabilities.schemaOf("dev-1")).thenReturn(Optional.of(schema));
+        when(primaryViewPublisher.publish(eq("dev-1"), any())).thenReturn(true);
+        when(primaryViewPublisher.publishPatch(eq("dev-1"), any(), any())).thenReturn(true);
     }
 
     @Test
@@ -164,7 +141,7 @@ class DebugSectionWorkspaceServiceTest {
         assertEquals(1, sections.size());
         assertEquals(createdSectionIds.get(0), sections.get(0).get("sectionId"));
 
-        verify(orchestrationService).sendScene(eq("dev-1"), any());
+        verify(primaryViewPublisher).publish(eq("dev-1"), any());
     }
 
     @Test
@@ -244,7 +221,7 @@ class DebugSectionWorkspaceServiceTest {
         assertEquals(1, sectionsAfterRemove.size());
         assertEquals(heroSectionId, sectionsAfterRemove.get(0).get("sectionId"));
 
-        verify(orchestrationService, times(3)).sendPatch(eq("dev-1"), any());
+        verify(primaryViewPublisher, times(3)).publishPatch(eq("dev-1"), any(), any());
     }
 
     @Test

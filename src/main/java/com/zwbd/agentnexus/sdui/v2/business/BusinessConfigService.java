@@ -26,13 +26,15 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <pre>
  * business.reset    清理业务运行状态，不清理连接 / 能力缓存 / 系统命令期望值
- * business.update   全量原子替换声明式配置，不隐含 reset，不停止已运行的持续动作
+ * business.scenes.replace 全量原子替换声明式配置，不隐含 reset，不停止已运行的持续动作
  * business.trigger  按 token 触发绑定，只接收一次最终结果
  * </pre>
  *
  * <p>平台侧持有"该设备当前生效的完整配置"，这是 04_PROTOCOL_MODEL.md §9 要求平台承担的兜底职责
- * （重连后重新完整下发）。缺口 G17：首期该状态为内存实现，平台重启后需要由业务层重新
- * {@code update}。</p>
+ * （重连后重新完整下发）。内存缓存是**快**路径，持久化的部署记录是**对**路径：缓存未命中时回落到
+ * {@link ActiveBusinessSource}，把当时固化的那份配置连同冻结的 token 一起取回来。
+ * 少了这个回落，平台重启后就会出现"设备连上了、界面还在、按键全不响应"——配置没丢，
+ * 只是平台忘了去哪儿找它（缺口 G17 由此收敛）。</p>
  */
 @Slf4j
 @Service
@@ -50,6 +52,7 @@ public class BusinessConfigService {
     private final PlatformRequestService requests;
     private final V2ProtocolProperties properties;
     private final ApplicationEventPublisher eventPublisher;
+    private final ActiveBusinessSource restoredConfigs;
 
     private final Map<String, ActiveBusinessState> activeByDevice = new ConcurrentHashMap<>();
     private final AtomicLong versionSequence = new AtomicLong();
@@ -59,13 +62,15 @@ public class BusinessConfigService {
                                  InteractionTokenService tokenService,
                                  PlatformRequestService requests,
                                  V2ProtocolProperties properties,
-                                 ApplicationEventPublisher eventPublisher) {
+                                 ApplicationEventPublisher eventPublisher,
+                                 ActiveBusinessSource restoredConfigs) {
         this.capabilities = capabilities;
         this.validator = validator;
         this.tokenService = tokenService;
         this.requests = requests;
         this.properties = properties;
         this.eventPublisher = eventPublisher;
+        this.restoredConfigs = restoredConfigs;
     }
 
     // ── 校验与准备 ──────────────────────────────────────────────────────────
@@ -90,48 +95,88 @@ public class BusinessConfigService {
      *
      * <p>01§3 要求 token "本身就是云端 Trigger 的控制参数"；01§4 要求平台"在下发绑定时为该
      * Response 提供一个有长度上限的不透明 token"。两者都在这里生成。</p>
+     *
+     * <p>按**规则组**逐个处理而不是把绑定表拍平：token 注入是逐条绑定的改写，拍平后再重建会丢掉
+     * 分组，而分组正是终端激活规则组的依据。</p>
      */
     public Prepared prepare(String deviceId, BusinessConfig draft) {
+        return prepareForDeployment(deviceId, draft, null, null);
+    }
+
+    /**
+     * 部署专用准备：注入 token 与版本号，并为上报 token 填入 {@code deploymentId} + {@code flowKey}。
+     *
+     * <p>这是 M8 部署下发的入口，与 {@link #prepare} 的区别只有一点：上报 token（{@code
+     * platform.interaction.report}）签发时带上部署 id 与环节 key。M6 的完整闭环——终端跑完本地
+     * 序列上报、平台据此恢复"哪次部署的哪个环节"——靠的就是这两个字段（D3）；普通 {@link #prepare}
+     * 在不知道部署时留空，而部署路径必然知道，留空反而是把已经确定的事实写丢。</p>
+     *
+     * <p>{@code flowKey} 取该 binding 所属规则组的 {@code name}（{@code SceneCompiler} 产 scene 时
+     * 把环节 key 写进了 scene 的 name，见 {@code ScenePlanCodec.sceneToMap}），因此同一个 scene 里
+     * 所有上报 token 都指向同一个环节——这正是"一个 scene = 一个环节"的编译结论。</p>
+     *
+     * @param deploymentId 冻结的部署 id；{@code null} 时退化为普通 prepare（不上报环节定位）
+     */
+    public Prepared prepareForDeployment(String deviceId, BusinessConfig draft, String deploymentId, String flowKey) {
         long version = versionSequence.incrementAndGet();
         List<String> issued = new ArrayList<>();
-        List<TriggerBinding> bindings = new ArrayList<>();
+        List<BusinessScene> scenes = new ArrayList<>(draft.scenes().size());
 
-        for (TriggerBinding binding : draft.triggers()) {
-            TriggerSource source = binding.source() != null
-                    ? binding.source()
-                    : TriggerSource.infer(binding.triggerId());
-            // 业务侧给定了上下文引用就用它（工作流部署写入 wf:<workflowId>:<triggerNodeId>），
-            // 否则退化成只标识绑定的形式，供非工作流场景关联日志。
-            String contextRef = binding.hasContext()
-                    ? binding.contextRef()
-                    : "binding:" + binding.triggerId();
-
-            String triggerToken = binding.token();
-            if (source == TriggerSource.PLATFORM && (triggerToken == null || triggerToken.isBlank())) {
-                triggerToken = tokenService.issueTriggerToken(deviceId, binding.triggerId(), contextRef);
-                issued.add(triggerToken);
+        for (BusinessScene scene : draft.scenes()) {
+            // 部署路径下，scene 的 name 就是环节 key（编译期写入），作为该 scene 内上报 token 的 flowKey
+            String sceneFlowKey = deploymentId == null ? null
+                    : (flowKey != null ? flowKey : scene.name());
+            List<TriggerBinding> bindings = new ArrayList<>(scene.bindings().size());
+            for (TriggerBinding binding : scene.bindings()) {
+                bindings.add(prepareBinding(deviceId, scene.id(), binding, issued, deploymentId, sceneFlowKey));
             }
-
-            List<ResponseStep> steps = new ArrayList<>(binding.responses().size());
-            for (ResponseStep step : binding.responses()) {
-                if (!V2Names.ACTION_PLATFORM_REPORT.equals(step.action())) {
-                    steps.add(step);
-                    continue;
-                }
-                Map<String, Object> params = new LinkedHashMap<>(step.params());
-                Object existing = params.get("token");
-                if (existing == null || String.valueOf(existing).isBlank()) {
-                    String reportToken = tokenService.issueReportToken(deviceId, binding.triggerId(), contextRef);
-                    params.put("token", reportToken);
-                    issued.add(reportToken);
-                }
-                steps.add(step.withParams(params));
-            }
-
-            bindings.add(new TriggerBinding(binding.triggerId(), source, triggerToken, steps, binding.contextRef()));
+            scenes.add(scene.withBindings(bindings));
         }
 
-        return new Prepared(draft.withTriggers(bindings).withVersion(version), issued);
+        return new Prepared(draft.withScenes(scenes).withVersion(version), issued);
+    }
+
+    private TriggerBinding prepareBinding(String deviceId, String sceneId, TriggerBinding binding,
+                                          List<String> issued) {
+        return prepareBinding(deviceId, sceneId, binding, issued, null, null);
+    }
+
+    private TriggerBinding prepareBinding(String deviceId, String sceneId, TriggerBinding binding,
+                                          List<String> issued, String deploymentId, String flowKey) {
+        TriggerSource source = binding.source() != null
+                ? binding.source()
+                : TriggerSource.infer(binding.triggerId());
+        // 业务侧给定了上下文引用就用它（工作流部署写入 wf:<workflowId>:<triggerNodeId>），
+        // 否则退化成只标识绑定的形式，供非工作流场景关联日志。带上规则组是因为
+        // 云端 triggerId 是常量 "platform.trigger"，只靠它无法区分同一设备的多个绑定。
+        String contextRef = binding.hasContext()
+                ? binding.contextRef()
+                : "binding:" + sceneId + "/" + binding.triggerId();
+
+        String triggerToken = binding.token();
+        if (source == TriggerSource.PLATFORM && (triggerToken == null || triggerToken.isBlank())) {
+            triggerToken = tokenService.issueTriggerToken(deviceId, binding.triggerId(), contextRef);
+            issued.add(triggerToken);
+        }
+
+        List<ResponseStep> steps = new ArrayList<>(binding.responses().size());
+        for (ResponseStep step : binding.responses()) {
+            if (!V2Names.ACTION_PLATFORM_REPORT.equals(step.action())) {
+                steps.add(step);
+                continue;
+            }
+            Map<String, Object> params = new LinkedHashMap<>(step.params());
+            Object existing = params.get("token");
+            if (existing == null || String.valueOf(existing).isBlank()) {
+                String reportToken = tokenService.issue(InteractionToken.Domain.REPORT, deviceId,
+                        binding.triggerId(), contextRef, deploymentId, flowKey);
+                params.put("token", reportToken);
+                issued.add(reportToken);
+            }
+            steps.add(step.withParams(params));
+        }
+
+        return new TriggerBinding(binding.triggerId(), source, triggerToken, steps, binding.contextRef());
     }
 
     // ── 下发 ────────────────────────────────────────────────────────────────
@@ -146,12 +191,37 @@ public class BusinessConfigService {
         try {
             capabilities.requireBusinessAllowed(deviceId);
         } catch (RuntimeException e) {
+            // 先做准入再准备：这里失败时还没有签发任何 token，不需要清理
+            log.warn("业务配置下发被拒绝: device={}, reason={}", deviceId, e.getMessage());
+            return CompletableFuture.completedFuture(
+                    PlatformRequestService.Outcome.failure(ProtocolErrors.RESOURCE_EXHAUSTED));
+        }
+        return applyPrepared(deviceId, prepare(deviceId, draft));
+    }
+
+    /**
+     * 下发一份**已经准备好**的配置（token 与版本号已注入）。
+     *
+     * <p>为什么需要这一步：部署路径必须把"设备当时到底收到什么"冻结进部署记录，而这份记录里的
+     * token 正是把终端的本地序列与平台续接对上的那把钥匙（M6.1 的 {@code token → 环节}）。
+     * 若部署只持久化草稿、由本类在 {@code apply} 内部另行准备，就会落库一份<b>没有 token</b> 的计划，
+     * 与真正发出去的报文不一致 —— 排查时两份对不上，且重连重发时无从取材。
+     * 因此把"准备"与"下发"拆开，让调用方在同一份 {@link Prepared} 上先冻结、再下发。</p>
+     *
+     * <p>准入与校验在这里重做一遍，不假设调用方已经做过：{@code Prepared} 只承载数据，
+     * 不承载"已通过校验"这个事实。</p>
+     */
+    public CompletableFuture<PlatformRequestService.Outcome> applyPrepared(String deviceId, Prepared prepared) {
+        try {
+            capabilities.requireBusinessAllowed(deviceId);
+        } catch (RuntimeException e) {
+            // 此时 token 已签发，必须撤销，否则注册表里会留下永远不会被使用的条目
+            tokenService.revokeAll(prepared.issuedTokens());
             log.warn("业务配置下发被拒绝: device={}, reason={}", deviceId, e.getMessage());
             return CompletableFuture.completedFuture(
                     PlatformRequestService.Outcome.failure(ProtocolErrors.RESOURCE_EXHAUSTED));
         }
 
-        Prepared prepared = prepare(deviceId, draft);
         BusinessConfigValidator.ValidationResult result =
                 validator.validate(capabilities.schemaFor(deviceId).orElse(null), prepared.config());
         if (!result.ok()) {
@@ -162,20 +232,28 @@ public class BusinessConfigService {
         }
 
         BusinessConfig config = prepared.config();
-        return requests.send(deviceId, V2Names.BUSINESS_UPDATE, config.toWireBody())
+        return requests.send(deviceId, V2Names.BUSINESS_SCENES_REPLACE, config.toWireBody())
                 .thenApply(outcome -> {
                     if (outcome.ok()) {
                         tokenService.retainOnly(deviceId, prepared.issuedTokens());
                         activeByDevice.put(deviceId, new ActiveBusinessState(config, Instant.now()));
-                        log.info("业务配置已生效: device={}, version={}, bindings={}, issuedTokens={}",
-                                deviceId, config.configVersion(), config.triggers().size(),
-                                prepared.issuedTokens().size());
+                        log.info("业务配置已生效: device={}, version={}, scenes={}, bindings={}, issuedTokens={}",
+                                deviceId, config.configVersion(), config.scenes().size(),
+                                config.bindingCount(), prepared.issuedTokens().size());
+                        // 指南 §5.1：每次全量替换都会取消当前激活组，平台必须通过下一次主视图下发
+                        // 重新选择 scene_id。这里只广播"规则已换"，重推由掌握当前视图的一侧执行。
+                        eventPublisher.publishEvent(new BusinessScenesAppliedEvent(
+                                deviceId, config.configVersion(), sceneIdsOf(config)));
                     } else {
                         tokenService.revokeAll(prepared.issuedTokens());
                         log.warn("业务配置下发失败，本地状态未改变: device={}, error={}", deviceId, outcome.error());
                     }
                     return outcome;
                 });
+    }
+
+    private static List<String> sceneIdsOf(BusinessConfig config) {
+        return config.scenes().stream().map(BusinessScene::id).toList();
     }
 
     /**
@@ -202,9 +280,9 @@ public class BusinessConfigService {
     }
 
     /**
-     * 业务切换：{@code business.reset → business.update}。
+     * 业务切换：{@code business.reset → business.scenes.replace}。
      *
-     * <p>01§6.3：由平台控制，首期不提供把二者封装为事务的组合命令。若 reset 成功后在 update 前
+     * <p>01§6.3：由平台控制，首期不提供把二者封装为事务的组合命令。若 reset 成功后在替换配置前
      * 断线或更新失败，"终端保持无活动业务状态，不恢复已经清理的旧业务"，平台重连后重新下发完整
      * 配置即可恢复。因此这里的失败处理是"不补偿"，只如实返回错误。</p>
      */
@@ -224,7 +302,7 @@ public class BusinessConfigService {
      * 一次最终成功或错误结果"。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> trigger(String deviceId, String token) {
-        ActiveBusinessState state = activeByDevice.get(deviceId);
+        ActiveBusinessState state = activeStateOrRestore(deviceId);
         if (state == null) {
             return CompletableFuture.completedFuture(
                     PlatformRequestService.Outcome.failure(ProtocolErrors.BUSINESS_NOT_ACTIVE));
@@ -247,18 +325,18 @@ public class BusinessConfigService {
      * @return 是否成功受理
      */
     public boolean handleInteractionReport(String deviceId, String token) {
-        Optional<InteractionTokenService.TokenRef> resolved = tokenService.resolveReport(token);
+        Optional<InteractionToken> resolved = tokenService.resolveReport(token);
         if (resolved.isEmpty()) {
             log.warn("收到未登记的业务上报 token，已丢弃: device={}, token={}", deviceId, mask(token));
             return false;
         }
-        InteractionTokenService.TokenRef ref = resolved.get();
+        InteractionToken ref = resolved.get();
         if (!ref.deviceId().equals(deviceId)) {
             log.warn("业务上报 token 与来源设备不匹配，已丢弃: device={}, tokenDevice={}",
                     deviceId, ref.deviceId());
             return false;
         }
-        if (!activeByDevice.containsKey(deviceId)) {
+        if (activeStateOrRestore(deviceId) == null) {
             log.warn("当前无活动业务，业务上报已丢弃: device={}, triggerId={}", deviceId, ref.triggerId());
             return false;
         }
@@ -276,10 +354,10 @@ public class BusinessConfigService {
      * 连接接管后幂等重发当前完整配置。
      *
      * <p>04§3：不使用 {@code boot_id}，网络重连与终端重启都重新发送完整配置。由于
-     * {@code business.update} 不等于 {@code business.reset}，重新下发不会停止终端仍在运行的持续动作。</p>
+     * {@code business.scenes.replace} 不等于 {@code business.reset}，重新下发不会停止终端仍在运行的持续动作。</p>
      */
     public void resendIfActive(String deviceId) {
-        ActiveBusinessState state = activeByDevice.get(deviceId);
+        ActiveBusinessState state = activeStateOrRestore(deviceId);
         if (state == null) {
             log.debug("设备当前无生效业务配置，接管后无需重发: device={}", deviceId);
             return;
@@ -288,12 +366,61 @@ public class BusinessConfigService {
             log.info("设备能力尚未同步，暂缓重发业务配置: device={}", deviceId);
             return;
         }
-        requests.send(deviceId, V2Names.BUSINESS_UPDATE, state.config().toWireBody())
-                .thenAccept(outcome -> log.info("接管后业务配置重发结果: device={}, version={}, ok={}, error={}",
-                        deviceId, state.config().configVersion(), outcome.ok(), outcome.error()));
+        requests.send(deviceId, V2Names.BUSINESS_SCENES_REPLACE, state.config().toWireBody())
+                .thenAccept(outcome -> {
+                    if (!outcome.ok()) {
+                        log.warn("接管后业务配置重发失败: device={}, version={}, error={}",
+                                deviceId, state.config().configVersion(), outcome.error());
+                        return;
+                    }
+                    log.info("接管后业务配置重发成功: device={}, version={}",
+                            deviceId, state.config().configVersion());
+                    // 规则重发后必须重推视图：scenes.replace 会取消终端当前激活组（指南 §5.1），
+                    // 而规则组只能随视图下发原子生效（§5.2）。重连重投影（R17 / M9）要求"视图与规则组
+                    // 一起重新投影"——只重发规则会让设备"界面在、按键不响应"。这里广播与 applyPrepared
+                    // 同款事件，让 SceneActivationListener 重推当前主视图快照（异步，不阻塞消息线程）。
+                    eventPublisher.publishEvent(new BusinessScenesAppliedEvent(
+                            deviceId, state.config().configVersion(), sceneIdsOf(state.config())));
+                });
     }
 
     // ── 查询 ────────────────────────────────────────────────────────────────
+
+    /**
+     * 取该设备的生效状态，内存未命中时**回落**到持久化的部署记录。
+     *
+     * <p>这是"平台重启"唯一的补救点。冷启动后内存必然为空，而设备重连时会照常握手成功、平台照常
+     * 显示在线——如果这里直接返回空，现象就是"一切正常但按键没反应"，甚至比彻底连不上更难查。</p>
+     *
+     * <p>回落取回的是**当时固化的那一份**（含冻结的 token），不重新准备：设备手里的 token 与本地
+     * 响应序列是部署那一刻定下的，重新准备等于换了一把钥匙再让设备用旧锁。</p>
+     *
+     * <p>命中后写回内存，并把版本号水位抬到恢复值之上，避免新签发的版本号与设备侧已知的撞号。</p>
+     */
+    private ActiveBusinessState activeStateOrRestore(String deviceId) {
+        ActiveBusinessState cached = activeByDevice.get(deviceId);
+        if (cached != null) {
+            return cached;
+        }
+        if (deviceId == null || restoredConfigs == null) {
+            return null;
+        }
+        BusinessConfig restored = restoredConfigs.activeConfigOf(deviceId).orElse(null);
+        if (restored == null) {
+            return null;
+        }
+        if (restored.isEmpty() && restored.hasNoScenes()) {
+            // 固化内容为空：设备侧没有可执行规则，恢复它只会把"无活动业务"伪装成"有活动业务"
+            log.info("部署记录固化的业务配置为空，不恢复活动状态: device={}", deviceId);
+            return null;
+        }
+        versionSequence.updateAndGet(current -> Math.max(current, restored.configVersion()));
+        ActiveBusinessState restoredState = new ActiveBusinessState(restored, Instant.now());
+        ActiveBusinessState existing = activeByDevice.putIfAbsent(deviceId, restoredState);
+        log.info("业务配置已从部署记录恢复: device={}, version={}, scenes={}, bindings={}",
+                deviceId, restored.configVersion(), restored.scenes().size(), restored.bindingCount());
+        return existing != null ? existing : restoredState;
+    }
 
     public Optional<ActiveBusinessState> activeState(String deviceId) {
         return Optional.ofNullable(activeByDevice.get(deviceId));
@@ -323,7 +450,11 @@ public class BusinessConfigService {
     }
 
     /** 便于测试与调试：当前配置上限。 */
-    public int maxBindingsPerConfig() {
-        return properties.getMaxBindingsPerConfig();
+    public int maxScenes() {
+        return properties.getMaxScenes();
+    }
+
+    public int maxBindingsPerScene() {
+        return properties.getMaxBindingsPerScene();
     }
 }

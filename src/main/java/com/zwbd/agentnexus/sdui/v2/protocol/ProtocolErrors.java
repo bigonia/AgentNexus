@@ -17,6 +17,14 @@ public final class ProtocolErrors {
     /** 请求名未知或当前设备不支持。 */
     public static final String UNKNOWN_NAME = "unknown_name";
 
+    /**
+     * 初始化未完成（未收到 {@code device.ready}）或对应流未打开。
+     *
+     * <p>与终端接入指南 §10 的同名错误对齐：平台在能力协商完成前拒绝业务下发时使用它，
+     * 不再借用 {@code resource_exhausted}。</p>
+     */
+    public static final String NOT_READY = "not_ready";
+
     /** 设备不在线，或连接已被新连接接管。 */
     public static final String NOT_CONNECTED = "not_connected";
 

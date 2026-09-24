@@ -1,6 +1,8 @@
 package com.zwbd.agentnexus.sdui.section;
 
-import com.zwbd.agentnexus.sdui.protocol.catalog.DeviceCapabilityProjection;
+import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
+import com.zwbd.agentnexus.sdui.v2.capability.CapabilitySchemaV2;
+import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -19,20 +21,20 @@ public class DebugSectionWorkspaceService {
     private static final String SECTION_ID_PREFIX = "section_";
     private static final String WORKSPACE_PAGE_PREFIX = "ws_";
 
-    private final DeviceCapabilityProjection capabilityProjection;
+    private final CapabilityQueryService capabilities;
     private final SectionDataCodec sectionDataCodec;
-    private final SectionOrchestrationService orchestrationService;
+    private final PrimaryViewPublisher primaryViewPublisher;
     private final SectionTypeCatalog sectionTypeCatalog;
     private final PageService pageService;
 
-    public DebugSectionWorkspaceService(DeviceCapabilityProjection capabilityProjection,
+    public DebugSectionWorkspaceService(CapabilityQueryService capabilities,
                                         SectionDataCodec sectionDataCodec,
-                                        SectionOrchestrationService orchestrationService,
+                                        PrimaryViewPublisher primaryViewPublisher,
                                         SectionTypeCatalog sectionTypeCatalog,
                                         PageService pageService) {
-        this.capabilityProjection = capabilityProjection;
+        this.capabilities = capabilities;
         this.sectionDataCodec = sectionDataCodec;
-        this.orchestrationService = orchestrationService;
+        this.primaryViewPublisher = primaryViewPublisher;
         this.sectionTypeCatalog = sectionTypeCatalog;
         this.pageService = pageService;
     }
@@ -54,7 +56,7 @@ public class DebugSectionWorkspaceService {
                 () -> pageService.create(wsPageId, page.pageId(), page.layout().wireName(),
                         page.autoScroll(), page.autoScrollMs(), sectionMaps)
         );
-        boolean sent = orchestrationService.sendScene(deviceId, page.toScene(sectionDataCodec));
+        boolean sent = primaryViewPublisher.publish(deviceId, page.toScene(sectionDataCodec));
         return Map.of(
                 "deviceId", deviceId,
                 "sent", sent,
@@ -107,7 +109,8 @@ public class DebugSectionWorkspaceService {
         pageService.update(wsPageId, mutated.pageId(), mutated.layout().wireName(),
                 mutated.autoScroll(), mutated.autoScrollMs(), pageToSectionMaps(mutated));
 
-        boolean sent = orchestrationService.sendPatch(deviceId, new SectionPatch(mutated.pageId(), patchEntries));
+        boolean sent = primaryViewPublisher.publishPatch(deviceId,
+                new SectionPatch(mutated.pageId(), patchEntries), mutated.toScene(sectionDataCodec));
         return Map.of(
                 "deviceId", deviceId,
                 "sent", sent,
@@ -137,7 +140,7 @@ public class DebugSectionWorkspaceService {
         return result;
     }
 
-    // ── Section type lookup (used by EventStreamService) ──
+    // ── Section type lookup ──
 
     public String findSectionType(String deviceId, String sectionId) {
         SectionPageDefinition page = loadPage(deviceId);
@@ -487,8 +490,12 @@ public class DebugSectionWorkspaceService {
         if (sectionType.isBlank()) {
             throw new IllegalArgumentException("sectionType is required");
         }
-        boolean supported = capabilityProjection.sections(deviceId).stream()
-                .anyMatch(section -> section.type().equals(sectionType));
+        CapabilitySchemaV2 schema = capabilities.schemaOf(deviceId)
+                .orElseThrow(() -> new IllegalArgumentException("capability schema not synced: " + deviceId));
+        boolean supported = schema.surface() != null
+                && schema.surface().ui() != null
+                && schema.surface().ui().sectionTypes() != null
+                && schema.surface().ui().sectionTypes().contains(sectionType);
         if (!supported) {
             throw new IllegalArgumentException("unsupported sectionType: " + sectionType);
         }

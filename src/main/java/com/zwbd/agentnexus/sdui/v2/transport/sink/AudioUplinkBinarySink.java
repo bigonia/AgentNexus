@@ -26,7 +26,7 @@ public class AudioUplinkBinarySink implements V2Contexts.BinarySink {
 
     @Override
     public BinaryDataType dataType() {
-        return BinaryDataType.AUDIO;
+        return BinaryDataType.AUDIO_UPLINK;
     }
 
     @Override

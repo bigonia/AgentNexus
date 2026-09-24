@@ -9,6 +9,12 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+
+import java.util.List;
 
 /**
  * 音频流状态：方向互斥、异常终止与超时兜底。
@@ -20,7 +26,7 @@ class AudioStreamServiceTest {
         private long clock = 1_000L;
 
         Testable(V2ProtocolProperties properties) {
-            super(properties);
+            super(properties, List.of());
         }
 
         void advance(long millis) {
@@ -146,6 +152,27 @@ class AudioStreamServiceTest {
         assertEquals(AudioStreamService.State.ABNORMAL, service.stateOf("dev-1").orElseThrow().state());
         assertEquals(ProtocolErrors.REASON_BUFFER_FULL, service.stateOf("dev-1").orElseThrow().endReason());
         assertEquals(ProtocolErrors.REASON_PLAYBACK_TIMEOUT, service.stateOf("dev-2").orElseThrow().endReason());
+    }
+
+    @Test
+    @DisplayName("超时终止也向业务监听器发送上行部分录音")
+    void timeoutNotifiesLifecycleListener() {
+        AudioStreamLifecycleListener listener = mock(AudioStreamLifecycleListener.class);
+        AudioStreamService notifyingService = new AudioStreamService(properties, List.of(listener)) {
+            @Override
+            protected long now() {
+                return service.now();
+            }
+        };
+        notifyingService.start("dev-1", AudioStreamService.Direction.UPLINK);
+        service.advance(1_001L);
+
+        notifyingService.sweepTimeouts();
+
+        verify(listener).onStreamEnded(eq("dev-1"), argThat(state ->
+                state.direction() == AudioStreamService.Direction.UPLINK
+                        && state.state() == AudioStreamService.State.ABNORMAL
+                        && ProtocolErrors.REASON_BUFFER_FULL.equals(state.endReason())));
     }
 
     @Test

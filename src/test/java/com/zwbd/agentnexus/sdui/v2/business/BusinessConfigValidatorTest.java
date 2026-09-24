@@ -6,14 +6,21 @@ import com.zwbd.agentnexus.sdui.v2.sim.SimulatedLcd085Device;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 业务配置校验器：结构规则与能力约束。
+ * 业务配置校验器：规则组结构、终端上限、能力约束。
+ *
+ * <p>这些用例的实际作用是**把平台放行条件钉在终端声明上**。校验器一旦比终端宽松，现象就是
+ * "部署接口返回成功、设备静默不生效"；比终端严格则会让合法配置发不出去。两侧的每一条限制都应对应
+ * 一条终端声明的规则。</p>
  */
 class BusinessConfigValidatorTest {
 
@@ -24,17 +31,32 @@ class BusinessConfigValidatorTest {
         return ResponseStep.of(V2Names.ACTION_PLATFORM_REPORT, Map.of("token", token));
     }
 
+    private static TriggerBinding physical(String triggerId, ResponseStep... steps) {
+        return new TriggerBinding(triggerId, TriggerSource.PHYSICAL, null, List.of(steps));
+    }
+
+    private static TriggerBinding platform(String token, ResponseStep... steps) {
+        return new TriggerBinding("platform.trigger", TriggerSource.PLATFORM, token, List.of(steps));
+    }
+
+    private static BusinessConfig config(BusinessScene... scenes) {
+        return new BusinessConfig("dev-1", 1, List.of(scenes));
+    }
+
+    // ── 合法形态 ────────────────────────────────────────────────────────────
+
     @Test
-    @DisplayName("合法配置通过校验")
-    void acceptsValidConfig() {
-        BusinessConfig config = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null, List.of(
-                        ResponseStep.of("prompt.play", Map.of("preset", "start")),
-                        ResponseStep.of("audio.record.start"))),
-                new TriggerBinding("platform.trigger", TriggerSource.PLATFORM, "pt_abcdefghijklmnopqrstuvwx", List.of(
-                        ResponseStep.of("audio.record.stop"),
-                        report("rt_abcdefghijklmnopqrstuvwx")))
-        ));
+    @DisplayName("多规则组、同一按键在不同组下做不同事，是合法配置")
+    void acceptsSameTriggerInDifferentScenes() {
+        BusinessConfig config = config(
+                new BusinessScene("dashboard", List.of(
+                        physical("button.pwr.short_press",
+                                ResponseStep.of("feedback.rgb.set", Map.of("r", 0, "g", 96, "b", 255)),
+                                report("rt_dashboard")))),
+                new BusinessScene("assistant", List.of(
+                        physical("button.pwr.short_press",
+                                ResponseStep.of("audio.record.toggle"),
+                                report("rt_assistant")))));
 
         BusinessConfigValidator.ValidationResult result =
                 validator.validate(SimulatedLcd085Device.SCHEMA, config);
@@ -43,14 +65,106 @@ class BusinessConfigValidatorTest {
     }
 
     @Test
+    @DisplayName("空规则组列表是合法配置（等价于清空全部规则）")
+    void acceptsEmptySceneList() {
+        assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA,
+                BusinessConfig.empty("dev-1", 1)).ok());
+    }
+
+    // ── 规则组结构 ──────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("规则组数量超过终端上限 8 被拒绝")
+    void rejectsTooManyScenes() {
+        List<BusinessScene> scenes = new ArrayList<>();
+        for (int i = 0; i <= properties.getMaxScenes(); i++) {
+            scenes.add(new BusinessScene("s-" + i, List.of(
+                    physical("button.pwr.short_press", ResponseStep.of("audio.record.start")))));
+        }
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(
+                SimulatedLcd085Device.SCHEMA, new BusinessConfig("dev-1", 1, scenes));
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains("规则组数量"), result.errorSummary());
+    }
+
+    @Test
+    @DisplayName("scene.id 重复被拒绝")
+    void rejectsDuplicateSceneIds() {
+        BusinessConfig config = config(
+                new BusinessScene("same", List.of(
+                        physical("button.pwr.short_press", ResponseStep.of("audio.record.start")))),
+                new BusinessScene("same", List.of(
+                        physical("button.plus.short_press", ResponseStep.of("audio.record.stop")))));
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains("重复"), result.errorSummary());
+    }
+
+    @Test
+    @DisplayName("scene.id 按 UTF-8 字节计长：中文字符数合规但字节超标也要拒绝")
+    void rejectsSceneIdByByteLength() {
+        // 11 个汉字 = 33 bytes，字符数看着远低于 31
+        BusinessConfig config = config(new BusinessScene("场景标识符超过限制了呢",
+                List.of(physical("button.pwr.short_press", ResponseStep.of("audio.record.start")))));
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains("字节数"), result.errorSummary());
+    }
+
+    @Test
+    @DisplayName("scene.id 恰好 31 字节时接受，不做字符数判断")
+    void acceptsSceneIdAtExactByteLimit() {
+        String id = "a".repeat(properties.getMaxSceneIdBytes());
+        BusinessConfig config = config(new BusinessScene(id,
+                List.of(physical("button.pwr.short_press", ResponseStep.of("audio.record.start")))));
+
+        assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA, config).ok());
+    }
+
+    @Test
+    @DisplayName("同一规则组内 trigger 重复被拒绝")
+    void rejectsDuplicateTriggerWithinScene() {
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                physical("button.pwr.short_press", ResponseStep.of("audio.record.start")),
+                physical("button.pwr.short_press", ResponseStep.of("audio.record.stop")))));
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains(".trigger 在本规则组内重复"), result.errorSummary());
+    }
+
+    @Test
+    @DisplayName("单个规则组绑定数量超过 16 被拒绝")
+    void rejectsTooManyBindingsInScene() {
+        List<TriggerBinding> bindings = new ArrayList<>();
+        for (int i = 0; i <= properties.getMaxBindingsPerScene(); i++) {
+            // 同一 scene 内 trigger 不能重复，用 platform.trigger 的 token 区分
+            bindings.add(platform("pt_" + i, ResponseStep.of("audio.record.start")));
+        }
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA,
+                config(new BusinessScene("s-1", bindings)));
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains("bindings 数量"), result.errorSummary());
+    }
+
+    // ── 绑定与 token ────────────────────────────────────────────────────────
+
+    @Test
     @DisplayName("云端 Trigger 缺少 token 被拒绝")
     void rejectsPlatformTriggerWithoutToken() {
-        BusinessConfig config = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("platform.trigger", TriggerSource.PLATFORM, null,
-                        List.of(ResponseStep.of("audio.record.start")))));
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                platform(null, ResponseStep.of("audio.record.start")))));
 
-        BusinessConfigValidator.ValidationResult result =
-                validator.validate(SimulatedLcd085Device.SCHEMA, config);
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
         assertFalse(result.ok());
         assertTrue(result.errorSummary().contains("必须携带 token"), result.errorSummary());
@@ -59,159 +173,175 @@ class BusinessConfigValidatorTest {
     @Test
     @DisplayName("物理 Trigger 携带 token 被拒绝")
     void rejectsPhysicalTriggerWithToken() {
-        BusinessConfig config = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, "pt_whatever",
-                        List.of(ResponseStep.of("audio.record.start")))));
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                new TriggerBinding("button.pwr.short_press", TriggerSource.PHYSICAL, "pt_whatever",
+                        List.of(ResponseStep.of("audio.record.start"))))));
 
         assertFalse(validator.validate(SimulatedLcd085Device.SCHEMA, config).ok());
     }
 
     @Test
-    @DisplayName("token 超过长度上限被拒绝")
-    void rejectsOversizedToken() {
-        String tooLong = "pt_" + "a".repeat(properties.getMaxTokenLength());
-        BusinessConfig config = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("platform.trigger", TriggerSource.PLATFORM, tooLong,
-                        List.of(ResponseStep.of("audio.record.start")))));
+    @DisplayName("云端 token 在本配置内重复被拒绝（跨规则组也不允许）")
+    void rejectsDuplicateTokenAcrossScenes() {
+        BusinessConfig config = config(
+                new BusinessScene("s-1", List.of(platform("pt_same", ResponseStep.of("audio.record.start")))),
+                new BusinessScene("s-2", List.of(platform("pt_same", ResponseStep.of("audio.record.stop")))));
 
-        BusinessConfigValidator.ValidationResult result =
-                validator.validate(SimulatedLcd085Device.SCHEMA, config);
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
         assertFalse(result.ok());
-        assertTrue(result.errorSummary().contains("长度"), result.errorSummary());
+        assertTrue(result.errorSummary().contains("token 在本配置内重复"), result.errorSummary());
     }
 
     @Test
-    @DisplayName("未知 Trigger 被拒绝")
-    void rejectsUnknownTrigger() {
-        BusinessConfig config = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.long_press", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("audio.record.start")))));
+    @DisplayName("上报 token 超过终端上限 95 bytes 被拒绝")
+    void rejectsOversizedReportToken() {
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                physical("button.pwr.short_press", ResponseStep.of("audio.record.start"),
+                        report("rt_" + "x".repeat(TriggerBinding.REPORT_TOKEN_MAX_BYTES))))));
 
-        BusinessConfigValidator.ValidationResult result =
-                validator.validate(SimulatedLcd085Device.SCHEMA, config);
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains("超过终端上限"), result.errorSummary());
+    }
+
+    // ── 响应序列 ────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("响应序列为空被拒绝（终端要求 1～4 个动作）")
+    void rejectsEmptyResponseList() {
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                new TriggerBinding("button.pwr.short_press", TriggerSource.PHYSICAL, null, List.of()))));
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains("不能为空"), result.errorSummary());
+    }
+
+    @Test
+    @DisplayName("响应序列超过 4 个动作被拒绝")
+    void rejectsTooManyResponses() {
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                physical("button.pwr.short_press",
+                        ResponseStep.of("audio.record.start"),
+                        ResponseStep.of("audio.record.stop"),
+                        ResponseStep.of("feedback.rgb.off"),
+                        ResponseStep.of("feedback.rgb.set", Map.of("r", 1, "g", 2, "b", 3)),
+                        report("rt_x")))));
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains("超过上限"), result.errorSummary());
+    }
+
+    @Test
+    @DisplayName("未在能力 Schema 中声明的动作被拒绝")
+    void rejectsUnknownAction() {
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                physical("button.pwr.short_press", ResponseStep.of("display.section.show")))));
+
+        assertFalse(validator.validate(SimulatedLcd085Device.SCHEMA, config).ok());
+    }
+
+    @Test
+    @DisplayName("只声明平台请求的动作不能出现在本地响应序列中")
+    void rejectsRequestOnlyAction() {
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                physical("button.pwr.short_press", ResponseStep.of("system.reboot")))));
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
+
+        assertFalse(result.ok());
+        assertTrue(result.errorSummary().contains("不允许用于本地绑定"), result.errorSummary());
+    }
+
+    @Test
+    @DisplayName("未在能力 Schema 中声明的 Trigger 被拒绝")
+    void rejectsUnknownTrigger() {
+        BusinessConfig config = config(new BusinessScene("s-1", List.of(
+                physical("button.middle.short_press", ResponseStep.of("audio.record.start")))));
+
+        BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
         assertFalse(result.ok());
         assertTrue(result.errorSummary().contains("不在设备能力 Schema 中"), result.errorSummary());
     }
 
     @Test
-    @DisplayName("未知动作或不可用于绑定的动作被拒绝")
-    void rejectsInvalidActions() {
-        BusinessConfig unknownAction = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("audio.something.else")))));
-        assertFalse(validator.validate(SimulatedLcd085Device.SCHEMA, unknownAction).ok());
-
-        BusinessConfig requestOnlyAction = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("system.reboot")))));
-        assertFalse(validator.validate(SimulatedLcd085Device.SCHEMA, requestOnlyAction).ok());
-    }
-
-    @Test
-    @DisplayName("参数必填、范围与取值域均被校验")
-    void validatesParams() {
-        BusinessConfig missingRequired = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("rgb.effect.set", Map.of("r", 10, "g", 20))))));
-        assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA, missingRequired)
-                .errorSummary().contains("缺少必填参数"));
-
-        BusinessConfig outOfRange = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("rgb.effect.set", Map.of("r", 999, "g", 20, "b", 30))))));
+    @DisplayName("参数越界与缺失必填参数被拒绝")
+    void rejectsBadParams() {
+        BusinessConfig outOfRange = config(new BusinessScene("s-1", List.of(
+                physical("button.pwr.short_press",
+                        ResponseStep.of("feedback.rgb.set", Map.of("r", 300, "g", 0, "b", 0))))));
         assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA, outOfRange)
                 .errorSummary().contains("大于上限"));
 
-        BusinessConfig badEnum = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("prompt.play", Map.of("preset", "nope"))))));
-        assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA, badEnum)
-                .errorSummary().contains("不在取值域内"));
+        BusinessConfig missingRequired = config(new BusinessScene("s-1", List.of(
+                physical("button.pwr.short_press",
+                        ResponseStep.of("feedback.rgb.set", Map.of("r", 1))))));
+        assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA, missingRequired)
+                .errorSummary().contains("缺少必填参数"));
+    }
+
+    // ── 与视图的冲突预检 ────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("菜单视图 + 绑定原生按键的规则组被判为 ui_rule_conflict")
+    void detectsMenuNativeKeyConflict() {
+        BusinessScene scene = new BusinessScene("menu-scene", List.of(
+                physical("button.plus.short_press", report("rt_x"))));
+
+        String conflict = BusinessConfigValidator.menuConflictTrigger(scene, "menu_section");
+
+        assertEquals("button.plus.short_press", conflict);
+        assertFalse(BusinessConfigValidator.validateAgainstView(scene, "menu_section").ok());
     }
 
     @Test
-    @DisplayName("响应序列为空或超过上限被拒绝")
-    void validatesResponseSequenceSize() {
-        BusinessConfig empty = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null, List.of())));
-        assertFalse(validator.validate(SimulatedLcd085Device.SCHEMA, empty).ok());
+    @DisplayName("同一规则组配上非菜单视图不冲突")
+    void menuNativeKeyIsFineOutsideMenuView() {
+        BusinessScene scene = new BusinessScene("metrics-scene", List.of(
+                physical("button.plus.short_press", report("rt_x"))));
 
-        List<ResponseStep> tooMany = java.util.stream.IntStream
-                .range(0, properties.getMaxResponsesPerBinding() + 1)
-                .mapToObj(i -> ResponseStep.of("audio.record.start"))
-                .toList();
-        BusinessConfig oversized = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null, tooMany)));
-        assertFalse(validator.validate(SimulatedLcd085Device.SCHEMA, oversized).ok());
+        assertNull(BusinessConfigValidator.menuConflictTrigger(scene, "metrics_section"));
+        assertTrue(BusinessConfigValidator.validateAgainstView(scene, "metrics_section").ok());
     }
 
-    @Test
-    @DisplayName("platform.interaction.report 是平台专用 Response，不需要出现在能力 Schema 中")
-    void acceptsPlatformReportWithoutSchemaDeclaration() {
-        BusinessConfig config = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null, List.of(report("rt_token")))));
-
-        assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA, config).ok());
-    }
+    // ── 下发前的 wire 形态 ──────────────────────────────────────────────────
 
     @Test
-    @DisplayName("platform.interaction.report 缺少 token 被拒绝")
-    void rejectsPlatformReportWithoutToken() {
-        BusinessConfig config = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of(V2Names.ACTION_PLATFORM_REPORT)))));
+    @DisplayName("wire body 使用终端的 scenes/bindings/trigger/responses/name/body 词汇")
+    void wireBodyMatchesTerminalVocabulary() {
+        BusinessConfig config = config(new BusinessScene("dashboard", List.of(
+                physical("button.pwr.short_press",
+                        ResponseStep.of("audio.record.toggle"),
+                        ResponseStep.of("feedback.rgb.set", Map.of("r", 0, "g", 96, "b", 255))),
+                platform("pt_abc123", report("rt_def456")))));
 
-        assertFalse(validator.validate(SimulatedLcd085Device.SCHEMA, config).ok());
-    }
+        Map<String, Object> body = config.toWireBody();
 
-    @Test
-    @DisplayName("重复 triggerId 与重复 token 都被拒绝")
-    void rejectsDuplicates() {
-        BusinessConfig duplicateTrigger = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("audio.record.start"))),
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("audio.record.stop")))));
-        assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA, duplicateTrigger)
-                .errorSummary().contains("重复"));
+        assertEquals(java.util.Set.of("scenes"), body.keySet(), "只应有 scenes 一个顶层字段");
+        List<?> scenes = (List<?>) body.get("scenes");
+        Map<?, ?> scene = (Map<?, ?>) scenes.get(0);
+        assertEquals(java.util.Set.of("id", "bindings"), scene.keySet());
 
-        String shared = "pt_sharedtokenvalue0000";
-        BusinessConfig duplicateToken = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("platform.trigger.a", TriggerSource.PLATFORM, shared,
-                        List.of(ResponseStep.of("audio.record.start"))),
-                new TriggerBinding("platform.trigger.b", TriggerSource.PLATFORM, shared,
-                        List.of(ResponseStep.of("audio.record.start")))));
-        // 用 null schema 隔离 token 规则本身
-        BusinessConfigValidator.ValidationResult result = validator.validate(null, duplicateToken);
-        assertFalse(result.ok());
-        assertTrue(result.errorSummary().contains("token 在本配置内重复"), result.errorSummary());
-    }
+        List<?> bindings = (List<?>) scene.get("bindings");
+        Map<?, ?> physicalBinding = (Map<?, ?>) bindings.get(0);
+        assertEquals(java.util.Set.of("trigger", "responses"), physicalBinding.keySet());
+        assertEquals("button.pwr.short_press", physicalBinding.get("trigger"));
 
-    @Test
-    @DisplayName("绑定数量超过上限被拒绝")
-    void rejectsTooManyBindings() {
-        List<TriggerBinding> bindings = java.util.stream.IntStream
-                .range(0, properties.getMaxBindingsPerConfig() + 1)
-                .mapToObj(i -> new TriggerBinding("button.ok" + i, TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("audio.record.start"))))
-                .toList();
+        Map<?, ?> platformBinding = (Map<?, ?>) bindings.get(1);
+        assertEquals("platform.trigger.pt_abc123", platformBinding.get("trigger"),
+                "云端触发在 wire 上把 token 编码进 trigger 名");
 
-        BusinessConfig config = new BusinessConfig("dev-1", 1, bindings);
-        // 用 null schema 隔离数量规则本身，避免被未知 Trigger 规则掩盖
-        BusinessConfigValidator.ValidationResult result = validator.validate(null, config);
-        assertFalse(result.ok());
-        assertTrue(result.errorSummary().contains("绑定数量"), result.errorSummary());
-    }
-
-    @Test
-    @DisplayName("能力未同步（schema 为 null）时只做结构校验")
-    void skipsCapabilityChecksWithoutSchema() {
-        BusinessConfig config = new BusinessConfig("dev-1", 1, List.of(
-                new TriggerBinding("button.ok", TriggerSource.PHYSICAL, null,
-                        List.of(ResponseStep.of("unknown.action")))));
-
-        assertTrue(validator.validate(null, config).ok());
+        List<?> responses = (List<?>) physicalBinding.get("responses");
+        Map<?, ?> first = (Map<?, ?>) responses.get(0);
+        assertEquals(java.util.Set.of("name"), first.keySet(), "无参数时省略 body");
+        Map<?, ?> second = (Map<?, ?>) responses.get(1);
+        assertEquals(java.util.Set.of("name", "body"), second.keySet());
+        assertEquals("audio.record.toggle", first.get("name"));
     }
 }

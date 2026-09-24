@@ -1,12 +1,7 @@
 package com.zwbd.agentnexus.sdui.event;
 
-import com.zwbd.agentnexus.sdui.protocol.BinaryProtocolCodec;
-import com.zwbd.agentnexus.sdui.protocol.BinaryProtocolCodec.DecodedFrame;
-import com.zwbd.agentnexus.sdui.protocol.BinaryProtocolCodec.TlvEntry;
-
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.function.Function;
 
 /**
  * Runtime event instance — a concrete occurrence of an {@link EventDefinition}.
@@ -23,9 +18,7 @@ import java.util.function.Function;
  * </ul>
  *
  * <h3>Factory methods</h3>
- * Use {@link #fromBinaryInput} for UI3 binary events (msgType=9). It extracts
- * raw protocol fields only; {@link EventRegistry} resolves the configured event ID.
- * Use {@link #fromJsonTopic} for JSON-topic events such as audio.
+ * Use {@link #fromJsonTopic} for event-map input; {@link EventRegistry} resolves the configured event ID.
  * Use {@link #minimal} when only deviceId and eventId are known.
  */
 public record EventPayload(
@@ -44,7 +37,7 @@ public record EventPayload(
         /** Interactive element ID (button ID, list item ID, toggle option ID). */
         String nodeId,
 
-        /** Numeric event kind from the binary protocol (TLV 120). */
+        /** Numeric event kind supplied by the event producer. */
         int kind,
 
         /** Event-specific value (toggle state, input text, etc.). */
@@ -57,62 +50,7 @@ public record EventPayload(
         Map<String, Object> rawFields
 ) {
 
-    // TLV type constants are defined in BinaryProtocolCodec (authoritative source).
-    // Re-exported here for convenience:
-    public static final int TLV_KIND      = BinaryProtocolCodec.TLV_EVENT_KIND;
-    public static final int TLV_NODE_ID   = BinaryProtocolCodec.TLV_NODE_ID;
-    public static final int TLV_EVENT_NAME = BinaryProtocolCodec.TLV_EVENT_NAME;
-    public static final int TLV_SECTION_ID = BinaryProtocolCodec.TLV_SECTION_ID;
-    public static final int TLV_PAGE_ID   = BinaryProtocolCodec.TLV_PAGE_ID;
-    public static final int TLV_TS        = BinaryProtocolCodec.TLV_TS;
-    public static final int TLV_VALUE     = BinaryProtocolCodec.TLV_EVENT_VALUE;
-
     // ── Factory methods ──
-
-    /**
-     * Build an EventPayload from a UI3 binary EVENT_INPUT frame (msgType=9).
-     * Extracts standard TLVs and any new ones present in the frame.
-     *
-     * @param deviceId resolved device ID from the WebSocket session
-     * @param frame    the decoded binary frame
-     * @return a fully populated EventPayload
-     */
-    public static EventPayload fromBinaryInput(String deviceId, DecodedFrame frame) {
-        int kind = findTlvInt(frame, TLV_KIND, 0);
-        String nodeId = findTlv(frame, TLV_NODE_ID, TlvEntry::asString);
-        String eventName = findTlv(frame, TLV_EVENT_NAME, TlvEntry::asString);
-        String sectionId = findTlv(frame, TLV_SECTION_ID, TlvEntry::asString);
-        String pageId = findTlv(frame, TLV_PAGE_ID, TlvEntry::asString);
-        long ts = findTlvLong(frame, TLV_TS, System.currentTimeMillis());
-        Object value = extractValue(frame, TLV_VALUE);
-
-        // Collect any additional TLVs not covered above as raw fields
-        Map<String, Object> rawFields = new LinkedHashMap<>();
-        for (TlvEntry tlv : frame.tlvs()) {
-            int type = tlv.type();
-            if (type != TLV_KIND && type != TLV_NODE_ID && type != TLV_EVENT_NAME
-                    && type != TLV_SECTION_ID && type != TLV_PAGE_ID
-                    && type != TLV_TS && type != TLV_VALUE) {
-                rawFields.put("tlv_" + type, tlvValueToString(tlv));
-            }
-        }
-        if (nodeId != null) rawFields.put("nodeId", nodeId);
-        if (eventName != null) rawFields.put("eventName", eventName);
-        if (pageId != null && !pageId.isEmpty()) rawFields.put("pageId", pageId);
-        if (sectionId != null && !sectionId.isEmpty()) rawFields.put("sectionId", sectionId);
-
-        return new EventPayload(
-                eventName,
-                deviceId,
-                pageId != null ? pageId : "",
-                sectionId != null ? sectionId : "",
-                nodeId != null ? nodeId : "",
-                kind,
-                value,
-                ts,
-                rawFields
-        );
-    }
 
     /**
      * Build an EventPayload from a JSON-topic message.
@@ -247,54 +185,6 @@ public record EventPayload(
     }
 
     // ── Internal helpers ──
-
-    private static int findTlvInt(DecodedFrame frame, int type, int defaultValue) {
-        return frame.tlvs().stream()
-                .filter(t -> t.type() == type)
-                .findFirst()
-                .map(t -> {
-                    if (t.value().length == 1) return t.asU8();
-                    if (t.value().length == 2) return t.asU16();
-                    return (int) t.asU32();
-                })
-                .orElse(defaultValue);
-    }
-
-    private static long findTlvLong(DecodedFrame frame, int type, long defaultValue) {
-        return frame.tlvs().stream()
-                .filter(t -> t.type() == type)
-                .findFirst()
-                .map(TlvEntry::asU32)
-                .map(Long::valueOf)
-                .orElse(defaultValue);
-    }
-
-    private static <T> T findTlv(DecodedFrame frame, int type, Function<TlvEntry, T> extractor) {
-        return frame.tlvs().stream()
-                .filter(t -> t.type() == type)
-                .findFirst().map(extractor).orElse(null);
-    }
-
-    private static Object extractValue(DecodedFrame frame, int type) {
-        return frame.tlvs().stream()
-                .filter(t -> t.type() == type)
-                .findFirst()
-                .map(t -> {
-                    if (t.value().length == 1) return t.asU8();
-                    if (t.value().length == 2) return t.asU16();
-                    if (t.value().length <= 4) return (int) t.asU32();
-                    return t.asString();
-                })
-                .orElse(null);
-    }
-
-    private static String tlvValueToString(TlvEntry tlv) {
-        try {
-            return tlv.asString();
-        } catch (Exception e) {
-            return "bytes[" + tlv.value().length + "]";
-        }
-    }
 
     private static String strVal(Map<String, Object> m, String key, String def) {
         Object v = m.get(key);
