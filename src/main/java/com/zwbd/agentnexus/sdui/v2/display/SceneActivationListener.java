@@ -47,9 +47,11 @@ import java.util.Optional;
 public class SceneActivationListener {
 
     private final PrimaryViewPublisher publisher;
+    private final ScreenOwnershipStore ownership;
 
-    public SceneActivationListener(PrimaryViewPublisher publisher) {
+    public SceneActivationListener(PrimaryViewPublisher publisher, ScreenOwnershipStore ownership) {
         this.publisher = publisher;
+        this.ownership = ownership;
     }
 
     /**
@@ -104,6 +106,7 @@ public class SceneActivationListener {
     @EventListener
     public void onBusinessCleared(BusinessClearedEvent event) {
         publisher.forget(event.deviceId());
+        ownership.clear(event.deviceId());
         log.info("业务已清理，主视图快照一并丢弃: device={}, reason={}", event.deviceId(), event.reason());
     }
 }

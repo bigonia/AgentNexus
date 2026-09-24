@@ -1,13 +1,14 @@
 package com.zwbd.agentnexus.sdui.service;
 
 import com.zwbd.agentnexus.common.web.GlobalContext;
-import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionRegistry;
 import com.zwbd.agentnexus.sdui.model.SduiDevice;
 import com.zwbd.agentnexus.sdui.model.SduiDeviceTelemetry;
 import com.zwbd.agentnexus.sdui.repo.SduiDeviceRepository;
 import com.zwbd.agentnexus.sdui.repo.SduiDeviceTelemetryRepository;
 import com.zwbd.agentnexus.sdui.section.SectionPresets;
+import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
 import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
+import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -26,6 +27,7 @@ public class SduiDeviceService {
     private final DeviceLifecycleService lifecycleService;
     private final ClaimService claimService;
     private final PrimaryViewPublisher primaryViewPublisher;
+    private final BusinessConfigService businessConfigs;
     private final DeviceConnectionRegistry connections;
     private final SduiDeviceRepository deviceRepository;
     private final SduiDeviceTelemetryRepository telemetryRepository;
@@ -94,6 +96,8 @@ public class SduiDeviceService {
                 .filter(d -> currentUserId().equals(d.getOwnerUserId()))
                 .orElseThrow(() -> new IllegalArgumentException("device not found or not owned"));
 
+        // 撤销设备令牌并清理平台持有的业务、主视图和最近屏幕归属，再解除设备认领。
+        businessConfigs.forget(deviceId);
         telemetryRepository.deleteByDeviceId(deviceId);
         device.setOwnerUserId("");
         device.setRegistrationStatus("UNCLAIMED");

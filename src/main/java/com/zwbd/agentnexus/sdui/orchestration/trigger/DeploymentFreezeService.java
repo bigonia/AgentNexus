@@ -120,11 +120,7 @@ public class DeploymentFreezeService {
                     "设备未认领或不属于当前租户，冻结被拒绝", ownershipErrors);
         }
 
-        // TODO(lcd085-refactor): M2 冻结的是**业务级触发器目录**，两台设备拿到同一份。
-        //  逐台拆分（界面归属 owner 决定哪台设备收到哪条规则）属 M5.4「设备级 scene 分配与额度校验」；
-        //  在此之前按设备各存一份是为了让 planOf(deviceId) 自包含，而不是声称两台的规则已经分好。
-        // M5 起：冻结计划从"只有触发器目录"扩展为"触发器目录 + 编译产物（scenes + 平台步骤）"。
-        // 编译产物回答"这台设备该收到什么规则、平台该接着做什么"，是运行时（M6）续接的唯一依据。
+        // 按设备角色编译各自的触发器目录与规则组；冻结计划自包含该设备的 scenes 和平台续接步骤。
         CompilationService.Outcome compiled = this.compilation.compile(definition, catalog,
                 localDeviceId.trim(), needsTarget ? targetDeviceId.trim() : null);
         if (!compiled.ok()) {

@@ -4,6 +4,7 @@ import com.zwbd.agentnexus.sdui.orchestration.store.BusinessDeploymentStore;
 import com.zwbd.agentnexus.sdui.orchestration.store.BusinessRunStore;
 import com.zwbd.agentnexus.sdui.v2.business.InteractionToken;
 import com.zwbd.agentnexus.sdui.v2.business.InteractionTokenService;
+import com.zwbd.agentnexus.sdui.v2.display.ScreenOwnershipStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -39,13 +40,16 @@ public class ExternalTriggerService {
     private final InteractionTokenService tokenService;
     private final BusinessDeploymentStore deployments;
     private final BusinessRunStore runs;
+    private final ScreenOwnershipStore screenOwnership;
 
     public ExternalTriggerService(InteractionTokenService tokenService,
                                   BusinessDeploymentStore deployments,
-                                  BusinessRunStore runs) {
+                                  BusinessRunStore runs,
+                                  ScreenOwnershipStore screenOwnership) {
         this.tokenService = tokenService;
         this.deployments = deployments;
         this.runs = runs;
+        this.screenOwnership = screenOwnership;
     }
 
     /**
@@ -132,6 +136,9 @@ public class ExternalTriggerService {
         // 不是回放日志（R18）。它随 Invocation 返回给执行侧使用。
         BusinessRunStore.Run run = runs.begin(deployment.businessId(), deploymentId,
                 deployment.businessVersion(), deviceId, entry.get().flowKey(), source, invocationId);
+        screenOwnership.assign(deviceId, new ScreenOwnershipStore.Ownership(
+                deployment.businessId(), deploymentId, deployment.businessVersion(), entry.get().flowKey(),
+                source, run.startedAt()));
         log.info("外部触发已受理: business={}, trigger={}, device={}, flow={}, invocation={}",
                 deployment.businessId(), source, deviceId, entry.get().flowKey(), invocationId);
         return new TriggerOutcome.Accepted(new TriggerOutcome.Invocation(

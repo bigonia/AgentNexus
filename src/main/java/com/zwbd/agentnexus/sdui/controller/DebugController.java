@@ -34,6 +34,7 @@ import com.zwbd.agentnexus.sdui.v2.debug.PlatformRequestDispatcher;
 import com.zwbd.agentnexus.sdui.v2.display.DisplayCommandService;
 import com.zwbd.agentnexus.sdui.v2.display.DisplaySessionService;
 import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
+import com.zwbd.agentnexus.sdui.v2.display.ScreenOwnershipStore;
 import com.zwbd.agentnexus.sdui.v2.display.SectionViewResolver;
 import com.zwbd.agentnexus.sdui.v2.transport.PlatformRequestService;
 import lombok.RequiredArgsConstructor;
@@ -80,6 +81,7 @@ public class DebugController {
     private final BusinessDefinitionStore definitionStore;
     private final DeploymentFreezeService freezeService;
     private final PrimaryViewPublisher primaryViewPublisher;
+    private final ScreenOwnershipStore screenOwnership;
     private final SectionTypeCatalog sectionTypes;
     private final BusinessConfigChecker configValidator;
     private final FlowRuntimeService flowRuntime;
@@ -106,14 +108,20 @@ public class DebugController {
     @PostMapping("/{deviceId}/view")
     public ApiResponse<PlatformRequestDispatcher.Result> publishView(@PathVariable String deviceId,
                                                                     @RequestBody Map<String, Object> body) {
-        return ApiResponse.ok(dispatcher.publishView(deviceId, body));
+        PlatformRequestDispatcher.Result result = dispatcher.publishView(deviceId, body);
+        if (result.ok()) {
+            // 调试员手动替换屏幕后，不能继续显示上一份业务的归属。
+            screenOwnership.clear(deviceId);
+        }
+        return ApiResponse.ok(result);
     }
 
     /**
      * 当前显示会话状态：模式、已收字节、拒帧数，以及**平台侧记住的主视图快照**。
      *
      * <p>最后一项是外部可观测面：{@code primaryView.section} 是平台最后一次下发的完整 Section，
-     * {@code primaryView.sceneId} 是那块界面上生效的规则组。二者都来自持久化快照而不是内存，
+     * {@code primaryView.sceneId} 是那块界面上生效的规则组；{@code screenOwnership} 记录最近触发的
+     * 业务、环节和时间，独立于 Section 快照，因此切到 Image / Canvas 后仍可查询。数据来自持久化记录，
      * 因此"平台重启后这条还能读出来"本身就是 R25 的证据——不然"重启后接着推"根本无从验证。</p>
      */
     @GetMapping("/{deviceId}/view/state")
@@ -139,6 +147,15 @@ public class DebugController {
                     view.put("sceneId", snapshot.sceneId());
                     return view;
                 })
+                .orElse(null));
+        result.put("screenOwnership", screenOwnership.find(deviceId)
+                .map(owner -> Map.of(
+                        "businessId", owner.businessId(),
+                        "deploymentId", owner.deploymentId(),
+                        "businessVersion", owner.businessVersion(),
+                        "flowKey", owner.flowKey(),
+                        "triggerSource", owner.triggerSource() == null ? "" : owner.triggerSource(),
+                        "triggeredAt", owner.triggeredAt()))
                 .orElse(null));
         return ApiResponse.ok(result);
     }

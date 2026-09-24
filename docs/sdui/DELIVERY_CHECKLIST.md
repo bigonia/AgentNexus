@@ -21,7 +21,9 @@
 > M5 于 2026-09-24 通过编译对拍（13/13，§6.18）；环节 → scene + 下沉判定 + 续接编译 + 镜像编译 + 不可下沉显式拒绝。
 > M6 于 2026-09-24 通过运行时对拍（10/10，§6.19）；token→冻结计划→线性执行平台步骤 + 值作用域 + 失败即中止 + 自激检测 + 跨设备。
 
-## 1. 总体状态
+## 1. 总体状态（2026-09-20 历史基线）
+
+> 本节及 §2–§4 保留重构前的盘点与计划，仅供追溯；其中未勾选项、旧接口名和旧模型结论都不是当前待办。当前实现状态与剩余工作以 §6 的 M0–M11 模块表为准。
 
 | 范围 | 状态 | 结论 |
 | --- | --- | --- |
@@ -37,7 +39,7 @@
 
 当前没有任何范围应标记为 `已验收`。
 
-## 2. 已实现能力与证据
+## 2. 已实现能力与证据（重构前记录）
 
 | 能力 | 主要代码证据 | 验证现状 |
 | --- | --- | --- |
@@ -56,7 +58,7 @@
 | 管理 API 和调试闭环 | `sdui/controller/*`、`static/sdui-v2-console.html` | Controller 测试存在 |
 | 无真机平台模拟 | `docs/sdui/terminal/lcd085_platform_simulator.py`、测试模拟设备 | 可用于协议回归，不能替代真机验收 |
 
-## 3. 待办清单
+## 3. 待办清单（重构前计划）
 
 ### P0：先冻结最小契约（正式开发门禁）——**已满足（2026-09-21）**
 
@@ -237,7 +239,7 @@
 | --- | --- | --- | --- |
 | M8.1 | 装上 = 显示第一个界面并激活规则；卸下 = 设备默认页（与业务无关） | `已实现` | 2026-09-24：`DeploymentService` 下发 `business.scenes.replace` 后推初始界面（`ScenePlanCodec.initialUiOf`）并激活首个 scene（R16）。"设备默认页"是终端状态（与业务无关），平台侧不下发占位界面——无快照时不猜不造（`PrimaryViewPublisher` 既有语义），故卸下/无业务的默认页由终端自理，平台不伪造 |
 | M8.2 | 离线不下发 + 用户手动重试 + 逐台状态（不回滚） | `已实现` | 2026-09-24：`DeploymentService` 离线设备记 `skipped`（`device_offline`），不下发不排队（R17）；`updateDeviceStatus` 逐台记状态不回滚，并在规则确已下发时固化含 token 的 `appliedConfig`（即使随后初始界面下发失败也保留该事实）；重试 = 对同一 deploymentId 再次 `deploy`（已装设备重推幂等） |
-| M8.3 | 屏幕归属：谁最近被触发，屏幕就归谁 | `部分实现` | 主视图快照已持久化（`SectionViewResolver`/`PrimaryViewPublisher`），部署下发初始界面即"装上算一次生效"；"最近被触发屏幕归谁"依赖 M6 运行时 `ui.show` 更新快照（每次 `ui.show` 已 `remember`），跨业务抢占的显式记账留 M9 |
+| M8.3 | 屏幕归属：谁最近被触发，屏幕就归谁 | `已实现` | 新增设备级持久记录 `ScreenOwnershipStore`：部署初始界面、有效设备交互、外部触发和续接运行都会写入业务 / 部署 / 环节 / 触发来源 / 时间；业务清理和调试手动换屏时清除。`GET /api/v1/sdui/debug/{deviceId}/view/state` 的 `screenOwnership` 独立于 Section 快照，切换到 Image / Canvas 时仍可查询。Hibernate `ddl-auto=update` 自动建表 `sdui_screen_ownership` |
 | M8.4 | 对端 = 部署时绑定（可留空做单设备） | `已实现` | 2026-09-24：`DeploymentFreezeService` 已按 R22 条件式绑定（声明对端才要求 `targetDeviceId`，否则允许留空）；`CompilationService` 镜像编译对端 |
 | M8.5 | 换版本 = 重新部署；凭证与地址一键导出 | `已实现` | 2026-09-24：`prepareForDeployment` 每次部署签发新 token（report token 带 `deploymentId`+`flowKey`），`retainOnly` 撤销旧 token（换版本即重部署）；`GET /deployments/{id}/credential` 导出 endpoint 模板 + 外部触发器名（凭据由 freeze 响应返回） |
 

@@ -9,14 +9,16 @@ import com.zwbd.agentnexus.sdui.orchestration.model.ValueArgument;
 import com.zwbd.agentnexus.sdui.orchestration.store.BusinessDeploymentStore;
 import com.zwbd.agentnexus.sdui.orchestration.store.BusinessRunStore;
 import com.zwbd.agentnexus.sdui.orchestration.trigger.TriggerInvocation;
+import com.zwbd.agentnexus.sdui.v2.audio.UplinkAudioCapture;
 import com.zwbd.agentnexus.sdui.v2.business.BusinessInteraction;
 import com.zwbd.agentnexus.sdui.v2.business.InteractionToken;
 import com.zwbd.agentnexus.sdui.v2.business.InteractionTokenService;
-import com.zwbd.agentnexus.sdui.v2.audio.UplinkAudioCapture;
+import com.zwbd.agentnexus.sdui.v2.display.ScreenOwnershipStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,19 +63,22 @@ public class FlowRuntimeService {
     private final PlatformStepExecutor executor;
     private final FlowInvocationGuard invocationGuard;
     private final UplinkAudioCapture uplinkAudio;
+    private final ScreenOwnershipStore screenOwnership;
 
     public FlowRuntimeService(InteractionTokenService tokenService,
                               BusinessDeploymentStore deployments,
                               BusinessRunStore runs,
                               PlatformStepExecutor executor,
                               FlowInvocationGuard invocationGuard,
-                              UplinkAudioCapture uplinkAudio) {
+                              UplinkAudioCapture uplinkAudio,
+                              ScreenOwnershipStore screenOwnership) {
         this.tokenService = tokenService;
         this.deployments = deployments;
         this.runs = runs;
         this.executor = executor;
         this.invocationGuard = invocationGuard;
         this.uplinkAudio = uplinkAudio;
+        this.screenOwnership = screenOwnership;
     }
 
     // ── 交互上报驱动 ────────────────────────────────────────────────────────
@@ -119,6 +124,9 @@ public class FlowRuntimeService {
             return FlowOutcome.noPlan(ctx);
         }
         List<CompileStep> steps = platformStepsFor(plan.get(), ctx.flowKey());
+        LocalDateTime triggeredAt = LocalDateTime.now();
+        String triggerSource = ctx.token() == null ? "debug" : ctx.token().triggerId();
+        screenOwnership.assign(deviceId, ownershipOf(deployment, ctx.flowKey(), triggerSource, triggeredAt));
         if (steps.isEmpty()) {
             // 没有留在平台的步骤 = 这个环节到终端本地就闭环了，续接无事可做，不是错误。
             log.info("环节无平台步骤，续接为空: device={}, flow={}", deviceId, ctx.flowKey());
@@ -160,7 +168,8 @@ public class FlowRuntimeService {
                 return FlowOutcome.failed(ctx, i, error);
             }
 
-            StepExecution execution = executeStep(deviceId, deployment, plan.get(), step, scope);
+            StepExecution execution = executeStep(deviceId, deployment, plan.get(), step, scope, triggerSource,
+                    triggeredAt);
             summaries.put(String.valueOf(i), execution.summary());
             if (!execution.ok()) {
                 String error = execution.error() != null ? execution.error()
@@ -229,7 +238,9 @@ public class FlowRuntimeService {
                                       BusinessDeploymentStore.Deployment deployment,
                                       Map<String, Object> plan,
                                       CompileStep step,
-                                      InvocationScope scope) {
+                                      InvocationScope scope,
+                                      String triggerSource,
+                                      LocalDateTime triggeredAt) {
         String action = stepAction(step);
 
         // 跨设备步骤：目标是对端，执行设备换成对端
@@ -254,6 +265,11 @@ public class FlowRuntimeService {
         // 屏幕下发要携带 scene_id 原子激活规则组（§15.7 硬约束：scene 按环节分配）
         String sceneId = SceneCompiler.sceneIdOf(step.flowKey());
 
+        if (step.step() != null && step.step().isUiShow()) {
+            screenOwnership.assign(executeDevice,
+                    ownershipOf(deployment, step.flowKey(), triggerSource, triggeredAt));
+        }
+
         PlatformStepExecutor.StepExecution execution =
                 executor.execute(executeDevice, step, scope, ui, sceneId);
 
@@ -268,6 +284,14 @@ public class FlowRuntimeService {
             return StepExecution.failed(action, execution.error());
         }
         return StepExecution.ok(action, summary);
+    }
+
+    private static ScreenOwnershipStore.Ownership ownershipOf(BusinessDeploymentStore.Deployment deployment,
+                                                               String flowKey,
+                                                               String triggerSource,
+                                                               LocalDateTime triggeredAt) {
+        return new ScreenOwnershipStore.Ownership(deployment.businessId(), deployment.id(),
+                deployment.businessVersion(), flowKey, triggerSource, triggeredAt);
     }
 
     /**

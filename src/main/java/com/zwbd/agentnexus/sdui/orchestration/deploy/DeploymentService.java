@@ -8,11 +8,13 @@ import com.zwbd.agentnexus.sdui.orchestration.store.BusinessDeploymentStore.Depl
 import com.zwbd.agentnexus.sdui.v2.business.BusinessConfig;
 import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
 import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
+import com.zwbd.agentnexus.sdui.v2.display.ScreenOwnershipStore;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionRegistry;
 import com.zwbd.agentnexus.sdui.v2.transport.PlatformRequestService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,15 +59,18 @@ public class DeploymentService {
     private final BusinessConfigService businessConfigs;
     private final PrimaryViewPublisher primaryViewPublisher;
     private final DeviceConnectionRegistry connections;
+    private final ScreenOwnershipStore screenOwnership;
 
     public DeploymentService(BusinessDeploymentStore deployments,
                              BusinessConfigService businessConfigs,
                              PrimaryViewPublisher primaryViewPublisher,
-                             DeviceConnectionRegistry connections) {
+                             DeviceConnectionRegistry connections,
+                             ScreenOwnershipStore screenOwnership) {
         this.deployments = deployments;
         this.businessConfigs = businessConfigs;
         this.primaryViewPublisher = primaryViewPublisher;
         this.connections = connections;
+        this.screenOwnership = screenOwnership;
     }
 
     /** 一台设备的下发结果。 */
@@ -215,6 +220,11 @@ public class DeploymentService {
                         deployment.id(), deviceId, initialUi.get().key(), error);
                 return new DeviceResult(deviceId, role.id(), "failed", error);
             }
+            Object initialFlow = plan.get("initialFlowKey");
+            screenOwnership.assign(deviceId, new ScreenOwnershipStore.Ownership(
+                    deployment.businessId(), deployment.id(), deployment.businessVersion(),
+                    initialFlow == null ? "deployment" : String.valueOf(initialFlow),
+                    "implicit@deploy", LocalDateTime.now()));
         }
 
         deployments.updateDeviceStatus(deployment.id(), deviceId, "ok", null, prepared.config().toPersisted());

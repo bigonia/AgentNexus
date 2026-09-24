@@ -860,15 +860,70 @@
   屏幕归属、执行结果）**用时现取**，不提前缓存；
 - **先目录、后细节**：先给应用清单，要看某个应用再取它的核心流程与成员，不一次全塞。
 
-**核心流程怎么投影**（结合底层配置）：
+**核心流程怎么投影**：
 
-| 给全 | 只砍机制 |
+> **投影 = 配置原文 − 平台机制 + 实际目标设备。** 不翻译、不补说明。
+
+| 原样保留 | 去掉 | 补上 |
+| --- | --- | --- |
+| `id` / `name` / `flows[]`（环节）/ `entry`（触发器）/ `steps[]`（`target`·`action`·`with`·`produces`·`bind`·`ui`）/ `uis[]` | `platform.callback`（续接机制）、`mirror`、`devices` 的角色声明 | **本机设备 id** 与 **`targets` 目标设备列表**（配置里只有角色，没有真设备） |
+
+- **步骤里的 `target` 保留角色**（`local` / `target`）——**不换成具体设备 id**：
+  目标可能是多台，把它读成"`targets` 里的每一台"即可；
+- **不加**"效果""业务含义""谁能触发"这类附加字段，**也不维护"动作-效果"对照表**——配置原文即可读；
+- 键名用配置自己的，语义自解释；动作的业务含义只看动作目录里的速查表。
+
+**投影样例**（对讲机 · 实例 `d-01`，目标 `d-02`）：
+
+```jsonc
+{
+  "id": "biz_walkie", "name": "对讲机",
+  "device": "d-01",                 // 本机
+  "targets": ["d-02"],              // 目标列表：0 台=单设备，1 台=配对，多台=群组
+
+  "uis": [
+    { "key": "local_main", "owner": "local",  "template": "text_section",
+      "fields": { "title": "对讲机", "text": "按住 PWR 说话" } },
+    { "key": "peer_main",  "owner": "target", "template": "status_section",
+      "fields": { "title": "对讲机" } }
+  ],
+
+  "flows": [
+    { "key": "record.done",
+      "entry": { "kind": "device", "ui": "local_main", "interaction": "button.pwr.long_press" },
+      "steps": [
+        { "target": "local",  "action": "audio.record.stop", "produces": { "audio": "@capture.audio" } },
+        { "action": "ai.stt", "with": { "audio": "@capture.audio" }, "produces": { "text": "@capture.text" } },
+        { "target": "target", "action": "audio.play", "with": { "audio": "@capture.audio" } },
+        { "target": "target", "action": "ui.show", "ui": "peer_main", "bind": { "value": "@capture.text" } },
+        { "target": "target", "action": "feedback.rgb.set",
+          "with": { "r": 0, "g": 96, "b": 255, "brightness": 35 } }
+      ] },
+
+    { "key": "peer.say",
+      "entry": { "kind": "external", "name": "say", "values": { "value": "text" } },
+      "steps": [
+        { "target": "target", "action": "ui.show", "ui": "peer_main", "bind": { "value": "@peer.say.value" } }
+      ] }
+  ]
+}
+```
+
+**初始化时给一份"读法"**（一次性，不是每个业务写一遍）——这就是 AI 需要的全部解释：
+
+| 键 | 怎么读 |
 | --- | --- |
-| **所有入口**（含设备按键类）+ 每个入口的**全部步骤**（含续接之后的）按顺序 + 谁会感知到什么 | 续接 / 上报这件事本身、值的变量名、界面模板与字段、参数名与默认值、额度、路由与鉴权 |
-
-- **每个入口标注「谁能触发」**（人在设备上按 / 外部调用）——让 AI 自己判断该不该用，**不由平台替它砍**；
-- **目标这一栏三种取值**：`不需要目标`（单设备）/ `已固定`（部署时定）/ `发起时选择`（群组，见 16.5）；
-- **效果**写成"作用在哪台设备 + 做什么 + 关键值"；动作的**显示名与说明来自动作目录**，不在核心流程里重复写。
+| `flows[]` | 业务的一个**环节**，每个环节由一个触发器开启 |
+| `entry.kind = device` | 设备上的交互（`ui` + `interaction`）：**AI 不能发起** |
+| `entry.kind = external` | 外部调用（`name` + `values`）：**AI 用 `name` 调用、按 `values` 填值** |
+| `steps[]` | 按顺序执行 |
+| `target = local` | 作用在**本机**（`device`） |
+| `target = target` | 作用在 **`targets` 里的每一台** |
+| `action` / `with` | 动作与参数（**含义见动作目录**） |
+| `produces` | 这一步产出的值，后面用 `@名字` 引用 |
+| `ui` / `bind` | 显示哪个界面、把值绑到界面字段 |
+| `uis[]` | 界面资源；第一个是初始界面 |
+| 一次 `external` 调用 | 从该环节的**第一个步骤跑到最后一个** |
 
 ### 16.5 群组：一期不进 AI 的认知
 

@@ -38,8 +38,7 @@ import java.util.concurrent.TimeoutException;
  *       → 产出 PCM 写回作用域（{@code produces.audio}）。它<b>不</b>直接下发音频，只是产出一个值，
  *       供后续 {@code audio.play} 步骤引用（业务模型 §5.5：转换是普通步骤，产出只在本次交互内可见）。</li>
  *   <li><b>{@code ai.stt}</b>（平台转换，不选目标）：{@code with.audio} → {@link SttProvider#transcribe}
- *       → 产出文本写回作用域（{@code produces.text}）。音频来自终端上行（{@code AUDIO_UPLINK}），
- *       该消费链属 P2 待办，端到端暂不可测；逻辑在此实现。</li>
+ *       → 产出文本写回作用域（{@code produces.text}）。音频由 v2 上行流归档，并在续接时注入作用域。</li>
  *   <li><b>{@code ui.show}</b>（屏幕下发）：{@code ui} + {@code bind} → 渲染成单 Section →
  *       {@code display.section.set}，携带 {@code scene_id} 原子激活规则组（§15.7 硬约束）。</li>
  *   <li><b>{@code audio.play}</b>（音频下行）：{@code with.audio}（作用域里的 PCM）或
@@ -252,7 +251,17 @@ public class PlatformStepExecutor {
         int chunks = 0;
         while (offset < pcm.length) {
             int length = Math.min(chunkBytes, pcm.length - offset);
-            audio.sendDownlinkAudio(deviceId, Arrays.copyOfRange(pcm, offset, offset + length));
+            boolean sent;
+            try {
+                sent = audio.sendDownlinkAudio(deviceId, Arrays.copyOfRange(pcm, offset, offset + length));
+            } catch (RuntimeException e) {
+                audio.abortDownlink(deviceId, "binary_send_failed");
+                return StepExecution.failed("audio.play", "下行音频 Binary 帧发送异常: " + e.getMessage());
+            }
+            if (!sent) {
+                audio.abortDownlink(deviceId, "binary_send_rejected");
+                return StepExecution.failed("audio.play", "下行音频 Binary 帧发送失败，已中止当前音频流");
+            }
             offset += length;
             chunks++;
         }

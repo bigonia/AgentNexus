@@ -27,12 +27,14 @@ class SceneActivationListenerTest {
     private static final String DEVICE = "dev-1";
 
     private PrimaryViewPublisher publisher;
+    private ScreenOwnershipStore ownership;
     private SceneActivationListener listener;
 
     @BeforeEach
     void setUp() {
         publisher = mock(PrimaryViewPublisher.class);
-        listener = new SceneActivationListener(publisher);
+        ownership = mock(ScreenOwnershipStore.class);
+        listener = new SceneActivationListener(publisher, ownership);
     }
 
     @Test
@@ -90,5 +92,6 @@ class SceneActivationListenerTest {
         listener.onBusinessCleared(new BusinessClearedEvent(DEVICE, BusinessClearedEvent.Reason.RESET_REQUESTED));
 
         verify(publisher).forget(DEVICE);
+        verify(ownership).clear(DEVICE);
     }
 }
