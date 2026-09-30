@@ -7,7 +7,7 @@
 
 | # | 增量 | 层 | 依赖 | 状态 |
 | --- | --- | --- | --- | --- |
-| 1 | 设备 ↔ 能力 Schema 关联落库，编辑面可读**离线**能力 | 后端 | —（R5 已定） | 进行中 |
+| 1 | 设备 ↔ 能力 Schema 关联落库，编辑面可读**离线**能力 | 后端 | —（R5 已定） | 已实现 |
 | 2 | 动作清单接口 = 平台契约目录 ∪ 已导入设备留存快照并集 | 后端 | 1、Q3、Q4 | 待实现 |
 | 3 | 平台内建步骤（`ui.show` / `audio.play`）的清单出口 | 后端 + 前端 | Q1 | 待实现 |
 | 4 | 前端：清单读新接口、"部分设备可用"标注、排序 | 前端 | 2、3、Q2、Q5 | 待实现 |
@@ -42,6 +42,31 @@
 - `git diff --check`
 - 不写共享库：迁移默认禁用（`DB_MIGRATIONS_ENABLED`），验证用一次性库。
 
+### 结果（2026-09-30）
+
+已实现，落在工作树：
+
+| 文件 | 作用 |
+| --- | --- |
+| `db/migration/V4__device_capability_link.sql` | 新表 `sdui_device_capability_link`，主键 `(device_id, kind)` |
+| `capability/persistence/SduiDeviceCapabilityLink` + `...Repository` + `JpaDeviceCapabilityLinkStore` | 关联的实体、仓库与端口实现（幂等覆盖） |
+| `capability/contract/DeviceCapabilityLinkPort` | 协议无关的关联端口（字符串 `kind`） |
+| `v2/capability/DeviceCapabilityLinkStore` + `V2DeviceCapabilityLinkAdapter` | v2 侧 `SchemaKind` 视图与转换 |
+| `v2/capability/CapabilityRegistryV2` | 绑定时写关联；新增 `knownSchemaFor`（协商态优先 + 留存回退，回退仍自证） |
+| `v2/capability/CapabilityQueryService` | 新增 `knownSchemaOf`，与下发门禁用的 `schemaOf` 分开 |
+| `v2/V2DeviceCapabilityAdapter` | 编辑期读改走 `knownSchemaOf`（编译 / 诊断 / 动作清单可离线） |
+
+证据（本机实跑）：
+
+- `./mvnw -q -DskipTests test-compile` 通过；
+- `-Dtest=CapabilityRegistryV2Test,V2CapabilitySnapshotAdapterTest,CapabilityQueryServiceTest,V2SessionBootstrapServiceTest` → **39/39** 通过（含新增 3 项：关联落库、重启后仍可读、篡改快照按"不知道"处理）；
+- `-Dtest=BusinessDiagnosticsServiceTest,ActionCatalogServiceTest,SceneCompilerInitialFlowTest,V2CapabilityManagementQueryTest` → **10/10** 通过；
+- `git diff --check` 通过。
+
+**未提交**：工作树带着一批在途重构（396 项：173 未跟踪 / 145 修改 / 78 删除），增量 1 的文件与它交织
+（例如 `v2/V2DeviceCapabilityAdapter.java` 本身还是未跟踪文件）。只提交增量 1 会让该提交编译不过，
+因此先留在工作树，等评审决定提交口径。**不含下发门禁改动**：`schemaFor` 仍是唯一的当前态出口。
+
 ### 风险与回滚
 
 - 迁移只新增表，回滚只需回代码、不必回表。
@@ -70,4 +95,5 @@
 
 | 日期 | 增量 | 说明 |
 | --- | --- | --- |
-| 2026-09-30 | — | 建档；增量计划待评审，1 已开工 |
+| 2026-09-30 | — | 建档；增量计划待评审 |
+| 2026-09-30 | 1 | 关联落库 + 离线读取完成，聚焦测试 **49 项**通过；代码留在工作树未提交（在途重构交织） |
