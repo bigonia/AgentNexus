@@ -21,7 +21,7 @@
 | [terminal/](terminal/README.md) | **终端权威素材**：lcd085.v2 接入指南，以及两个联调脚本（`lcd085_platform_simulator.py` 模拟终端、`lcd085_dev_server.py` 模拟平台）。是 wire 事实来源，不是平台设计文档。 |
 | [proposals/](proposals/README.md) | **未裁决的设计输入**（含 `business-flow/` 七份）。彼此可以矛盾，不得被活跃文档当作事实引用。 |
 | [archive/](archive/) | 冻结的历史材料，仅用于追溯决策，不能作为当前接口或进度依据。 |
-| [frontend/20260930-1040/](frontend/20260930-1040/README.md) | **当轮独立文档**（需求方 2026-09-30 要求）：业务编辑器"编辑期动作清单"的需求（[REQUIREMENTS](frontend/20260930-1040/REQUIREMENTS.md)）与增量变更（[CHANGES](frontend/20260930-1040/CHANGES.md)）；只讨论本轮，评审后按增量开发。 |
+| [frontend/20260930-1040/](frontend/20260930-1040/README.md) | **当轮独立文档**（需求方要求）：**能力封装**——业务与调试对外看到的"能力"从哪来、怎么用；只记功能与做法，不记实现细节。 |
 
 ## 当前结论
 
