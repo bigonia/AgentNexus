@@ -15,6 +15,7 @@
 | --- | --- |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | 现象、事实核对、已定结论、待定问题、边界 |
 | [CHANGES.md](CHANGES.md) | 增量开发的改动清单、顺序、验收与状态 |
+| [WRAPPING.md](WRAPPING.md) | **讨论稿**：能力包装清单、包装体声明形态、binding 动作的调试通道（W1–W9 待确认） |
 
 ## 状态
 
