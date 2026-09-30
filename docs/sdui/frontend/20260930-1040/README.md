@@ -13,9 +13,10 @@
 
 | 文档 | 回答什么 |
 | --- | --- |
-| [REQUIREMENTS.md](REQUIREMENTS.md) | 现象、事实核对、已定结论、待定问题、边界 |
+| [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) | **唯一编号来源**：待确认的大方向（功能与系统交互，A1–D1）+ 先放到一边的实现层项 |
+| [REQUIREMENTS.md](REQUIREMENTS.md) | 现象、事实核对、已定结论、边界 |
 | [CHANGES.md](CHANGES.md) | 增量开发的改动清单、顺序、验收与状态 |
-| [WRAPPING.md](WRAPPING.md) | **讨论稿**：能力包装清单、包装体声明形态、binding 动作的调试通道（W1–W9 待确认） |
+| [WRAPPING.md](WRAPPING.md) | **讨论稿**：能力包装清单、包装体声明形态、binding 动作的调试通道 |
 
 ## 状态
 
