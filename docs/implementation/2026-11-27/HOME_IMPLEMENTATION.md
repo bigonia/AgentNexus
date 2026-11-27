@@ -15,7 +15,7 @@
 | metrics_section | title 可选，items 1～4项 label/value/unit? | 第一项主值、其余辅助信息；主值为字符串，数字七段显示，非数字或过长时回退字体与滚动 |
 | status_section | state=doing/success/fail，text 1～64 UTF-8字节 | Thinking、Loading共用doing；Success/Fail用同一契约 |
 
-所有状态光晕在终端本地循环1600毫秒，切页销毁，不经平台逐帧下发。结果页保持到下一次内容或导航，不自动返回旧画面。首页上的 Agent 内容也持续保留，不在10秒后恢复已过期的 Thinking。其他前台页面继续使用现有展示时长控制。
+所有状态光晕在终端本地循环1600毫秒，切页销毁，不经平台逐帧下发。Thinking 属于非临时展示，保持到本轮结束或5分钟超时，不自动回退；结果页按临时展示处理，默认10秒后回到设备默认页（仍在前台且页面未被替换时；用户已切走则不抢屏）。其他前台页面继续使用现有展示时长控制。
 
 指示灯与状态页同色板联动：Thinking 呼吸灯（首页强调蓝）、成功闪绿、失败/中断/超时闪红；结果闪灯约4秒后熄灭，页面结果继续保留。离开首页（切应用、选择页、调试页）立即熄灯；设备未声明 `feedback.rgb.set` 时不联动。灯效同样是终端本地动画，平台只下一次颜色与模式，不逐帧下发。设备重连或平台重启后回到首页时补发一次关灯，避免上一轮的本地灯效残留。
 
@@ -76,14 +76,15 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 - 五分钟未收到结束事件，退出Doing显示Timed out；这是固定等待上限，不等于Agent任务被取消，也不冒充成功。长任务后续可另议心跳，当前不增加业务状态模型。
 - 断连/连接接管使旧执行失效；重连显示Start，不自动重放上一轮。进程重启也不恢复上一轮执行。
 - Success/Fail是视觉反馈，不对应安装状态；安装/SD传输自动进度本轮未实现。执行态同时联动指示灯，不做声音联动。
+- 指示灯长亮兜底：点亮超过10分钟由平台主动关闭，不依赖客户端结束事件。
 
 ## 源码与验证边界
 
-平台入口：[HomeExecutionService](../../../src/main/java/com/zwbd/agentnexus/sdui/scene/HomeExecutionService.java)、[TerminalSceneService](../../../src/main/java/com/zwbd/agentnexus/sdui/scene/TerminalSceneService.java)。终端使用兄弟仓库 `SDUI-ESP32-S3/components/lcd085_display_runtime`，按键保留逻辑在业务运行时，LCD085双击回调在board_support注册。Studio同步状态模板预览和固定导航说明。
+平台入口：[HomeExecutionService](../../../src/main/java/com/zwbd/agentnexus/sdui/scene/HomeExecutionService.java)、[TerminalSceneService](../../../src/main/java/com/zwbd/agentnexus/sdui/scene/TerminalSceneService.java)。终端使用兄弟仓库 `SDUI-ESP32-S3/components/lcd085_display_runtime`，按键保留逻辑在业务运行时，LCD085双击回调在board_support注册。管理端同步状态模板预览和固定导航说明。
 
 契约升级为 **Command Schema 10 / UI Schema 6**，平台与终端需一起更新；不保留UI5兼容通道，旧固件会被版本协商拒绝。不要只更新平台后将“在线但未就绪”误判为连接故障。
 
-后端编译通过；执行态覆盖旧轮/重复开始、显式结果保留、离开首页不抢屏、无开始不结束四项用例，并运行已有Schema协商与页面工具用例。Studio执行类型检查和构建。指示灯链路已实测：`doing` 呼吸 → `success` 闪绿 → 约6秒后关闭（日志 `首页状态灯已下发/已关闭`），以终端确认 `feedback.rgb.set` 为成功条件；灯光经 `RgbCommandControl` 令牌保护，避免旧轮清理覆盖新请求。重连补齐关灯也已实测（设备断线重连后回到首页时 `首页状态灯已关闭（重连补齐）`），用于清理断线瞬间未能关闭的灯效。上报脚本异步化已验证：指向不可达地址时 Hook 约0.1秒返回（同步模式需等满15秒超时），参数/配置错误退出码为0、不阻塞客户端。MCP 上报已实测 sd1 完成 Thinking→OK! 下发（`displayed:true`）；DeepSeek Harness 适配器已用真实 Token 走 HTTP 通道实测 `started`/`completed` 均 `displayed:true`（跨公网单次约4秒，异步不影响轮次）。按终端仓库约定未构建固件、未刷机，sd1页面/按键/音频清理、动画流畅度和资源占用均待真实平台联调。本机外部Agent的 Hook 现装在 DSH 侧（`dsh-hooks-codex` 桥接，配置在用户目录，不入仓库）。
+后端编译通过；执行态覆盖旧轮/重复开始、显式结果保留、离开首页不抢屏、无开始不结束四项用例，并运行已有Schema协商与页面工具用例。管理端执行类型检查和构建。指示灯链路已实测：`doing` 呼吸 → `success` 闪绿 → 约6秒后关闭（日志 `首页状态灯已下发/已关闭`），以终端确认 `feedback.rgb.set` 为成功条件；灯光经 `RgbCommandControl` 令牌保护，避免旧轮清理覆盖新请求。重连补齐关灯也已实测（设备断线重连后回到首页时 `首页状态灯已关闭（重连补齐）`），用于清理断线瞬间未能关闭的灯效。上报脚本异步化已验证：指向不可达地址时 Hook 约0.1秒返回（同步模式需等满15秒超时），参数/配置错误退出码为0、不阻塞客户端。MCP 上报已实测 sd1 完成 Thinking→OK! 下发（`displayed:true`）；DeepSeek Harness 适配器已用真实 Token 走 HTTP 通道实测 `started`/`completed` 均 `displayed:true`（跨公网单次约4秒，异步不影响轮次）。按终端仓库约定未构建固件、未刷机，sd1页面/按键/音频清理、动画流畅度和资源占用均待真实平台联调。本机外部Agent的 Hook 现装在 DSH 侧（`dsh-hooks-codex` 桥接，配置在用户目录，不入仓库）。
 
 字表包含首页固定文案所需汉字，但当前终端工作区缺少 `fonts/NotoSansSC-Regular.ttf` 和部署子集，尝试生成字体因缺少源文件停止。需按终端 `docs/modules/fonts/BASELINE.md` 准备源字体、生成和部署子集，并检查实机缺字；不能靠替换业务文案回避。
 
@@ -91,15 +92,13 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 ### 已定
 
-1. 首页按"可编排/部署的业务"维护，首页可被编辑；具体设计后续讨论，先做朴素实现（本次不改首页渲染来源）。
+1. 首页是设备的默认页，由平台内部实现（不是可编辑的业务；Studio 业务配置已合并，旧的编辑/编排实现不再使用）。
 2. 业务页不受"临时展示"规则影响。
 3. 页面展示默认按临时处理；是否非临时由客户端在展示/状态上报中声明，不由平台按状态写死。
 
-### 待确认
+### 通用实现（已落地）
 
-- 客户端未声明时的平台缺省：是否按状态给（started 非临时、结果临时）。
-- 非临时的释放：完成事件之外，是否允许用户按键/双击立即释放；是否保留执行超时兜底。
-- 结果类临时展示的默认时长：沿用临时展示的 10 秒，还是改为 5 秒。
-- 指示灯长亮兜底：触发上限与生效范围（是否只针对 doing 灯）。
-- 朴素实现的范围：是否只做"状态页临时/非临时生命周期 + 结果回首页 + 灯兜底 + 上报字段"，首页渲染与首页编辑都不动。
-- 朴素实现下"回首页"的目标：仍是现在的 Start 页，后续由首页业务替代。
+- 状态页按状态给缺省：Thinking 非临时（保持到结束/超时），结果临时（默认10秒后回默认页）；客户端声明字段的具体协议后续确认。
+- 结果到期回退条件：仍在前台且页面未被替换，否则放弃回退、不抢屏。
+- 指示灯长亮兜底：点亮超过10分钟主动关闭。
+- 首页渲染保持平台内部默认页，不做首页编辑。

@@ -25,8 +25,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public class HomeExecutionService {
     public record Report(String sessionId, String turnId, long startedAt, String state, String text) { }
     private static final long TIMEOUT_MS = 300_000;
-    /** The result indicator blinks this long, then turns off; the page keeps its result. */
+    /** Temporary display lifetime, aligned with other temporary pages; result pages return to the default page. */
+    private static final long RESULT_HOLD_MS = 10_000;
+    /** The result indicator blinks this long, then turns off. */
     private static final long LIGHT_HOLD_MS = 4_000;
+    /** Watchdog: an indicator that outlives any plausible turn is turned off. */
+    private static final long LIGHT_MAX_MS = 600_000;
     private static final String LIGHT_ACTION = "feedback.rgb.set";
     private static final String LIGHT_OFF = "feedback.rgb.off";
     // Terminal home palette (accent / success / fail) so the indicator matches the status page.
@@ -44,7 +48,9 @@ public class HomeExecutionService {
         volatile long revision;
         volatile boolean finished;
         volatile String lightToken;
+        volatile long lightLitAt;
         volatile long lightDue;
+        volatile long resultDue;
         Execution(Report report, String client) { this.report = report; this.client = client; }
     }
 
@@ -82,6 +88,7 @@ public class HomeExecutionService {
             // Leaving home or displaying a result invalidates this animation's ownership.
             if (!home(device) || current.revision != registry.viewRevision(device)) {
                 current.finished = true;
+                current.resultDue = 0;
                 lightOff(device, current);
                 return result(device, false, "view_changed");
             }
@@ -92,6 +99,7 @@ public class HomeExecutionService {
                 default -> "Interrupted";
             };
             show(device, current, state, text);
+            current.revision = registry.viewRevision(device);
             current.finished = true;
             return result(device, true, report.state());
         });
@@ -106,6 +114,8 @@ public class HomeExecutionService {
     private void show(String device, Execution execution, String state, String text) {
         var result = views.deliver(device, Map.of("sectionType", "status_section", "fields", Map.of("state", state, "text", text)), TerminalSceneRegistry.HOME_RULE);
         if (!result.ok()) throw new TerminalSceneService.SceneFailure(result.error(), "首页状态下发失败");
+        // Thinking holds until released; a result is a temporary display and returns to the default page.
+        execution.resultDue = "doing".equals(state) ? 0 : System.currentTimeMillis() + RESULT_HOLD_MS;
         light(device, execution, state);
     }
 
@@ -126,7 +136,8 @@ public class HomeExecutionService {
                 return;
             }
             execution.lightToken = captured.token();
-            execution.lightDue = "doing".equals(state) ? 0 : System.currentTimeMillis() + LIGHT_HOLD_MS;
+            execution.lightLitAt = System.currentTimeMillis();
+            execution.lightDue = "doing".equals(state) ? 0 : execution.lightLitAt + LIGHT_HOLD_MS;
             log.info("首页状态灯已下发: device={}, state={}", device, state);
         } catch (RuntimeException error) {
             log.info("首页状态灯下发失败: device={}, state={}, error={}", device, state, error.getMessage());
@@ -138,6 +149,7 @@ public class HomeExecutionService {
         String token = execution.lightToken;
         execution.lightToken = null;
         execution.lightDue = 0;
+        execution.lightLitAt = 0;
         if (token == null) return;
         try {
             var result = rgb.ifCurrent(device, token,
@@ -161,11 +173,28 @@ public class HomeExecutionService {
             if (!execution.finished && execution.deadline <= now) {
                 tasks.execute(device, "home.timeout", () -> tenants.runWith(device, () -> {
                     if (executions.get(device) != execution || execution.finished) return;
-                    if (home(device) && execution.revision == registry.viewRevision(device)) show(device, execution, "fail", "Timed out");
+                    if (home(device) && execution.revision == registry.viewRevision(device)) {
+                        show(device, execution, "fail", "Timed out");
+                        execution.revision = registry.viewRevision(device);
+                    }
                     execution.finished = true;
                 }));
             }
-            if (execution.lightToken != null && execution.lightDue > 0 && execution.lightDue <= now) {
+            if (execution.resultDue > 0 && execution.resultDue <= now) {
+                tasks.execute(device, "home.result.return", () -> tenants.runWith(device, () -> {
+                    if (executions.get(device) != execution || execution.resultDue <= 0) return;
+                    if (!home(device) || execution.revision != registry.viewRevision(device)) {
+                        execution.resultDue = 0;
+                        return;
+                    }
+                    execution.resultDue = 0;
+                    execution.finished = true;
+                    scenes.restorePrimary(device);
+                    log.info("首页结果页到期回到默认页: device={}", device);
+                }));
+            }
+            if (execution.lightToken != null && (execution.lightDue > 0 && execution.lightDue <= now
+                    || execution.lightLitAt > 0 && execution.lightLitAt + LIGHT_MAX_MS <= now)) {
                 tasks.execute(device, "home.light.off", () -> tenants.runWith(device, () -> {
                     if (executions.get(device) != execution) return;
                     lightOff(device, execution);
@@ -191,6 +220,7 @@ public class HomeExecutionService {
                 execution.finished = true;
                 execution.lightToken = null;
                 execution.lightDue = 0;
+                execution.lightLitAt = 0;
             }
         });
     }
