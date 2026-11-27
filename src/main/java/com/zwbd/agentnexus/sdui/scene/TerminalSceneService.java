@@ -123,8 +123,8 @@ public class TerminalSceneService {
         var settings = store.settings(deviceId);
         var foreground = registry.foreground(deviceId);
         List<String> order = order(deviceId, settings);
-        return new Status(settings.enabled(), settings.navigationTrigger(),
-                order, scenes(deviceId, settings), configuredPage(deviceId, settings),
+        return new Status(settings.enabled(), null,
+                order, scenes(deviceId, settings), HOME,
                 foreground == null ? null : foreground.scene, foreground == null ? null : foreground.mode,
                 foreground != null && foreground.confirmed, foreground == null ? null : foreground.error,
                 registry.navigationTriggers(deviceId), resource(deviceId));
@@ -132,11 +132,12 @@ public class TerminalSceneService {
 
     public Status configure(String deviceId, Configure request) {
         owns(deviceId);
+        if (request.navigationTrigger() != null) throw new IllegalArgumentException("导航固定为双击 +，不能由业务配置");
         return lane(deviceId, () -> {
             requireOnline(deviceId);
             requireIdle(deviceId);
             var previous = store.settings(deviceId);
-            var candidate = new TerminalSceneStore.Settings(request.enabled(), request.navigationTrigger(),
+            var candidate = new TerminalSceneStore.Settings(request.enabled(), null,
                     request.order(), previous.navigationToken() == null ? token() : previous.navigationToken());
             Set<String> available = new HashSet<>(scenes(deviceId, candidate).stream().map(Scene::id).toList());
 
@@ -164,7 +165,7 @@ public class TerminalSceneService {
     }
 
     public String configuredPrimary(String deviceId) {
-        return registry.enabled(deviceId) ? primaryTarget(deviceId) : null;
+        return registry.enabled(deviceId) ? HOME : null;
     }
 
     private void requireActiveClient(String client) {
@@ -239,6 +240,9 @@ public class TerminalSceneService {
     }
 
     public void beginTemporary(String deviceId) {
+        var current = registry.foreground(deviceId);
+        // Home is the agent's persistent workspace; never restore an old Thinking page over its result.
+        if (current != null && HOME.equals(current.scene) && views.currentSceneId(deviceId).filter(HOME_RULE::equals).isPresent()) return;
         temporaryPages.computeIfAbsent(deviceId, key -> new TemporaryPage(
                 views.capture(key), views.currentSceneId(key).orElse(null), registry.foreground(key)));
     }
@@ -283,7 +287,7 @@ public class TerminalSceneService {
         }
     }
 
-    /** Return to the business selection page without replaying a business initialization. */
+    /** Restore the default home without replaying an application. */
     public boolean restorePrimary(String deviceId) {
         return restorePrimary(deviceId, "navigation");
     }
@@ -293,14 +297,6 @@ public class TerminalSceneService {
         temporaryPages.remove(deviceId);
         show(deviceId, HOME, reason, null);
         return true;
-    }
-
-    private String primaryTarget(String deviceId) {
-        var settings = store.settings(deviceId);
-        if (configuredPage(deviceId, settings) == null) return HOME;
-        return order(deviceId, settings).stream()
-                .filter(id -> displayable(deviceId, id))
-                .findFirst().orElse(HOME);
     }
 
     public void prepareDebugView(String deviceId) {
@@ -314,7 +310,7 @@ public class TerminalSceneService {
 
     public Status enter(String deviceId, String scene, boolean agentCaller) {
         owns(deviceId);
-        if (scene == null || !HOME.equals(scene) && !order(deviceId, store.settings(deviceId)).contains(scene))
+        if (scene == null || !Set.of(HOME, "apps").contains(scene) && !order(deviceId, store.settings(deviceId)).contains(scene))
             throw new SceneFailure("scene_not_found", "场景不存在");
 
         String client = null;
@@ -333,27 +329,19 @@ public class TerminalSceneService {
         var settings = store.settings(deviceId);
         if (!settings.enabled()) return false;
         var current = registry.foreground(deviceId);
-        if (Objects.equals(settings.navigationToken(), reported)) {
-            if (interactions != null && interactions.navigate(deviceId)) return true;
+        if ("nexus.apps".equals(reported)) {
+            if (interactions != null && interactions.navigate(deviceId)) {
+                Foreground launcher = new Foreground();
+                launcher.scene = "apps"; launcher.mode = "navigation"; launcher.confirmed = true;
+                registry.foreground(deviceId, launcher);
+                return true;
+            }
             if (current == null || !current.confirmed) return true;
-            try { requireIdle(deviceId); show(deviceId, HOME, "manual", null); }
+            try { requireIdle(deviceId); show(deviceId, "apps", "manual", null); }
             catch (SceneFailure e) { current.error = e.getMessage(); log.info("导航未执行: device={}, reason={}", deviceId, e.code); }
             return true;
         }
         if (current == null || !current.confirmed) return reported.startsWith("ns_");
-        if (current.routes.containsKey(reported)) {
-            try {
-                requireIdle(deviceId);
-                String target = current.routes.get(reported);
-                selectPrimary(deviceId, target);
-            }
-            catch (RuntimeException e) {
-                var failed = registry.foreground(deviceId);
-                if (failed != null) failed.error = e.getMessage();
-                log.warn("主页面选择失败: device={}, error={}", deviceId, e.getMessage());
-            }
-            return true;
-        }
         return reported.startsWith("ns_"); // Stale platform-generated tokens never enter business routing.
     }
 
@@ -364,33 +352,23 @@ public class TerminalSceneService {
     private void show(String deviceId, String target, String mode, String client) {
         temporaryPages.remove(deviceId);
         var settings = store.settings(deviceId);
-        if (target == null || !HOME.equals(target) && !order(deviceId, settings).contains(target)) target = defaultTarget(deviceId);
-        if (HOME.equals(target) && interactions != null && interactions.hasEntries(deviceId)) {
-            interactions.showHomeEntries(deviceId);
+        if (target == null || !Set.of(HOME, "apps").contains(target) && !order(deviceId, settings).contains(target)) target = HOME;
+        if ("apps".equals(target) && interactions != null) {
+            interactions.navigate(deviceId);
+            Foreground launcher = new Foreground();
+            launcher.scene = "apps";
+            launcher.mode = "navigation";
+            launcher.confirmed = true;
+            registry.foreground(deviceId, launcher);
             generations.advanceGeneration(deviceId);
-            log.info("设备主页已恢复统一应用列表: device={}, reason={}", deviceId, mode);
             return;
         }
+        if (interactions != null) interactions.leaveForHome(deviceId);
         Foreground next = new Foreground();
         next.scene = target;
         next.mode = mode;
         if (HOME.equals(target)) {
-            List<Scene> available = scenes(deviceId, settings);
-            List<String> ordered = order(deviceId, settings);
-            if (available.size() > 5) throw new SceneFailure("resource_limit", "场景主页最多显示 5 个场景");
-            Map<String, String> routes = new LinkedHashMap<>();
-            List<Map<String, Object>> items = new ArrayList<>();
-            for (String id : ordered) {
-                if (!displayable(deviceId, id)) continue;
-                Scene scene = available.stream().filter(s -> s.id().equals(id)).findFirst().orElseThrow();
-                if (bytes(scene.name()) > 48) throw new SceneFailure("invalid_value", "场景名称超出菜单的 48 字节限制");
-                String token = token();
-                routes.put(token, id);
-                items.add(Map.of("label", scene.name(), "token", token));
-            }
-            next.routes = Map.copyOf(routes);
-            next.section = items.isEmpty() ? section("text_section", Map.of("title", "页面管理", "text", "暂无可用页面"))
-                    : section("menu_section", Map.of("title", "选择主页面", "items", items));
+            next.section = section("text_section", Map.of("title", "AgentNexus", "text", "Start\n与 Agent 对话开始\n双击 + 选择应用"));
             publish(deviceId, next, HOME_RULE);
         } else {
             next.ruleId = showBusiness(deviceId, target);
@@ -399,7 +377,7 @@ public class TerminalSceneService {
         abandon(deviceId, "cancelled");
         registry.foreground(deviceId, next);
         generations.advanceGeneration(deviceId);
-        if (deploymentRuntime != null && !HOME.equals(target)) {
+        if (deploymentRuntime != null && !Set.of(HOME, "apps").contains(target)) {
             deployments.find(target).ifPresent(deployment -> deploymentRuntime.executeInitialization(deployment, deviceId));
         }
     }
@@ -429,29 +407,9 @@ public class TerminalSceneService {
         foreground.error = null;
     }
 
-    /** Null means no available page has ever been selected or configured. */
-    private String configuredPage(String deviceId, TerminalSceneStore.Settings settings) {
-        var available = scenes(deviceId, settings).stream().map(Scene::id).toList();
-        return settings.order().stream().filter(available::contains).findFirst().orElse(null);
-    }
-
     private boolean displayable(String deviceId, String id) {
         return id != null && deployments.find(id).filter(value -> value.isActive())
                 .flatMap(value -> value.planOf(deviceId)).isPresent();
-    }
-
-    /** Both console configuration and terminal selection update the same persisted priority order. */
-    private void selectPrimary(String deviceId, String selected) {
-        if (!displayable(deviceId, selected)) throw new SceneFailure("scene_not_found", "所选页面已不可用，请返回选择页刷新");
-        var previous = store.settings(deviceId);
-        List<String> ordered = new ArrayList<>(order(deviceId, previous));
-        if (!ordered.remove(selected)) throw new SceneFailure("scene_not_found", "所选页面已卸载");
-        ordered.add(0, selected);
-        var candidate = new TerminalSceneStore.Settings(true, previous.navigationTrigger(),
-                ordered, previous.navigationToken());
-        applySettings(deviceId, previous, candidate);
-        show(deviceId, selected, "primary", null);
-        log.info("终端选择主页面: device={}, scene={}", deviceId, selected);
     }
 
     private void applySettings(String deviceId, TerminalSceneStore.Settings previous, TerminalSceneStore.Settings candidate) {
@@ -465,17 +423,15 @@ public class TerminalSceneService {
         }
     }
 
-    private String defaultTarget(String deviceId) {
-        return primaryTarget(deviceId);
-    }
-
     private void requireManaged(String deviceId) {
         requireOnline(deviceId);
-        if (!registry.enabled(deviceId)) throw new SceneFailure("scene_not_enabled", "请先在终端运行管理中启用场景管理");
+        if (!registry.enabled(deviceId)) throw new SceneFailure("scene_not_enabled", "请先启用首页管理");
     }
+
     private void requireOnline(String deviceId) {
         if (!capabilities.online(deviceId)) throw new SceneFailure("device_offline", "设备离线");
     }
+
     private String resource(String deviceId) {
         return audio.directionOf(deviceId) == AudioStreamService.Direction.UPLINK ? "recording" : "idle";
     }
@@ -512,13 +468,7 @@ public class TerminalSceneService {
         try {
             var previous = store.settings(deviceId);
             if (previous.navigationToken() == null || !previous.enabled()) {
-                Set<String> occupied = new HashSet<>();
-                configs.effectiveDeviceState(deviceId).ifPresent(state -> state.config().scenes().forEach(scene ->
-                        scene.bindings().forEach(binding -> occupied.add(binding.triggerId()))));
-                String navigation = previous.navigationTrigger();
-                if (navigation == null) navigation = registry.navigationTriggers(deviceId).stream()
-                        .filter(trigger -> !occupied.contains(trigger)).findFirst().orElse(null);
-                var initial = new TerminalSceneStore.Settings(true, navigation,
+                var initial = new TerminalSceneStore.Settings(true, null,
                         previous.order(), previous.navigationToken() == null ? token() : previous.navigationToken());
                 applySettings(deviceId, previous, initial);
             } else require(configs.refreshProjection(deviceId).join());
@@ -538,7 +488,7 @@ public class TerminalSceneService {
             // notification must not replace the launcher with the business selection page.
             if (interactions != null && interactions.foreground(event.deviceId())) return;
             var current = registry.foreground(event.deviceId());
-            if (current == null || HOME.equals(current.scene)) restorePrimary(event.deviceId(), "projection_applied");
+            if (current == null) restorePrimary(event.deviceId(), "projection_applied");
         }));
     }
 

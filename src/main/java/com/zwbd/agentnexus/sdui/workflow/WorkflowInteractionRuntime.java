@@ -243,6 +243,16 @@ public class WorkflowInteractionRuntime {
         return Map.of("ok",true,"deviceId",device);
     }
 
+    /** Called on the device lane; discard launcher/app input without restoring its old page. */
+    public void leaveForHome(String device) {
+        var screen = screens.get(device);
+        if (screen != null) context(screen.owner, () -> guard.as(screen.key, () -> {
+            discardBackground(screen);
+            release(screen, false);
+            return null;
+        }));
+    }
+
     private void restore(String device) {
         showEntries(device, 0);
     }
@@ -265,11 +275,7 @@ public class WorkflowInteractionRuntime {
 
     public boolean navigate(String device) {
         var screen=screens.get(device);
-        if(screen!=null && protectedOperation(screen)) return true;
-        if(!hasEntries(device) && legacyEntries.list(device).stream().noneMatch(WorkflowAppStore.App::enabled)) {
-            if(screen!=null) context(screen.owner,() -> guard.as(screen.key,() -> { release(screen); return null; }));
-            return screen!=null;
-        }
+        if (screen != null) leaveForHome(device);
         showEntries(device,0);
         return true;
     }
@@ -479,6 +485,11 @@ public class WorkflowInteractionRuntime {
 
     private void entryMenu(Screen screen,int page) {
         var all=new ArrayList<AppChoice>();
+        all.add(new AppChoice("首页", -1, 0, () -> {
+            discardBackground(screen);
+            release(screen, false);
+            scenes.enter(screen.device, "home", false);
+        }));
         var configured=store.entries(screen.device).stream().filter(InteractionStore.Entry::enabled).toList();
         for(var entry:configured) all.add(new AppChoice(entry.definition().path("name").asText(),entry.defaultApp()?0:2,entry.order(),() -> {
             screen.returnToLauncher=true;

@@ -37,7 +37,16 @@ public final class AgentInputValidator {
             if (schema.get("pattern") instanceof String pattern && !java.util.regex.Pattern.compile(pattern).matcher(s).find())
                 throw error(path+" 不符合格式要求");
         } else if("integer".equals(type)) {
-            int n=AgentCanvasRenderer.integer(value,path);bound(n,schema,"minimum","maximum",path);
+            if (!(value instanceof Number)) throw error(path+" 必须为整数");
+            final java.math.BigDecimal number;
+            try {
+                number = new java.math.BigDecimal(value.toString());
+                number.longValueExact();
+            } catch (ArithmeticException | NumberFormatException e) { throw error(path+" 必须为64位整数"); }
+            if (schema.get("minimum") instanceof Number min && number.compareTo(new java.math.BigDecimal(min.toString())) < 0)
+                throw error(path+" 低于最小值 "+min);
+            if (schema.get("maximum") instanceof Number max && number.compareTo(new java.math.BigDecimal(max.toString())) > 0)
+                throw error(path+" 超过最大值 "+max);
         } else if("number".equals(type)) {
             if (!(value instanceof Number number) || !Double.isFinite(number.doubleValue())) throw error(path+" 必须为有限数值");
             if (schema.get("minimum") instanceof Number min && number.doubleValue() < min.doubleValue()) throw error(path+" 低于最小值 "+min);

@@ -27,7 +27,7 @@ public class AppDefinitionCompiler {
     private final WorkflowProcessingStore processing;
     private final UiTemplateCatalog templates;
     public static final int MAX_STEPS = 64;
-    private static final Set<String> NATIVE_PAGES = Set.of("text_section", "metrics_section", "menu_section");
+    private static final Set<String> NATIVE_PAGES = Set.of("text_section", "metrics_section", "menu_section", "status_section");
     private static final Set<String> EXCLUDED_ACTIONS = Set.of("display.return_list", "display.section", "display.text");
 
     public record Problem(String code, String path, String message, String expected, String suggestion) { }
@@ -122,7 +122,7 @@ public class AppDefinitionCompiler {
         fields(view, p, Set.of("role", "sectionType", "fields"), "role", "sectionType", "fields");
         role(c, view.path("role"), p + "/role");
         String type = view.path("sectionType").asText();
-        check(NATIVE_PAGES.contains(type) || type.matches("custom\\.[A-Za-z][A-Za-z0-9_]{0,55}"), p + "/sectionType", "使用 text_section、metrics_section、menu_section 或已有 custom.* Lua 类型");
+        check(NATIVE_PAGES.contains(type) || type.matches("custom\\.[A-Za-z][A-Za-z0-9_]{0,55}"), p + "/sectionType", "使用 text_section、metrics_section、menu_section、status_section 或已有 custom.* Lua 类型");
         check(view.path("fields").isObject(), p + "/fields", "默认字段必须为对象");
         check(!binding(view.path("fields")), p + "/fields", "默认页面字段只能是固定值，动态字段在 page.open 中提供");
         if (type.equals("menu_section")) {

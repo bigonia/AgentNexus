@@ -1,0 +1,8 @@
+{
+  "type": "custom.menu",
+  "title": "MENU",
+  "item1": "天气",
+  "item2": "消息",
+  "item3": "返回",
+  "selected": 3
+}

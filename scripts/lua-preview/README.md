@@ -27,3 +27,17 @@ python3 scripts/lua-preview/render.py source.lua body.json output.png
 本轮是有时间戳的天气快照对照，不包含定时更新。在线预览中的晴天、低温、降雨是明确标记的布局样例，不是真实天气报告，也不操作真机。
 
 边界：128×128、RGB565、三档字体均为 Montserrat14 + 内置 SourceHanSansSC14 回退。这与 LCD_085 源码的基础字体配置一致，但无法证明当前设备的 LVGL 版本、字体分区和 TTF 加载状态相同。没有模拟网络、业务菜单、物理按键、设备内存碎片或面板亮度；编译及截图通过不代表实机视觉验收。
+
+## Doing 动态预设原型
+
+`src/main/resources/static/lua-doing/doing.lua` 提供 `custom.doing`，只有一个必填 `text` 字段（最多24字节，短文案）。三个同心圆使用现有 `ui.pulse` 原生动画，循环1600毫秒，无 Lua 逐帧回调。Thinking 与 Loading 只替换文字，不增加模式或业务状态。
+
+```sh
+python3 scripts/lua-preview/build.py
+python3 scripts/lua-preview/generate_doing.py
+python3 -m http.server 18090 --bind 127.0.0.1 --directory src/main/resources/static/lua-doing
+```
+
+访问 http://127.0.0.1:18090/ 查看真实 Lua/LVGL 分时渲染导出的循环 GIF。生成器检查缺字、文字溢出并输出渲染报告。当前桥接不提供文本居中接口，原型按中文／英文估算宽度定位；任意混合文案仍需视觉核对。内置字体缺少“载”字，默认样例使用 Thinking、Loading，另提供“正在思考”中文样例。正式预设升级时需处理字体覆盖和准确居中。
+
+本原型仅作视觉调试，不发布 Lua 模块、不修改设备已选页面、不下发 sd1，也不接入 Hook 或安装进度。

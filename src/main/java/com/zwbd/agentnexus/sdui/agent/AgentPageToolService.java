@@ -16,6 +16,7 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class AgentPageToolService {
+    private final com.zwbd.agentnexus.sdui.scene.HomeExecutionService home;
     private final ResourceCatalogService resources;
     private final LuaDeploymentService deployments;
     private final DevicePageCatalogService pages;
@@ -41,6 +42,11 @@ public class AgentPageToolService {
 
     public List<Map<String, Object>> executionTools() {
         return List.of(
+                tool("page_report_execution", "供外部 Agent 客户端 Hook 自动上报简单执行态，不要求模型逐轮调用。startedAt 是本轮开始的毫秒时间戳，同轮所有事件保持一致；只更新前台首页，旧轮/重复消息不覆盖页面。",
+                        object(Map.of("deviceId", text(128), "sessionId", text(128), "turnId", text(128),
+                                "startedAt", Map.of("type", "integer", "minimum", 1),
+                                "state", Map.of("type", "string", "enum", List.of("started", "completed", "failed", "interrupted")), "text", text(64)),
+                                "deviceId", "sessionId", "turnId", "startedAt", "state"), false),
                 tool("page_list", "查询目标设备页面可用性和快照来源，默认每页8项摘要。传 sectionType 返回单页完整字段；offset 仅用于摘要。", object(Map.of("deviceId", text(128), "sectionType", text(128), "offset", integer(0, Integer.MAX_VALUE)), "deviceId"), true),
                 tool("page_list_modules", "分页列出自己的 Lua 页面模块及 resourceId，每页8项，不包含源码。", object(Map.of("deviceId", text(128), "offset", integer(0, Integer.MAX_VALUE)), "deviceId"), true),
                 tool("page_deployments", "每页查询8次页面部署摘要，不含完整终端状态；传 deploymentId 精确查询完整诊断。awaiting_restart 需用户明确同意中断后单独重启；active 表示模块加载成功。", object(Map.of("deviceId", text(128), "deploymentId", text(128), "offset", integer(0, Integer.MAX_VALUE)), "deviceId"), true),
@@ -60,6 +66,8 @@ public class AgentPageToolService {
         AgentInputValidator.validate(args, (Map<?, ?>)operation.get("inputSchema"), "arguments");
         String device = (String) args.get("deviceId");
         Object result = switch (name) {
+            case "page_report_execution" -> home.report(device, new com.zwbd.agentnexus.sdui.scene.HomeExecutionService.Report(
+                    (String)args.get("sessionId"), (String)args.get("turnId"), ((Number)args.get("startedAt")).longValue(), (String)args.get("state"), (String)args.get("text")));
             case "page_get_authoring_context" -> contexts.create(device, Boolean.TRUE.equals(args.get("includeModuleSource")));
             case "page_preview" -> previews.preview((String)args.get("contextId"), (String)args.get("source"), mapper.valueToTree(args.get("cases")), Boolean.TRUE.equals(args.get("allowApproximate")));
             case "page_create_module" -> publication.save((String)args.get("title"), (List<String>)args.get("previewIds"), Boolean.TRUE.equals(args.get("acceptApproximate")), (List<String>)args.getOrDefault("acceptRemovedSections",List.of()));

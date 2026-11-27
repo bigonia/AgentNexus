@@ -27,6 +27,15 @@ import java.util.Map;
 public class AgentAccessController {
     private final AgentMcpService presentation;
     private final AgentContentService content;
+    private final com.zwbd.agentnexus.sdui.agent.AgentMcpGateway gateway;
+
+    @PostMapping("/home/execution")
+    public ResponseEntity<?> homeExecution(@RequestBody Map<String, Object> arguments) {
+        try { return response(gateway.execute("nexus_execute", Map.of("operation", "page_report_execution", "arguments", arguments))); }
+        catch (AgentDeploymentService.OperationFailure e) { return ResponseEntity.status(e.status).body(AgentToolTransport.failure(e)); }
+        catch (TerminalSceneService.SceneFailure e) { return ResponseEntity.status(409).body(Map.of("ok", false, "error", e.code, "reason", e.getMessage())); }
+        catch (IllegalArgumentException e) { return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "invalid_arguments", "reason", e.getMessage())); }
+    }
 
     @GetMapping("/tools")
     public Object tools() { return Map.of("tools", presentation.tools()); }

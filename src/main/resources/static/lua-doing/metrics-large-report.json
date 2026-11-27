@@ -1,0 +1,46 @@
+{
+  "ok": true,
+  "renderer": "firmware Lua bridge / LVGL 9.4.0",
+  "fontProfile": "LCD_085: Montserrat14 + built-in SourceHanSansSC14 fallback",
+  "labels": [
+    {
+      "text": "室内温度",
+      "missingGlyphs": [],
+      "width": 100,
+      "height": 20,
+      "textHeight": 16,
+      "overflow": false
+    },
+    {
+      "text": "ppm",
+      "missingGlyphs": [],
+      "width": 38,
+      "height": 18,
+      "textHeight": 16,
+      "overflow": false
+    },
+    {
+      "text": "RH 48%",
+      "missingGlyphs": [],
+      "width": 100,
+      "height": 16,
+      "textHeight": 16,
+      "overflow": false
+    },
+    {
+      "text": "更新 14:30",
+      "missingGlyphs": [],
+      "width": 100,
+      "height": 16,
+      "textHeight": 16,
+      "overflow": false
+    }
+  ],
+  "sourceSha256": "ff7804b2385009e97a73deb30d7bc522c96107d19dbc73a3c675119478f9eefe",
+  "build": {
+    "lvglVersion": "9.4.0",
+    "lvglCommit": "c016f72d4c125098287be5e83c0f1abed4706ee5",
+    "firmwareBridgeSha256": "043bf0f4b819fadb1b3b2b258c6996e5bbd96dfb6569203008d3e459baa68f6d"
+  },
+  "warnings": []
+}

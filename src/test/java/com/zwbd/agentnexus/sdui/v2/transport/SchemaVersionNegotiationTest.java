@@ -33,7 +33,7 @@ class SchemaVersionNegotiationTest {
     }
 
     @Test void acknowledgesCurrentTerminalSchemas() {
-        declare(10, 4);
+        declare(10, 6);
         when(requests.send(eq("device"), eq(V2Names.DEVICE_SCHEMAS_READY), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
         bootstrap.onHello("device", "lcd085.v3", "a".repeat(64), "b".repeat(64));
@@ -44,9 +44,9 @@ class SchemaVersionNegotiationTest {
     }
 
     @Test void reportsBothExpectedAndReportedVersionsForOldSchemas() {
-        declare(8, 3);
+        declare(10, 5);
         bootstrap.onHello("device", "lcd085.v3", "a".repeat(64), "b".repeat(64));
-        verify(capabilities).markFailed("device", "Schema 版本不匹配：平台支持 Command Schema 10 / UI Schema 4，终端上报 8 / 3");
+        verify(capabilities).markFailed("device", "Schema 版本不匹配：平台支持 Command Schema 10 / UI Schema 6，终端上报 10 / 5");
         verifyNoInteractions(requests);
     }
 }

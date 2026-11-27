@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>预设 UI · Lua 页面预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1421;color:#eff6ff;font:15px/1.7 system-ui,sans-serif}main{max-width:1120px;margin:60px auto;padding:0 24px}.eyebrow{color:#8ec8ff;font-size:12px;letter-spacing:.18em}h1{font-size:32px;margin:8px 0}p{color:#92a8bd}.samples{display:flex;gap:28px;flex-wrap:wrap;margin:32px 0}.sample{flex:1;min-width:220px;border:1px solid #25364a;border-radius:18px;padding:24px;background:#101d2d}img{width:256px;max-width:100%;image-rendering:pixelated;display:block;margin:auto;border-radius:12px}h2{font-size:16px;margin:18px 0 0}small{color:#92a8bd}a{color:#8ec8ff}code{color:#c0dfff}.tools{display:flex;gap:12px;flex-wrap:wrap}button{border:1px solid #365e7e;background:#14283c;color:#eff6ff;padding:8px 16px;border-radius:8px;cursor:pointer}.note{border-top:1px solid #25364a;margin-top:28px;padding-top:16px;font-size:13px}
+</style>
+<main><div class="eyebrow">PRESET UI / LUA PROTOTYPE</div><h1>预设 UI</h1><p>统一深蓝底色、浅蓝强调与清晰留白。Doing、文本、菜单、指标卡共用同一视觉风格。</p>
+<div class="samples"><section class="sample"><img src="thinking.gif" alt="正在思考的循环呼吸动画"><h2>Thinking · 正在思考</h2><small>用于外部 Agent 执行中的反馈。</small></section><section class="sample"><img src="loading.gif" alt="Loading 循环呼吸动画"><h2>Loading · 正在加载</h2><small>用于应用或资源准备中的反馈。</small></section></div>
+<h2>结果反馈</h2><div class="samples">
+<section class="sample"><img src="success.gif" alt="绿色对勾与循环呼吸光晕"><h2>Success · 成功</h2><small>绿色对勾保持可见，外圈轻微呼吸。</small></section>
+<section class="sample"><img src="fail.gif" alt="柔红色叉号与循环呼吸光晕"><h2>Fail · 失败</h2><small>柔红色叉号保持可见，外圈轻微呼吸。</small></section>
+</div><div class="tools"><a href="result.lua" download>下载 Success／Fail Lua</a></div>
+<h2>基础页面</h2><div class="samples">
+<section class="sample"><img src="text.png" alt="文本模板：你好及三行天气提示"><h2>文本</h2><small>标题与正文，适用于引导、消息和结果。</small></section>
+<section class="sample"><img id="menu-image" src="menu.png" alt="菜单模板，三个选项"><h2>菜单</h2><small>固定选中条与箭头，三个可见选项。</small><div class="tools" style="margin-top:12px"><button id="menu-next">切换选中项</button></div></section>
+<section class="sample"><img id="metric-image" src="metrics.png" alt="指标模板，大数字及辅助信息"><h2>指标卡</h2><small>一个主指标与两行辅助信息。</small><div class="tools" style="margin-top:12px"><button id="metric-next">切换数值样例</button></div></section>
+</div>
+<div class="tools"><a href="templates.lua" download>下载文本／菜单／指标 Lua</a></div>
+<div class="tools"><button id="toggle">查看原始 128px</button><a href="doing.lua" download>下载 Lua 源码</a><a href="long.gif">中文文案样例</a></div>
+<p class="note">128 × 128 · 沿用天气页深蓝配色 · 1.6 秒循环。动画帧由实际固件 Lua 桥接与 LVGL 渲染，浏览器播放导出的 GIF；没有用 CSS 模拟终端动画。当前仅视觉调试，尚未下发 sd1，也未改成原生预设模板。无真实任务进度或 Hook 接入。菜单按钮仅切换预渲染图片，用于查看选中样式，不模拟终端按键或执行业务。部分中文缺字限制仍需在正式字体升级中处理；样例已检查无缺字和文字溢出。</p>
+</main><script>let native=false;document.getElementById('toggle').onclick=function(){native=!native;document.querySelectorAll('img').forEach(img=>img.style.width=native?'128px':'256px');this.textContent=native?'放大至 256px':'查看原始 128px'}
+let selection=1;document.getElementById('menu-next').onclick=()=>{selection=selection%3+1;document.getElementById('menu-image').src=selection===1?'menu.png':'menu-'+selection+'.png'};
+let metric=0;const metrics=['metrics.png','metrics-negative.png','metrics-large.png'];document.getElementById('metric-next').onclick=()=>{metric=(metric+1)%metrics.length;document.getElementById('metric-image').src=metrics[metric]};
+</script></html>

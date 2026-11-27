@@ -1,0 +1,36 @@
+{
+  "renderer": "firmware Lua bridge / LVGL 9.4.0",
+  "size": [
+    128,
+    128
+  ],
+  "cycleMs": 1600,
+  "frameMs": 80,
+  "cases": {
+    "thinking": {
+      "body": {
+        "type": "custom.doing",
+        "text": "Thinking"
+      },
+      "animation": "thinking.gif",
+      "still": "thinking.png"
+    },
+    "loading": {
+      "body": {
+        "type": "custom.doing",
+        "text": "Loading"
+      },
+      "animation": "loading.gif",
+      "still": "loading.png"
+    },
+    "long": {
+      "body": {
+        "type": "custom.doing",
+        "text": "正在思考"
+      },
+      "animation": "long.gif",
+      "still": "long.png"
+    }
+  },
+  "sourceSha256": "1a07046a734e8525ef24c282b2898ec9e36b7f34192430b9949f6ee89adcf30e"
+}

@@ -1,0 +1,84 @@
+# 默认首页与 Agent 执行态接入
+
+日期：2026-11-27。状态：首轮源码已实现待终端构建和真实客户端联调，未提交、未刷机；编译触发本地后端DevTools自动重载，目前sd1的UI5会被新平台UI6协商拒绝，需同步更新固件。需求与视觉参考见[首页设计指导第七节](PLATFORM_FEATURE_REDUCTION.md#七待办预设-ui-重设计与默认首页)。
+
+## 用户看到什么
+
+开机或重连显示默认首页：AgentNexus、Start、对话引导和“双击 + 选择应用”。首页不建立应用安装记录；APP 列表独立，第一项“首页”可重新进入。LCD085 固定 PLUS 双击返回选择页，不再配置额外返回手势。退出互动应用会清理它的页面输入及录音/播放；后台安装和共享资源传输不因导航自动取消。
+
+首页与应用构建共用四种通用模板，不需要安装 Lua 原型：
+
+| 模板 | 参数 | 用法 |
+| --- | --- | --- |
+| text_section | title 可选，text 必填 | 初始引导、说明、结果 |
+| menu_section | title 可选，items 1～5项 label/token | 终端每屏3行，PLUS短按下一项、PWR短按确认 |
+| metrics_section | title 可选，items 1～4项 label/value/unit? | 第一项主值、其余辅助信息；主值为字符串，数字七段显示，非数字或过长时回退字体与滚动 |
+| status_section | state=doing/success/fail，text 1～64 UTF-8字节 | Thinking、Loading共用doing；Success/Fail用同一契约 |
+
+所有状态光晕在终端本地循环1600毫秒，切页销毁，不经平台逐帧下发。结果页保持到下一次内容或导航，不自动返回旧画面。首页上的 Agent 内容也持续保留，不在10秒后恢复已过期的 Thinking。其他前台页面继续使用现有展示时长控制。
+
+## 客户端 Hook 如何上报
+
+MCP连接只提供调用能力，不自动提供整个对话生命周期。客户端运行程序负责将自己的开始、结束、失败和中断事件转为以下请求，不让模型逐轮生成状态调用。
+
+使用已有具备**执行权限**的 Agent Token：
+
+```http
+POST /api/v1/sdui/agent/home/execution
+Authorization: Bearer <Agent Token>
+Content-Type: application/json
+```
+
+```json
+{
+  "deviceId": "真实设备ID",
+  "sessionId": "客户端会话ID",
+  "turnId": "本轮唯一ID",
+  "startedAt": 1795740000000,
+  "state": "started",
+  "text": "Thinking"
+}
+```
+
+上例时间戳为结构示意，实际必须取本轮开始时的当前 Unix 毫秒时间。结束请求保持 sessionId、turnId、startedAt 三项不变，仅改变 state 和可选文案。每个新轮次 startedAt 严格递增；客户端/平台时钟应同步，超过平台时间一分钟的未来时间会拒绝。
+
+| 客户端事件 | state | 默认反馈 |
+| --- | --- | --- |
+| 开始处理用户本轮请求 | started | Doing / Thinking |
+| 正常结束 | completed | Success / OK! |
+| 明确失败 | failed | Fail / Failed |
+| 用户取消或中断 | interrupted | Fail / Interrupted |
+
+响应的 `ok=true` 表示上报已处理；`displayed=true` 才表示本次实际下发了页面。重复/过期事件返回 `stale_or_duplicate`，其他应用前台或开始前已切换首页返回 `home_not_foreground`，本轮动画被后续内容或导航替换返回 `view_changed`。正常结束不能宣称业务结果一定成功，客户端需要将已知失败映射为 failed。
+
+MCP同一入口：先发现 `page_report_execution`，再 `nexus_execute(operation="page_report_execution",arguments={...同上})`。`nexus_guide(topic="home")` 提供简短场景指导。使用Hook API仍逐次验证Token执行权限、设备归属和在线状态。
+
+客户端Hook可以调用[上报脚本](../../../scripts/agent-home-hook.py)：配置环境变量 `ANX_HOME_BASE_URL`、`ANX_HOME_TOKEN`、`ANX_HOME_DEVICE` 后执行：
+
+```sh
+python3 scripts/agent-home-hook.py --state started --session-id SESSION --turn-id TURN --started-at START_MILLISECONDS
+python3 scripts/agent-home-hook.py --state completed --session-id SESSION --turn-id TURN --started-at START_MILLISECONDS
+```
+
+上面参数是客户端运行时替换的占位符，不是可直接使用的值。脚本只接收标准化参数，不猜测各家Hook原始输入格式，也不改写本机Codex或其他客户端配置。客户端需从实际Hook事件中取到会话和本轮ID，保存本轮开始时间，并在结束时带回；若客户端没有稳定turnId，需要在开始事件生成唯一ID并由该轮运行上下文传递。不能在结束时随便读取“最近一轮”文件，否则旧轮结束会误结束新轮。不同客户端具体适配仍待联调。
+
+脚本网络等待最多5秒，失败仅报告反馈不可用，不阻断Agent的实际任务；不要向模型回灌Hook输出。若客户端支持异步Hook，可以异步发送。不要把API错误盲目转成完成上报。
+
+## 最小控制规则
+
+- 只有前台首页可以被执行态更新，不抢应用、选择页、调试页。
+- 单设备维护当前执行及开始时间水位。重复开始不重播，旧轮结束不清除新轮；另一个Token不能结束原Token的执行。
+- 每次执行记录状态页的视图版本。之后若Agent已经展示结果，完成消息保留该结果；用户离开再回首页，也不会被旧完成事件覆盖。
+- 五分钟未收到结束事件，退出Doing显示Timed out；这是固定等待上限，不等于Agent任务被取消，也不冒充成功。长任务后续可另议心跳，当前不增加业务状态模型。
+- 断连/连接接管使旧执行失效；重连显示Start，不自动重放上一轮。进程重启也不恢复上一轮执行。
+- Success/Fail是视觉反馈，不对应安装状态；安装/SD传输自动进度和声音联动灯效本轮未实现。
+
+## 源码与验证边界
+
+平台入口：[HomeExecutionService](../../../src/main/java/com/zwbd/agentnexus/sdui/scene/HomeExecutionService.java)、[TerminalSceneService](../../../src/main/java/com/zwbd/agentnexus/sdui/scene/TerminalSceneService.java)。终端使用兄弟仓库 `SDUI-ESP32-S3/components/lcd085_display_runtime`，按键保留逻辑在业务运行时，LCD085双击回调在board_support注册。Studio同步状态模板预览和固定导航说明。
+
+契约升级为 **Command Schema 10 / UI Schema 6**，平台与终端需一起更新；不保留UI5兼容通道，旧固件会被版本协商拒绝。不要只更新平台后将“在线但未就绪”误判为连接故障。
+
+后端编译通过；执行态覆盖旧轮/重复开始、显式结果保留、离开首页不抢屏、无开始不结束四项用例，并运行已有Schema协商与页面工具用例。Studio执行类型检查和构建。按终端仓库约定未构建固件、未刷机，sd1页面/按键/音频清理、动画流畅度和资源占用均待真实平台联调。没有给本机外部Agent安装Hook。
+
+字表包含首页固定文案所需汉字，但当前终端工作区缺少 `fonts/NotoSansSC-Regular.ttf` 和部署子集，尝试生成字体因缺少源文件停止。需按终端 `docs/modules/fonts/BASELINE.md` 准备源字体、生成和部署子集，并检查实机缺字；不能靠替换业务文案回避。

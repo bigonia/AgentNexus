@@ -36,7 +36,7 @@ AgentNexus 是 Java 17 / Spring Boot 的服务端驱动 UI 平台，当前主要
 
 ## 2. 连接、能力与执行结果
 
-终端仅通过 `/ws/sdui/v2` 接入。`device.hello` 后交换 Command/UI Schema，完成 `device.schemas.ready` 与 `device.ready`；在线不等于能力就绪。当前平台契约版本常量为 Command 10 / UI 4，具体命令、模板、容量和可选功能仍以设备实际声明为准。
+终端仅通过 `/ws/sdui/v2` 接入。`device.hello` 后交换 Command/UI Schema，完成 `device.schemas.ready` 与 `device.ready`；在线不等于能力就绪。当前平台契约版本常量为 Command 10 / UI 6，具体命令、模板、容量和可选功能仍以设备实际声明为准。
 
 `business.scenes.replace` 投影整机有效规则，`business.trigger` 驱动动作，`business.interaction` 回流交互；协议 scene 是随页面激活的规则组，不等于平台业务。平台隔离断线前的任务、令牌和迟到响应。
 
@@ -68,7 +68,7 @@ Canvas 与灯效可保存为不可变作品，按 `creationId` 被 Agent、工�
 
 | 方式 | 适合内容 | 平台负责的工作 |
 | --- | --- | --- |
-| 原生 Section | 文本、状态、指标、图表和可选菜单 | 模板字段、动态值、页面规则及容量校验 |
+| 原生 Section | 文本、简单执行状态、指标和菜单（固定配色） | 模板字段、动态值、页面规则及容量校验 |
 | 普通图片 | 照片、静态海报和完整画面 | 尺寸适配、透明背景合成、编码与可靠传输 |
 | Canvas | 像素绘制、画面序列及绘制过程播放 | 索引色画面、调色板、帧率、打包及预览 |
 | SD 本地内容 | 已同步的图片、音频和 Lua 文件 | 内容身份、清单验证和本地消费请求 |

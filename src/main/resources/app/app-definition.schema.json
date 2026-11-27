@@ -177,7 +177,7 @@
         },
         "sectionType": {
           "type": "string",
-          "description": "text_section / metrics_section / menu_section / custom.*；Lua 沿用现有部署契约"
+          "description": "text_section / metrics_section / menu_section / status_section / custom.*；Lua 沿用现有部署契约"
         },
         "fields": {
           "type": "object"

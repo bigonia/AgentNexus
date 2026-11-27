@@ -18,10 +18,10 @@ public class TerminalSceneRegistry {
     public static final String HOME_RULE = "nexus-home";
 
     public static final class Foreground {
+        public final long enteredAt = System.currentTimeMillis();
         public volatile String scene;
         public volatile String ruleId;
         public volatile String mode = "manual";
-        public volatile Map<String, String> routes = Map.of();
         public volatile Map<String, Object> section;
         public volatile boolean confirmed;
         public volatile String error;
@@ -98,13 +98,7 @@ public class TerminalSceneRegistry {
                 .map(t -> t.id()).distinct().toList();
     }
 
-    public List<String> navigationTriggers(String deviceId) {
-        Set<String> nativeKeys = capabilities.knownSchemaOf(deviceId)
-                .filter(schema -> schema.surface() != null && schema.surface().ui() != null)
-                .map(schema -> schema.surface().ui().menuNativeInput().keySet()).orElse(Set.of());
-        return inputTriggers(deviceId).stream().filter(t -> !nativeKeys.contains(t))
-                .filter(t -> !Set.of("button.pwr.short_press", "button.plus.short_press").contains(t)).toList();
-    }
+    public List<String> navigationTriggers(String deviceId) { return List.of(); }
 
     /** Pure projection: validates conflicts before replacing any terminal configuration. */
     public BusinessConfig project(String deviceId, BusinessConfig source,
@@ -120,24 +114,11 @@ public class TerminalSceneRegistry {
         deployments.keySet().stream().filter(id -> !ordered.contains(id)).sorted().forEach(ordered::add);
         Collections.reverse(ordered);
         source = DeviceBusinessProjection.compose(deviceId, deployments, ordered);
-        String nav = settings.navigationTrigger();
-        if (nav != null && !navigationTriggers(deviceId).contains(nav)) throw new IllegalArgumentException("导航手势未声明为可配置输入或与菜单原生输入冲突");
-        List<BusinessScene> scenes = new ArrayList<>();
-        for (BusinessScene scene : source.scenes()) {
-            if (HOME_RULE.equals(scene.id()))
-                throw new IllegalArgumentException("业务规则组使用了平台导航保留标识");
-            if (nav != null && scene.bindings().stream().anyMatch(b -> nav.equals(b.triggerId())))
-                throw new IllegalArgumentException("业务已占用导航手势：" + nav);
-            List<TriggerBinding> bindings = new ArrayList<>(scene.bindings());
-            if (nav != null) bindings.add(report(nav, settings.navigationToken()));
-            scenes.add(scene.withBindings(bindings));
-        }
-        scenes.add(new BusinessScene(HOME_RULE, nav == null ? List.of() : List.of(report(nav, settings.navigationToken()))));
+        if (source.scenes().stream().anyMatch(scene -> HOME_RULE.equals(scene.id())))
+            throw new IllegalArgumentException("业务规则组使用了平台首页保留标识");
+        List<BusinessScene> scenes = new ArrayList<>(source.scenes());
+        scenes.add(new BusinessScene(HOME_RULE, List.of()));
         return source.withScenes(scenes);
     }
 
-    private static TriggerBinding report(String trigger, String token) {
-        return new TriggerBinding(trigger, TriggerSource.PHYSICAL, null,
-                List.of(new ResponseStep(V2Names.ACTION_PLATFORM_REPORT, Map.of("token", token))));
-    }
 }

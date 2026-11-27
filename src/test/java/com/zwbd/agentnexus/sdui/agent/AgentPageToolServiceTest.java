@@ -14,14 +14,23 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class AgentPageToolServiceTest {
+    private final com.zwbd.agentnexus.sdui.scene.HomeExecutionService home = mock(com.zwbd.agentnexus.sdui.scene.HomeExecutionService.class);
     private final ResourceCatalogService resources = mock(ResourceCatalogService.class);
     private final LuaDeploymentService deployments = mock(LuaDeploymentService.class);
     private final DevicePageCatalogService pages = mock(DevicePageCatalogService.class);
-    private final AgentPageToolService service = new AgentPageToolService(resources, deployments, pages,
+    private final AgentPageToolService service = new AgentPageToolService(home, resources, deployments, pages,
             new AgentToolTransport(new ObjectMapper().findAndRegisterModules()),
             mock(com.zwbd.agentnexus.sdui.preview.LuaAuthoringContextService.class),
             mock(com.zwbd.agentnexus.sdui.preview.LuaPreviewService.class),
             mock(com.zwbd.agentnexus.sdui.preview.LuaPreviewPublicationService.class), new ObjectMapper());
+
+    @Test
+    void hookAcceptsEpochMillisecondsWithoutIntegerTruncation() {
+        long started = System.currentTimeMillis();
+        when(home.report(eq("device"), any())).thenReturn(Map.of("ok", true, "displayed", true));
+        service.execute("page_report_execution", Map.of("deviceId", "device", "sessionId", "session", "turnId", "turn", "startedAt", started, "state", "started"));
+        verify(home).report("device", new com.zwbd.agentnexus.sdui.scene.HomeExecutionService.Report("session", "turn", started, "started", null));
+    }
 
     @Test
     void sourceChunksPreserveUnicodeAndProvideContinuation() throws Exception {

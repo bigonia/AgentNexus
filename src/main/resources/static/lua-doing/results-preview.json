@@ -1,0 +1,28 @@
+{
+  "renderer": "firmware Lua bridge / LVGL 9.4.0",
+  "size": [
+    128,
+    128
+  ],
+  "cycleMs": 1600,
+  "frameMs": 80,
+  "cases": {
+    "success": {
+      "body": {
+        "type": "custom.success",
+        "text": "Success"
+      },
+      "animation": "success.gif",
+      "still": "success.png"
+    },
+    "fail": {
+      "body": {
+        "type": "custom.fail",
+        "text": "Failed"
+      },
+      "animation": "fail.gif",
+      "still": "fail.png"
+    }
+  },
+  "sourceSha256": "70f10c94578d86201c03367185ac7234cadef7a353d6b6f6cc75b3fb5bb0324b"
+}

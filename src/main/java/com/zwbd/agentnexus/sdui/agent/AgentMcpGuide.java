@@ -8,10 +8,17 @@ import java.util.Map;
 /** Task-oriented entry points, rather than a second copy of parameter schemas. */
 @Component
 public class AgentMcpGuide {
-    public static final List<String> TOPICS = List.of("overview", "display", "creations", "apps", "workflow", "business", "interaction", "custom_page", "processing", "diagnostics");
+    public static final List<String> TOPICS = List.of("home", "overview", "display", "creations", "apps", "workflow", "business", "interaction", "custom_page", "processing", "diagnostics");
 
     public Map<String, Object> read(String topic) {
         Object content = switch (topic) {
+            case "home" -> Map.of(
+                    "purpose", "默认首页使用通用文本、菜单、指标和status_section；双击 + 返回应用选择，选择首页重新进入。",
+                    "hooks", "客户端在开始/正常结束/失败/中断时上报page_report_execution。MCP连接本身不会感知整个对话；不让模型逐轮手动打状态。",
+                    "identity", "sessionId标识会话，turnId标识本轮，startedAt为本轮开始的Unix毫秒时间戳，结束时保持三个字段不变。每轮时间戳严格递增。",
+                    "display", "started显示Thinking；completed显示OK!；failed/interrupted显示失败或中断。5分钟未结束显示超时，不冒充成功。只有前台首页会更新，旧轮和用户离开后的消息不会抢屏；若已展示结果则保留结果。",
+                    "templates", "page_list读取终端字段；应用与首页共用status_section(state=doing|success|fail,text)。Thinking和Loading只换文本。录音/声音灯效仍为预期功能，尚未实现。",
+                    "integration", "HTTP POST /api/v1/sdui/agent/home/execution，body包含deviceId，沿用Agent Token及执行权限；也可通过nexus_execute(operation=page_report_execution,arguments=...)上报。不要把Hook配置成调用模型生成提示词。");
             case "overview" -> Map.of(
                     "start", List.of("nexus_discover(name=get_current_user)，再 nexus_read", "nexus_discover(name=list_devices)，再 nexus_read；无设备时向用户获取绑定码，不枚举设备", "按用户目的读取本指南具体 topic，再仅发现需要的操作"),
                     "scenarios", Map.of("临时文字/图片/通知", "display", "作品复用和自定义灯效/Canvas", "creations", "可复用自动化、安装和启用", "workflow", "Studio业务编排和部署", "business", "按钮/菜单/外部操作", "interaction", "自定义布局与设备页面模块", "custom_page", "接入自己的计算或外部服务", "processing", "无响应、部署失败或结果不明", "diagnostics"),

@@ -1,6 +1,8 @@
 # 原生 UI 与 Canvas 精简：终端待实施约束
 
-日期：2026-11-27。状态：终端侧实现已完成（源码级），真机验收待做。本文是终端调整范围，终端源码改动位于兄弟仓库 `../SDUI-ESP32-S3`（原生模板收敛为 3 类、固定外观，Command Schema 10 / UI Schema 5）；尚未编译或真机验证。平台取舍见[整体功能裁剪记录](../../implementation/2026-11-27/PLATFORM_FEATURE_REDUCTION.md)。
+日期：2026-11-27。后续首页升级已在源码加入 status_section，当前原生模板4类、UI Schema 6，现状见[首页实施说明](../../implementation/2026-11-27/HOME_IMPLEMENTATION.md)；下文保留本轮初始精简范围供追溯。
+
+状态：终端侧实现已完成（源码级），真机验收待做。本文是终端调整范围，终端源码改动位于兄弟仓库 `../SDUI-ESP32-S3`（原生模板收敛为 3 类、固定外观，Command Schema 10 / UI Schema 5）；尚未编译或真机验证。平台取舍见[整体功能裁剪记录](../../implementation/2026-11-27/PLATFORM_FEATURE_REDUCTION.md)。
 
 ## 原生页面与外观
 

@@ -26,7 +26,7 @@ public class AgentMcpGateway {
 
     public List<Map<String, Object>> tools() {
         return List.of(
-                tool("nexus_guide", "从用户场景开始：overview 产品地图，display 临时展示，creations 作品复用与自定义灯效/Canvas，apps 统一业务创作与安装（运行时待接通），workflow 当前自动化开发部署，business 当前Studio业务开发部署，interaction 跨端留言/按钮/菜单，custom_page Lua 页面开发部署，processing 外部处理，diagnostics 故障排查。只读，按 topic 读取。",
+                tool("nexus_guide", "从用户场景开始：home 首页及外部Agent Hook接入，overview 产品地图，display 临时展示，creations 作品复用与自定义灯效/Canvas，apps 统一业务创作与安装（运行时待接通），workflow 当前自动化开发部署，business 当前Studio业务开发部署，interaction 跨端留言/按钮/菜单，custom_page Lua 页面开发部署，processing 外部处理，diagnostics 故障排查。只读，按 topic 读取。",
                         object(Map.of("topic", Map.of("type", "string", "enum", AgentMcpGuide.TOPICS))), true),
                 tool("nexus_discover", "按需发现已授权能力。无参数只返回分组和数量；group/query 返回每页最多8项摘要，默认 level=use；reuse 查作品复用，custom 查创作，all 查全部；name 返回单个操作完整参数契约及调用入口。先获取契约再调用，不猜测参数。分页 offset 只用于摘要，不会自动展开全部 Schema。",
                         object(Map.of("group", text(40), "query", text(100), "name", text(100), "offset", Map.of("type", "integer", "minimum", 0), "level", Map.of("type", "string", "enum", List.of("use", "reuse", "custom", "all")))), true),
@@ -180,6 +180,7 @@ public class AgentMcpGateway {
     }
 
     private static String level(String name) {
+        if (name.equals("page_report_execution")) return "use";
         if (List.of("list_creations", "get_creation", "use_creation", "preview_creation", "list_materials", "prepare_material", "page_list", "page_list_modules", "page_get_module").contains(name)) return "reuse";
         if (name.startsWith("app_") || name.startsWith("page_") || name.startsWith("studio_") || name.startsWith("workflow_")
                 || name.startsWith("interaction_") || name.startsWith("processor_") || name.startsWith("processing_")

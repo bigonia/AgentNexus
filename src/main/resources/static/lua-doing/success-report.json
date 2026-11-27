@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "renderer": "firmware Lua bridge / LVGL 9.4.0",
+  "fontProfile": "LCD_085: Montserrat14 + built-in SourceHanSansSC14 fallback",
+  "labels": [
+    {
+      "text": "Success",
+      "missingGlyphs": [],
+      "width": 84,
+      "height": 20,
+      "textHeight": 16,
+      "overflow": false
+    }
+  ],
+  "sourceSha256": "70f10c94578d86201c03367185ac7234cadef7a353d6b6f6cc75b3fb5bb0324b",
+  "build": {
+    "lvglVersion": "9.4.0",
+    "lvglCommit": "c016f72d4c125098287be5e83c0f1abed4706ee5",
+    "firmwareBridgeSha256": "043bf0f4b819fadb1b3b2b258c6996e5bbd96dfb6569203008d3e459baa68f6d"
+  },
+  "warnings": []
+}
