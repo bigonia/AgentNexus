@@ -22,6 +22,8 @@ Lua 页面平台化创作见 [设计方案](modules/agent/2026-11-26/LUA_AUTHORI
 
 ## 整体实现
 
+[平台整体功能裁剪记录（2026-11-27）](implementation/2026-11-27/PLATFORM_FEATURE_REDUCTION.md)：持续记录各模块保留、删除和合并方向。当前已讨论 Agent 唯一业务创作、统一编排内核、菜单页面及终端本地下沉；方案待实施，其他模块后续补充。[统一业务内核设计](implementation/2026-11-27/AGENT_BUSINESS_KERNEL_DESIGN.md)保存具体草案与终端源码评估。
+
 [外部调用与部署安装状态修复（2026-11-25）](implementation/2026-11-25/EXTERNAL_INVOCATION_REPAIR.md)：部署安装状态单独展示、原部署重试指导、V2 external 后台应用启用、Studio 外部凭据认证及公网代理模板；代码检查通过，线上发布和真机联调待完成。
 
 [设备命令顺序执行与业务页面模型](implementation/2026-11-24/DEVICE_OPERATION_AND_BUSINESS_MODEL.md)及[重构实施记录（2026-11-25）](implementation/2026-11-25/DEVICE_OPERATION_REFACTOR.md)：已移除 Agent 会话与整机占用，落实录音例外、SD 完整任务队列、工作流排序及临时页面恢复。代码与本地专项验证完成，服务发布、迁移和真机验收待完成。
