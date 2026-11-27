@@ -47,6 +47,7 @@ class DisplayCommandServiceTest {
         sender = mock(DeviceSender.class);
         display = new DisplayCommandService(sessions, requests, sender,
                 sectionViews, capabilities, new MenuSectionTokenResolver(mock(com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService.class)));
+        display.setNetworkImages(mock(NetworkImageService.class));
         when(requests.send(eq(DEVICE), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
     }
@@ -56,7 +57,7 @@ class DisplayCommandServiceTest {
         installSchema(64, List.of(1));
 
         assertThrows(IllegalArgumentException.class,
-                () -> display.openCanvas(DEVICE, 16, 16, 16, 10, palette(16)));
+                () -> display.openCanvas(DEVICE, 16, 16, 16, palette(16)));
 
         assertEquals(DisplaySessionService.ViewMode.NONE, sessions.modeOf(DEVICE));
         verify(requests, never()).send(eq(DEVICE), any(), any());
@@ -67,7 +68,7 @@ class DisplayCommandServiceTest {
         installSchema(8192, List.of(1));
 
         assertThrows(IllegalArgumentException.class,
-                () -> display.openCanvas(DEVICE, 16, 16, 16, 10, palette(16)));
+                () -> display.openCanvas(DEVICE, 16, 16, 16, palette(16)));
 
         assertEquals(DisplaySessionService.ViewMode.NONE, sessions.modeOf(DEVICE));
         verify(requests, never()).send(eq(DEVICE), any(), any());
@@ -78,7 +79,7 @@ class DisplayCommandServiceTest {
         installSchema(8192, List.of(1, 2, 4));
 
         assertThrows(IllegalArgumentException.class,
-                () -> display.openCanvas(DEVICE, 32, 32, 2, 10, palette(2)));
+                () -> display.openCanvas(DEVICE, 32, 32, 2, palette(2)));
 
         assertEquals(DisplaySessionService.ViewMode.NONE, sessions.modeOf(DEVICE));
         verify(requests, never()).send(eq(DEVICE), any(), any());
@@ -95,43 +96,19 @@ class DisplayCommandServiceTest {
         invalidPalette[1] = 65_536;
 
         assertThrows(IllegalArgumentException.class,
-                () -> display.openCanvas(DEVICE, 16, 16, 2, 10, invalidPalette));
+                () -> display.openCanvas(DEVICE, 16, 16, 2, invalidPalette));
 
         assertEquals(DisplaySessionService.ViewMode.NONE, sessions.modeOf(DEVICE));
         verify(requests, never()).send(eq(DEVICE), any(), any());
     }
 
 
-
-    @Test
-    void rejectsNonPositiveCanvasFrameRateBeforeOpeningSession() {
-        installSchema(8192, List.of(1, 2, 4));
-
-        assertThrows(IllegalArgumentException.class,
-                () -> display.openCanvas(DEVICE, 16, 16, 2, 0, palette(2)));
-
-        assertEquals(DisplaySessionService.ViewMode.NONE, sessions.modeOf(DEVICE));
-        verify(requests, never()).send(eq(DEVICE), any(), any());
-    }
-
-    @Test
-    void passesCanvasFrameRateToBoundedSender() {
-        installSchema(8192, List.of(1, 2, 4));
-        display.openCanvas(DEVICE, 16, 16, 2, 5, palette(2)).join();
-        when(sender.sendCanvasFrame(eq(DEVICE), eq(BinaryDataType.CANVAS), any(byte[].class), eq(5)))
-                .thenReturn(true);
-
-        boolean queued = display.sendCanvasFrame(DEVICE, new byte[32]);
-
-        assertEquals(true, queued);
-        verify(sender).sendCanvasFrame(eq(DEVICE), eq(BinaryDataType.CANVAS), any(byte[].class), eq(5));
-    }
 
     @Test
     void acceptsCanvasWithinReportedResolutionColorAndFrameLimits() {
         installSchema(8192, List.of(1, 2, 4));
 
-        display.openCanvas(DEVICE, 16, 16, 2, 10, palette(2));
+        display.openCanvas(DEVICE, 16, 16, 2, palette(2));
 
         assertEquals(DisplaySessionService.ViewMode.CANVAS, sessions.modeOf(DEVICE));
         verify(requests).send(eq(DEVICE), eq("display.canvas.open"), any());
@@ -146,7 +123,7 @@ class DisplayCommandServiceTest {
         when(requests.send(eq(DEVICE), eq("display.canvas.open"), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("invalid_value")));
 
-        var result = display.openCanvas(DEVICE, 16, 16, 2, 10, palette(2)).join();
+        var result = display.openCanvas(DEVICE, 16, 16, 2, palette(2)).join();
 
         assertEquals("invalid_value", result.error());
         assertEquals(DisplaySessionService.ViewMode.SECTION, sessions.modeOf(DEVICE));
@@ -158,7 +135,7 @@ class DisplayCommandServiceTest {
 
     @Test
     void rejectedSectionSetPreservesCurrentCanvasSession() {
-        sessions.openCanvas(DEVICE, 16, 16, 2, 10);
+        sessions.openCanvas(DEVICE, 16, 16, 2);
         when(requests.send(eq(DEVICE), eq("display.section.set"), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("invalid_value")));
 
@@ -173,7 +150,7 @@ class DisplayCommandServiceTest {
 
     @Test
     void acceptedSectionTransitionClearsPreviousCanvasDrain() {
-        sessions.openCanvas(DEVICE, 16, 16, 2, 10);
+        sessions.openCanvas(DEVICE, 16, 16, 2);
 
         var result = display.sendSection(DEVICE, java.util.Map.of("type", "text_section", "text", "ready")).join();
 
@@ -204,7 +181,7 @@ class DisplayCommandServiceTest {
 
     @Test
     void rejectedCanvasClosePreservesActiveSession() {
-        sessions.openCanvas(DEVICE, 16, 16, 2, 10);
+        sessions.openCanvas(DEVICE, 16, 16, 2);
         when(requests.send(eq(DEVICE), eq("display.canvas.close"), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("invalid_value")));
 
@@ -219,7 +196,7 @@ class DisplayCommandServiceTest {
 
     @Test
     void acceptedCanvasCloseClearsSessionAndSenderState() {
-        sessions.openCanvas(DEVICE, 16, 16, 2, 10);
+        sessions.openCanvas(DEVICE, 16, 16, 2);
 
         var result = display.closeCanvas(DEVICE).join();
 
@@ -238,7 +215,7 @@ class DisplayCommandServiceTest {
 
     @Test
     void businessClearAlsoDropsCanvasSenderState() {
-        sessions.openCanvas(DEVICE, 16, 16, 2, 10);
+        sessions.openCanvas(DEVICE, 16, 16, 2);
 
         display.clear(DEVICE);
 
@@ -252,7 +229,7 @@ class DisplayCommandServiceTest {
                 new CapabilitySchemaV2.ScreenSpec(128, 128, false),
                 new CapabilitySchemaV2.UiSpec(List.of("text_section"), List.of("template", "image", "canvas")),
                 new CapabilitySchemaV2.ImageSpec(maxFrameBytes),
-                new CapabilitySchemaV2.CanvasSpec(List.of("16x16"), colorBits, 10),
+                new CapabilitySchemaV2.CanvasSpec(List.of("16x16"), colorBits),
                 new CapabilitySchemaV2.AudioSpec(List.of("pcm_s16le"), 22050, null)));
         when(capabilities.schemaOf(DEVICE)).thenReturn(Optional.of(schema));
     }

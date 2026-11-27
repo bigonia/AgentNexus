@@ -14,7 +14,7 @@ public interface DebugOperations {
     record PrimaryView(Map<String, Object> section, String sceneId) { }
     record ScreenOwner(String businessId, String deploymentId,                        String flowKey, String triggerSource, LocalDateTime triggeredAt) { }
     record ImageSpecProjection(int width, int height, String format, long expectedBytes) { }
-    record CanvasSpecProjection(int width, int height, int paletteSize, int maxFps) { }
+    record CanvasSpecProjection(int width, int height, int paletteSize) { }
     record ViewState(String deviceId, boolean online, String mode, long imageBytesReceived,
                      long canvasFramesReceived, long canvasFramesRejected,
                      @JsonInclude(JsonInclude.Include.NON_NULL) ImageSpecProjection imageSpec,

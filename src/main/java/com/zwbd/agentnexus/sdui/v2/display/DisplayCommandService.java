@@ -21,7 +21,7 @@ import java.util.concurrent.CompletableFuture;
  * **互斥**，新主视图完整替换旧主视图，不存在页面栈与叠层。平台侧在发出新主视图前先结束本地记录的
  * 上一个会话，避免平台状态与终端状态脱节。</p>
  *
- * <p>类型名、字段与上限全部按指南 §6.1 的五类模板，平台在下发前自行校验，不依赖终端截断。</p>
+ * <p>类型名、字段与上限按原生模板收敛后的三类（文本、指标卡、菜单），平台在下发前自行校验，不依赖终端截断。</p>
  *
  * <p>{@code display.section.set} / {@code display.image.begin} / {@code display.canvas.open}
  * 都可携带可选 {@code scene_id}：**携带时视图与规则组原子激活**，不携带时新视图生效但不激活任何
@@ -71,13 +71,6 @@ public class DisplayCommandService {
         this.menuTokens = menuTokens;
     }
 
-    /** Theme changes apply to subsequent native template redraws; they do not switch views. */
-    public CompletableFuture<PlatformRequestService.Outcome> setTheme(String deviceId, Map<String, Object> colors) {
-        Map<String, Object> body = new LinkedHashMap<>(colors);
-        DisplayTheme.validate(body);
-        return requests.send(deviceId, V2Names.DISPLAY_THEME_SET, body);
-    }
-
     /** 下发单个全屏 Section，完整替换当前主视图；不激活规则组。 */
     public CompletableFuture<PlatformRequestService.Outcome> sendSection(String deviceId, Object section) {
         return sendSection(deviceId, section, null);
@@ -97,7 +90,6 @@ public class DisplayCommandService {
             Map<Object, Object> fields = new java.util.LinkedHashMap<>(wire);
             fields.remove("type");
             fields.remove("scene_id");
-            ChartSectionValidator.validate(type, fields);
             if (customPages != null && customPages.custom(type)) validated = customPages.validateForSend(deviceId, type, fields);
         }
         return validated.thenCompose(ignored -> transitionCanvasView(deviceId, V2Names.DISPLAY_SECTION_SET, body, () -> {
@@ -195,36 +187,30 @@ public class DisplayCommandService {
 
     /** 打开 Canvas 会话并原子激活某个规则组。03§4：会话开始时完整提供分辨率、调色板与索引位数。 */
     public CompletableFuture<PlatformRequestService.Outcome> openCanvas(String deviceId, int width, int height,
-                                                                        int paletteSize, Integer maxFps,
-                                                                        int[] paletteRgb565) {
-        return openCanvas(deviceId, width, height, paletteSize, maxFps, paletteRgb565, null);
+                                                                        int paletteSize, int[] paletteRgb565) {
+        return openCanvas(deviceId, width, height, paletteSize, paletteRgb565, null);
     }
 
     /**
-     * 打开 Canvas 会话。
-     *
-     * <p>{@code maxFps} 不再下发：终端接入指南 §6.2 的 begin/open body 只有
+     * 打开 Canvas 会话。Canvas 只保留一张静态画面：open 的 wire body 只有
      * {@code scene_id} / {@code width} / {@code height} / {@code bits_per_index} / {@code palette}，
-     * 没有帧率字段。它现在纯粹是平台侧的发送节奏上限，由 {@link DeviceSender} 的 Canvas drain 执行。</p>
+     * 没有帧率字段，也没有帧序列。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> openCanvas(String deviceId, int width, int height,
-                                                                        int paletteSize, Integer maxFps,
+                                                                        int paletteSize,
                                                                         int[] paletteRgb565, String sceneId) {
         if (!allowsView(deviceId, sceneId)) return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("scene_busy"));
-        if (maxFps != null && maxFps <= 0) {
-            throw new IllegalArgumentException("Canvas maxFps 必须为正数");
-        }
         validateAgainstDeviceSchema(deviceId, "canvas", width, height, paletteSize);
         Map<String, Object> body = frameSessionBody(width, height, paletteSize, paletteRgb565, sceneId);
         return transitionCanvasView(deviceId, V2Names.DISPLAY_CANVAS_OPEN, body, () -> {
-                DisplaySessionService.ViewMode previous = sessions.openCanvas(deviceId, width, height, paletteSize, maxFps);
+                DisplaySessionService.ViewMode previous = sessions.openCanvas(deviceId, width, height, paletteSize);
                 sessions.rememberScene(deviceId, sceneId);
                 if (sceneRegistry != null) sceneRegistry.viewAccepted(deviceId, sceneId);
                 sessions.setCanvasPalette(deviceId, paletteRgb565);
                 // 与 Image 相同：请求确认前继续保留旧 Section 快照。
                 sectionViews.forget(deviceId);
-                log.info("打开 Canvas 会话: device={}, {}x{}, palette={}, bits={}, maxFps={}(平台侧), replaced={}",
-                        deviceId, width, height, paletteSize, body.get(BITS_PER_INDEX_FIELD), maxFps, previous);
+                log.info("打开 Canvas 会话: device={}, {}x{}, palette={}, bits={}, replaced={}",
+                        deviceId, width, height, paletteSize, body.get(BITS_PER_INDEX_FIELD), previous);
         });
     }
 
@@ -331,26 +317,12 @@ public class DisplayCommandService {
             log.debug("无活动 Canvas 会话，帧丢弃: device={}", deviceId);
             return false;
         }
-        Integer maxFps = sessions.canvasSpec(deviceId).map(DisplaySessionService.CanvasSpec::maxFps).orElse(null);
         if (!sessions.onCanvasFrame(deviceId, frame)) {
             return false;
         }
-        boolean queued = sender.sendCanvasFrame(deviceId, BinaryDataType.CANVAS, frame, maxFps);
+        boolean queued = sender.sendCanvasFrame(deviceId, BinaryDataType.CANVAS, frame);
         if (queued) sessions.rememberCanvasFrame(deviceId, frame);
         return queued;
-    }
-
-    /** 有限帧动画按顺序写入连接；避免最新帧队列在紧随其后的 close 中被清理。 */
-    public boolean sendCanvasFrameOrdered(String deviceId, byte[] frame) {
-        synchronized (sessions.snapshot(deviceId)) {
-            if (sessions.modeOf(deviceId) != DisplaySessionService.ViewMode.CANVAS
-                    || !sessions.onCanvasFrame(deviceId, frame)) {
-                return false;
-            }
-            boolean sent = sender.sendBinary(deviceId, BinaryDataType.CANVAS, frame);
-            if (sent) sessions.rememberCanvasFrame(deviceId, frame);
-            return sent;
-        }
     }
 
     /** 关闭 Canvas 会话。 */

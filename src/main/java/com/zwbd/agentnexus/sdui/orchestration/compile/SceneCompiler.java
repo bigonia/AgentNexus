@@ -192,8 +192,7 @@ public final class SceneCompiler {
                 }
                 String required = switch (step.action()) {
                     case "light.sequence", "display.canvas" -> "creationId";
-                    case "image.show" -> "image";
-                    case "canvas.play" -> "frames";
+                    case "image.show", "canvas.play" -> "image";
                     case "audio.play" -> step.with().containsKey("source") || step.with().containsKey("audio") || step.with().containsKey("text") || step.with().containsKey("tone")
                             ? null : "audio 或 text";
                     default -> null;

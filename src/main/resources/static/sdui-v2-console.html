@@ -277,9 +277,9 @@
                     <div class="field">
                         <label for="viewSection">Section JSON</label>
                         <textarea id="viewSection" rows="10">{
-  "type": "status_section",
-  "id": "console-demo",
-  "data": {}
+  "type": "text_section",
+  "title": "console-demo",
+  "text": "示例文本"
 }</textarea>
                     </div>
                     <div class="muted">类型须在设备 schema 的 <code>surface.ui.sectionTypes</code> 内；v2 只有完整替换，没有增量 Patch。</div>
@@ -288,7 +288,6 @@
                     <div class="kv" style="margin-bottom:12px">
                         <div class="field" style="margin:0"><label for="viewWidth">width</label><input id="viewWidth" type="number" min="1" value="32"></div>
                         <div class="field" style="margin:0"><label for="viewHeight">height</label><input id="viewHeight" type="number" min="1" value="32"></div>
-                        <div class="field" style="margin:0" id="viewMaxFpsField"><label for="viewMaxFps">Canvas maxFps（平台节流）</label><input id="viewMaxFps" type="number" min="1" value="10"></div>
                     </div>
                     <div class="field">
                         <label for="viewPalette">palette（RGB565 逗号分隔整数，如 65535,0,2047；数量为 2/4/16）</label>
@@ -719,7 +718,6 @@ function syncViewFields() {
     const mode = $('viewMode').value;
     $('viewSectionFields').classList.toggle('hidden', mode !== 'section');
     $('viewBinaryFields').classList.toggle('hidden', mode === 'section');
-    $('viewMaxFpsField').classList.toggle('hidden', mode !== 'canvas');
 }
 
 function buildViewBody() {
@@ -738,7 +736,6 @@ function buildViewBody() {
         width: Number.parseInt($('viewWidth').value, 10),
         height: Number.parseInt($('viewHeight').value, 10)
     };
-    if (mode === 'canvas') body.maxFps = Number.parseInt($('viewMaxFps').value, 10);
     const palette = $('viewPalette').value.trim();
     if (!palette) throw new Error('palette 必填');
     body.palette = palette.split(',').map(s => Number.parseInt(s.trim(), 10));

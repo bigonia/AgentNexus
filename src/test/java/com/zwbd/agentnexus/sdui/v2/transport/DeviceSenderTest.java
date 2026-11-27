@@ -164,46 +164,6 @@ class DeviceSenderTest {
     }
 
     @Test
-    void canvasMaxFpsPacesLatestFramesWithoutLosingTheFinalFrame() throws Exception {
-        DeviceConnectionRegistry connections = mock(DeviceConnectionRegistry.class);
-        WebSocketSession session = mock(WebSocketSession.class);
-        when(session.isOpen()).thenReturn(true);
-        DeviceConnection connection = new DeviceConnection(
-                "device-1", 1, session, DeviceHandshake.pending("device-1"));
-        when(connections.find("device-1")).thenReturn(java.util.Optional.of(connection));
-        DeviceSender sender = sender(connections, new V2ProtocolProperties());
-
-        CountDownLatch firstFrameEnteredSocket = new CountDownLatch(1);
-        CountDownLatch releaseFirstFrame = new CountDownLatch(1);
-        CountDownLatch secondFrameSent = new CountDownLatch(1);
-        AtomicLong secondFrameAt = new AtomicLong();
-        org.mockito.Mockito.doAnswer(invocation -> {
-            byte[] encoded = ((BinaryMessage) invocation.getArgument(0)).getPayload().array();
-            byte[] payload = BinaryFrameCodecV2.decode(encoded, 8_192).payload();
-            if (payload[0] == 1) {
-                firstFrameEnteredSocket.countDown();
-                assertTrue(releaseFirstFrame.await(2, TimeUnit.SECONDS));
-            } else if (payload[0] == 2) {
-                secondFrameAt.set(System.nanoTime());
-                secondFrameSent.countDown();
-            }
-            return null;
-        }).when(session).sendMessage(org.mockito.ArgumentMatchers.any(BinaryMessage.class));
-
-        long firstFrameAt = System.nanoTime();
-        sender.sendCanvasFrame("device-1", BinaryDataType.CANVAS, new byte[]{1}, 2);
-        assertTrue(firstFrameEnteredSocket.await(2, TimeUnit.SECONDS));
-        sender.sendCanvasFrame("device-1", BinaryDataType.CANVAS, new byte[]{2}, 2);
-        releaseFirstFrame.countDown();
-
-        assertTrue(secondFrameSent.await(2, TimeUnit.SECONDS));
-        assertTrue(TimeUnit.NANOSECONDS.toMillis(secondFrameAt.get() - firstFrameAt) >= 450,
-                "2 FPS must leave approximately 500 ms between frame writes");
-        assertEquals(0, sender.droppedCanvasFrames("device-1"),
-                "the paced latest frame must not be lost while it waits");
-    }
-
-    @Test
     void canvasClosePausesNewFramesAndRestoresLatestPendingFrameOnFailure() throws Exception {
         DeviceConnectionRegistry connections = mock(DeviceConnectionRegistry.class);
         WebSocketSession session = mock(WebSocketSession.class);

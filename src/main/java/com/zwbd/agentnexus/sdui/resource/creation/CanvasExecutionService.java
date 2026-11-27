@@ -35,8 +35,6 @@ public class CanvasExecutionService {
                 || surface.canvas().colorBits() == null || !surface.canvas().colorBits().contains(bits))
             throw new IllegalArgumentException("目标设备不支持所选Canvas分辨率或色深");
         var rendered = renderer.render(content, surface.screen().width(), surface.screen().height());
-        if (rendered.frames().size() > 1 && surface.canvas().maxFps() != null && rendered.fps() > surface.canvas().maxFps())
-            throw new IllegalArgumentException("fps超出设备上限");
         return rendered;
     }
 
@@ -44,22 +42,16 @@ public class CanvasExecutionService {
     public ContentExecutionResult execute(String device, Map<String, Object> content, String sceneId, Runnable checkpoint) {
         var rendered = prepare(device, content, false);
         checkpoint.run();
-        var first = rendered.frames().get(0);
-        var opened = display.openCanvas(device, first.width(), first.height(), first.palette().length,
-                rendered.fps(), first.palette(), sceneId).join();
+        var frame = rendered.frame();
+        var opened = display.openCanvas(device, frame.width(), frame.height(), frame.palette().length,
+                frame.palette(), sceneId).join();
         if (!opened.ok()) return ContentExecutionResult.failure(opened.error(), "Canvas打开未确认");
         ContentExecutionResult failed = null;
         try {
-            for (int i = 0; i < rendered.frames().size(); i++) {
-                checkpoint.run();
-                if (!display.sendCanvasFrameOrdered(device, rendered.frames().get(i).bytes())) {
-                    failed = ContentExecutionResult.failure("canvas_transfer_failed", "Canvas帧发送失败"); break;
-                }
-                if (i + 1 < rendered.frames().size()) Thread.sleep((long) Math.ceil(1000.0 / rendered.fps()));
+            checkpoint.run();
+            if (!display.sendCanvasFrame(device, frame.bytes())) {
+                failed = ContentExecutionResult.failure("canvas_transfer_failed", "Canvas帧发送失败");
             }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            failed = ContentExecutionResult.failure("interrupted", "Canvas发送被中断");
         } finally {
             var closed = display.closeCanvas(device).join();
             if (failed == null && !closed.ok()) failed = ContentExecutionResult.failure(closed.error(), "Canvas关闭未确认");

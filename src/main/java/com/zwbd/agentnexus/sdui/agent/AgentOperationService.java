@@ -310,7 +310,7 @@ public class AgentOperationService {
             Map<String, Object> section = Map.of("sectionId", "agent-idle", "sectionType", "text_section",
                     "fields", Map.of("title", "提示", "text", "等待下一次操作"));
             AgentResult dispatched = fromDispatch("show_idle", deviceId, dispatcher.publishView(deviceId,
-                    new DebugViewRequest("section", section, agentRule(), null, null, null, null)));
+                    new DebugViewRequest("section", section, agentRule(), null, null, null)));
             if (dispatched.ok()) screenOwnership.clear(deviceId);
             return dispatched;
         });
@@ -339,7 +339,7 @@ public class AgentOperationService {
             section.put("sectionType", sectionType);
             section.put("fields", fields);
             PlatformRequestDispatcher.Result dispatched = dispatcher.publishView(deviceId,
-                    new DebugViewRequest("section", section, agentRule(), null, null, null, null));
+                    new DebugViewRequest("section", section, agentRule(), null, null, null));
             AgentResult agentResult = fromDispatch("show_page", deviceId, dispatched);
             if (agentResult.ok()) {
                 // 与调试台一致：人工/外部视图接管屏幕，业务屏幕归属作废（调试台 §publishView 同款处理）。

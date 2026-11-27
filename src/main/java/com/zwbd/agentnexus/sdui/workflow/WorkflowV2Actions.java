@@ -168,7 +168,7 @@ public class WorkflowV2Actions {
                 java.util.function.Supplier<AgentOperationService.AgentResult> publish=() -> dispatcher.ordinaryOperation(() -> {
                             var sent = dispatcher.publishView(device, new DebugViewRequest("section",
                                     Map.of("sectionId", "wf2-display", "sectionType", template, "fields", fields),
-                                    sceneId, null, null, null, null));
+                                    sceneId, null, null, null));
                             return new AgentOperationService.AgentResult(sent.ok(), action, device, sent.error(), null, Map.of("confirmation", "terminal_ack"));
                         });
                 var result=action.equals("display.return_list")

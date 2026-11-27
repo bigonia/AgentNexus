@@ -49,7 +49,7 @@ class V2CapabilityManagementQueryTest {
                         new CapabilitySchemaV2.UiSpec(List.of("text"), List.of("section"),
                                 java.util.Map.of("button.ok", "select")),
                         new CapabilitySchemaV2.ImageSpec(4096),
-                        new CapabilitySchemaV2.CanvasSpec(List.of("128x128"), List.of(16), 30),
+                        new CapabilitySchemaV2.CanvasSpec(List.of("128x128"), List.of(16)),
                         new CapabilitySchemaV2.AudioSpec(List.of("pcm_s16le"), 22050, 8192)));
         when(capabilities.schemaOf("device-1")).thenReturn(java.util.Optional.of(schema));
         V2CapabilityManagementQuery query = new V2CapabilityManagementQuery(
@@ -62,7 +62,6 @@ class V2CapabilityManagementQueryTest {
         assertEquals("button.ok", document.triggers().get(0).id());
         assertEquals(List.of("red", "blue"), document.actions().get(0).params().get(0).values());
         assertEquals("select", json.at("/surface/ui/menuNativeInput/button.ok").asText());
-        assertEquals(30, json.at("/surface/canvas/maxFps").asInt());
         assertEquals(new ObjectMapper().valueToTree(schema), json);
         assertFalse(json.has("schema"));
     }

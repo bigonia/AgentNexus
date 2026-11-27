@@ -41,8 +41,8 @@ public class DisplaySessionService {
 
     public record ResourceImageSnapshot(String sha256, long size) {}
 
-    /** Canvas 会话参数；maxFps 是平台发送节奏上限，不属于终端 open wire 字段。 */
-    public record CanvasSpec(int width, int height, int paletteSize, Integer maxFps) {}
+    /** Canvas 会话参数；静态单帧，不含帧率或帧序列。 */
+    public record CanvasSpec(int width, int height, int paletteSize) {}
 
     /** 可重开的 Canvas 参数与最新帧。 */
     public record CanvasSnapshot(CanvasSpec spec, int[] paletteRgb565, byte[] frame) {}
@@ -166,10 +166,10 @@ public class DisplaySessionService {
     }
 
     /** 打开 Canvas 会话。 */
-    public ViewMode openCanvas(String deviceId, int width, int height, int paletteSize, Integer maxFps) {
+    public ViewMode openCanvas(String deviceId, int width, int height, int paletteSize) {
         DeviceDisplayState state = state(deviceId);
         ViewMode previous = replace(state, ViewMode.CANVAS);
-        state.canvasSpec = new CanvasSpec(width, height, paletteSize, maxFps);
+        state.canvasSpec = new CanvasSpec(width, height, paletteSize);
         state.canvasPalette = null;
         state.latestCanvasFrame = null;
         state.imageSpec = null;

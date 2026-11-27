@@ -1,0 +1,74 @@
+package com.zwbd.agentnexus.sdui.app.runtime;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zwbd.agentnexus.sdui.agent.AgentDeploymentService.OperationFailure;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+public class AppRunStore {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper mapper;
+
+    public record Run(String id, String installationId, String operation, JsonNode input,
+                      String status, JsonNode result, String error) { }
+
+    @Transactional
+    public Run create(String userId, String installationId, String operation, JsonNode input) {
+        String id = UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO sdui_app_run(id,user_id,installation_id,operation,input,status)
+                VALUES (?,?,?,?,?::jsonb,'queued')
+                """, id, userId, installationId, operation, input.toString());
+        return new Run(id, installationId, operation, input.deepCopy(), "queued", null, null);
+    }
+
+    /** 排队 → 运行中；只在仍为 queued 时生效。 */
+    @Transactional
+    public boolean start(String userId, String runId) {
+        return jdbc.update("UPDATE sdui_app_run SET status='running',updated_at=now() WHERE user_id=? AND id=? AND status='queued'", userId, runId) == 1;
+    }
+
+    /** 取消仍排队的运行；已在执行或已终态时返回 false。 */
+    @Transactional
+    public boolean cancelQueued(String userId, String runId) {
+        return jdbc.update("UPDATE sdui_app_run SET status='cancelled',updated_at=now() WHERE user_id=? AND id=? AND status='queued'", userId, runId) == 1;
+    }
+
+    /** 处理器等待 → 运行中（续接）。 */
+    @Transactional
+    public boolean resume(String userId, String runId) {
+        return jdbc.update("UPDATE sdui_app_run SET status='running',updated_at=now() WHERE user_id=? AND id=? AND status='waiting_processor'", userId, runId) == 1;
+    }
+
+    @Transactional
+    public Run finish(String userId, String runId, String status, JsonNode result, String error) {
+        int changed = jdbc.update("""
+                UPDATE sdui_app_run SET status=?,result=?::jsonb,error=?,updated_at=now()
+                WHERE user_id=? AND id=?
+                """, status, result == null ? null : result.toString(), error, userId, runId);
+        if (changed != 1) throw new OperationFailure("not_found", 404, "运行不存在", null);
+        return get(userId, runId);
+    }
+
+    public Run get(String userId, String runId) {
+        return jdbc.query("""
+                SELECT id,installation_id,operation,input,status,result,error FROM sdui_app_run
+                WHERE user_id=? AND id=?
+                """, (rs, row) -> new Run(rs.getString("id"), rs.getString("installation_id"), rs.getString("operation"),
+                read(rs.getString("input")), rs.getString("status"), rs.getString("result") == null ? null : read(rs.getString("result")),
+                rs.getString("error")), userId, runId).stream().findFirst()
+                .orElseThrow(() -> new OperationFailure("not_found", 404, "运行不存在", null));
+    }
+
+    private JsonNode read(String text) {
+        try { return mapper.readTree(text); }
+        catch (java.io.IOException e) { throw new IllegalStateException("运行数据损坏", e); }
+    }
+}

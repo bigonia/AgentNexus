@@ -31,7 +31,7 @@ public final class FlowRuntimePorts {
         CompletableFuture<CommandResult> showImage(String deviceId, Object image, String sceneId);
 
         CompletableFuture<CommandResult> openCanvas(String deviceId, int width, int height,
-                                                    int[] palette, int fps, String sceneId);
+                                                    int[] palette, String sceneId);
 
         boolean sendCanvasFrame(String deviceId, byte[] frame);
 

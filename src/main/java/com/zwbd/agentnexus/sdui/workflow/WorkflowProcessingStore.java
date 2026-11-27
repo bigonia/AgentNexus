@@ -103,6 +103,29 @@ public class WorkflowProcessingStore {
     private Task taskRow(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new Task(rs.getString("id"),rs.getString("user_id"),rs.getString("run_id"),rs.getString("workflow_id"),rs.getInt("trace_index"),rs.getInt("processor_revision"),read(rs.getString("input")),read(rs.getString("output_schema")),rs.getString("state"),read(rs.getString("output")),rs.getString("reason"),rs.getString("worker_id"),rs.getString("lease_token"),rs.getTimestamp("expires_at").toInstant());
     }
+
+    /** 统一业务的处理器等待：在同一事务内建立任务与统一检查点，复用任务/执行端机制，不改动工作流 V2 检查点。 */
+    @Transactional
+    public String suspendApp(String userId, String runId, String installationId, String operation, String processorId,
+                             int processorRevision, String stepId, int stepIndex, JsonNode input, JsonNode context, int timeoutSeconds) {
+        var processor = processor(processorId, processorRevision);
+        String task = UUID.randomUUID().toString();
+        Instant expires = Instant.now().plusSeconds(timeoutSeconds);
+        jdbc.update("""
+                INSERT INTO sdui_workflow_task(id,user_id,run_id,workflow_id,trace_index,processor_id,processor_revision,input,output_schema,retry_safe,expires_at)
+                VALUES (?,?,?,?,?,?,?,?::jsonb,?::jsonb,?,?)
+                """, task, userId, runId, "app:" + installationId, stepIndex, processor.id(), processor.revision(),
+                input.toString(), processor.outputSchema().toString(), processor.retrySafe(), Timestamp.from(expires));
+        jdbc.update("""
+                INSERT INTO sdui_app_checkpoint(run_id,user_id,installation_id,operation,processor_id,processor_revision,step_id,step_index,context,task_id,state,deadline)
+                VALUES (?,?,?,?,?,?,?,?,?::jsonb,?,'waiting',?)
+                ON CONFLICT (run_id) DO UPDATE SET operation=EXCLUDED.operation,processor_id=EXCLUDED.processor_id,
+                    processor_revision=EXCLUDED.processor_revision,step_id=EXCLUDED.step_id,step_index=EXCLUDED.step_index,
+                    context=EXCLUDED.context,task_id=EXCLUDED.task_id,state='waiting',deadline=EXCLUDED.deadline,updated_at=now()
+                """, runId, userId, installationId, operation, processorId, processorRevision, stepId, stepIndex,
+                context.toString(), task, Timestamp.from(expires));
+        return task;
+    }
     public Task task(String id,String owner) {
         return jdbc.query("SELECT * FROM sdui_workflow_task WHERE id=? AND user_id=?",(rs,row) -> taskRow(rs),id,owner).stream().findFirst()
                 .orElseThrow(() -> new OperationFailure("not_found",404,"任务不存在",null));
@@ -113,8 +136,10 @@ public class WorkflowProcessingStore {
         var existing=jdbc.query("SELECT * FROM sdui_workflow_task WHERE worker_id=? AND state='leased' AND lease_until>now() AND expires_at>now()",(rs,row) -> taskRow(rs),worker.id());
         if(!existing.isEmpty()) return existing.get(0).lease().startsWith(instancePrefix+"_")?existing.get(0):null;
         var ids=jdbc.queryForList("""
-                SELECT t.id FROM sdui_workflow_task t JOIN sdui_workflow_checkpoint c ON c.task_id=t.id
-                WHERE t.user_id=? AND t.processor_id=? AND t.processor_revision=? AND t.state='pending' AND t.expires_at>now() AND c.state='waiting'
+                SELECT t.id FROM sdui_workflow_task t
+                JOIN (SELECT task_id FROM sdui_workflow_checkpoint WHERE state='waiting'
+                      UNION ALL SELECT task_id FROM sdui_app_checkpoint WHERE state='waiting') c ON c.task_id=t.id
+                WHERE t.user_id=? AND t.processor_id=? AND t.processor_revision=? AND t.state='pending' AND t.expires_at>now()
                 ORDER BY t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED
                 """,String.class,worker.owner(),worker.processor(),worker.revision());
         if(ids.isEmpty()) return null;
@@ -135,6 +160,7 @@ public class WorkflowProcessingStore {
     public void complete(Task task,JsonNode output,String error) {
         jdbc.update("UPDATE sdui_workflow_task SET state=?,output=?::jsonb,reason=?,updated_at=now() WHERE id=?",error.isEmpty()?"completed":"failed",output.toString(),error,task.id());
         jdbc.update("UPDATE sdui_workflow_checkpoint SET state='ready',updated_at=now() WHERE task_id=? AND state='waiting'",task.id());
+        jdbc.update("UPDATE sdui_app_checkpoint SET state='ready',updated_at=now() WHERE task_id=? AND state='waiting'",task.id());
     }
     public boolean waiting(String workflow) {
         return jdbc.queryForObject("SELECT count(*) FROM sdui_workflow_checkpoint WHERE user_id=? AND workflow_id=? AND state IN ('waiting','ready','resuming')",Integer.class,GlobalContext.getUserId(),workflow)>0;

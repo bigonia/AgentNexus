@@ -191,9 +191,8 @@ public class ActionCatalogService implements ActionCatalog, ActionContractSource
                     "platform_recipe", List.of("business"));
         }
         if ("canvas.play".equals(action)) {
-            return new ActionDocumentation("把图片帧序列转换为 Canvas 动画后播放", List.of(
-                    new ParameterDocumentation("frames", "series", true, null, null, null, null),
-                    new ParameterDocumentation("fps", "int", false, 1, 30, null, null)),
+            return new ActionDocumentation("把单张 PNG/JPEG 图片转换为静态 Canvas 画面后展示", List.of(
+                    new ParameterDocumentation("image", "image", true, null, null, null, null)),
                     "platform_recipe", List.of("business"));
         }
         if ("ui.show".equals(action)) {
@@ -240,9 +239,6 @@ public class ActionCatalogService implements ActionCatalog, ActionContractSource
                     parameter("width", "int", 1, 512, null), parameter("height", "int", 1, 512, null),
                     parameter("transfer_id", "string", null, null, null),
                     parameter("scene_id", "string", null, null, null, false));
-            case "display.theme.set" -> List.of(
-                    parameter("background", "int", 0, 16777215, null), parameter("primary", "int", 0, 16777215, null),
-                    parameter("muted", "int", 0, 16777215, null), parameter("accent", "int", 0, 16777215, null));
             case "display.lua.select" -> List.of(parameter("sha256", "string", null, null, null));
             case "display.canvas.open" -> List.of(
                     parameter("scene_id", "string", null, null, null, false),
@@ -346,7 +342,7 @@ public class ActionCatalogService implements ActionCatalog, ActionContractSource
             case "audio.play" -> Map.of("source", ValueType.PRODUCT, "tone", ValueType.TEXT);
             case "audio.record" -> Map.of("duration_ms", ValueType.NUMBER, "mode", ValueType.TEXT);
             case "image.show" -> Map.of("image", ValueType.IMAGE);
-            case "canvas.play" -> Map.of("frames", ValueType.SERIES, "fps", ValueType.NUMBER);
+            case "canvas.play" -> Map.of("image", ValueType.IMAGE);
             case "light.sequence" -> Map.of("creationId", ValueType.TEXT, "repeat", ValueType.NUMBER, "brightness", ValueType.NUMBER);
             case "display.canvas" -> Map.of("creationId", ValueType.TEXT);
             default -> Map.of();
@@ -380,10 +376,7 @@ public class ActionCatalogService implements ActionCatalog, ActionContractSource
         }
         if ("audio.record".equals(action) && "mode".equals(parameter)) return Optional.of(ValueType.TEXT);
         if ("image.show".equals(action) && "image".equals(parameter)) return Optional.of(ValueType.IMAGE);
-        if ("canvas.play".equals(action)) {
-            if ("frames".equals(parameter)) return Optional.of(ValueType.SERIES);
-            if ("fps".equals(parameter)) return Optional.of(ValueType.NUMBER);
-        }
+        if ("canvas.play".equals(action) && "image".equals(parameter)) return Optional.of(ValueType.IMAGE);
         if ("light.sequence".equals(action) || "display.canvas".equals(action))
             return Optional.ofNullable(packagedEntry(action).contract().in().get(parameter));
         return platformContracts.parameter(action, parameter);

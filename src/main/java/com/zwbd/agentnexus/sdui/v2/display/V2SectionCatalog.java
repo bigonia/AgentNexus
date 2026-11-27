@@ -13,7 +13,8 @@ import java.util.Set;
  * v2 业务编辑器可表达的 LCD_085 Section 模板元数据。
  *
  * <p>字段结构和限制来自 {@code docs/sdui/terminal/README.md §6.1}；设备是否支持某个模板仍由
- * {@code CapabilitySchemaV2.surface.ui.sectionTypes} 判定。UI Schema v2 图表使用内置颜色，不开放图例或坐标文字。</p>
+ * {@code CapabilitySchemaV2.surface.ui.sectionTypes} 判定。本轮 UI 裁剪后原生模板收敛为文本、指标卡、
+ * 菜单三类，使用终端固定外观，不再提供状态、趋势图、分布图、仪表盘与主题配置。</p>
  */
 @Component
 public class V2SectionCatalog {
@@ -50,13 +51,6 @@ public class V2SectionCatalog {
                         "UTF-8 最长 64 bytes"),
                 field("text", "string", "正文", "", 1, 240, true, true,
                         "UTF-8 长度 1～240 bytes"))));
-        add(result, template("status_section", "状态", false, List.of(
-                field("title", "string", "标题（可选）", "", null, 64, false, true,
-                        "UTF-8 最长 64 bytes"),
-                field("value", "string", "状态值", "", 1, 64, true, true,
-                        "UTF-8 长度 1～64 bytes"),
-                field("description", "string", "说明（可选）", "", null, 128, false, true,
-                        "UTF-8 最长 128 bytes"))));
         add(result, template("metrics_section", "指标", false,
                 List.of(
                         field("title", "string", "标题（可选）", "", null, 64, false, true,
@@ -67,21 +61,6 @@ public class V2SectionCatalog {
                                 field("unit", "string", "单位（可选）", "", null, 16, false, true,
                                         "UTF-8 最长 16 bytes")))),
                 Map.of("items_min", 2, "items_max", 4)));
-        add(result, template("chart_section", "趋势图", false, List.of(
-                title(), choice("chart_type", "图表类型", "line", List.of("line", "bar", "area")),
-                array("points", "单组数据（与 series 二选一）", "int16；折线/面积 2～32 点，柱状 2～12 点", false, List.of()),
-                array("series", "多组数据（与 points 二选一）", "1～3 组，每组仅含 points，点数必须一致", false,
-                        List.of(array("points", "数据点", "int16 数组", true, List.of())))),
-                Map.of("points_min", 2, "points_max", 32, "bar_points_max", 12,
-                        "series_min", 1, "series_max", 3, "point_min", -32768, "point_max", 32767)));
-        add(result, template("distribution_section", "分布图", false, List.of(
-                title(), choice("chart_type", "图表类型", "donut", List.of("donut", "pie")),
-                array("values", "分布数值", "1～4 个非负数值", true, List.of())),
-                Map.of("values_min", 1, "values_max", 4)));
-        add(result, template("gauge_section", "仪表盘", false, List.of(
-                title(), field("value", "number", "当前值", 0, null, null, true, true, "仪表数值"),
-                field("min", "number", "最小值", 0, null, null, false, true, "默认 0"),
-                field("max", "number", "最大值", 100, null, null, false, true, "默认 100；必须大于 min"))));
         add(result, template("menu_section", "菜单", true,
                 List.of(
                         field("title", "string", "标题（可选）", "", null, 64, false, true,
@@ -92,16 +71,6 @@ public class V2SectionCatalog {
                                         "UTF-8 最长 95 bytes")))),
                 Map.of("items_min", 1, "items_max", 5)));
         return Collections.unmodifiableMap(result);
-    }
-
-    private static Field title() {
-        return field("title", "string", "标题（可选）", "", null, 64, false, true,
-                "UTF-8 最长 64 bytes；单行显示，超过五个中文字符宽度左右往返滚动");
-    }
-
-    private static Field choice(String name, String label, String defaultValue, List<String> options) {
-        return new Field(name, "enum", label, defaultValue, null, null, options,
-                "颜色内置，不支持名称、图例或坐标文字", false, true, List.of());
     }
 
     private static Template template(

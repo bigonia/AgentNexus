@@ -157,7 +157,7 @@ public class PrimaryViewPublisher {
     private CompletableFuture<PlatformRequestService.Outcome> replayCanvas(String deviceId, String sceneId,
                                                                             DisplaySessionService.CanvasSnapshot canvas) {
         DisplaySessionService.CanvasSpec spec = canvas.spec();
-        return display.openCanvas(deviceId, spec.width(), spec.height(), spec.paletteSize(), spec.maxFps(),
+        return display.openCanvas(deviceId, spec.width(), spec.height(), spec.paletteSize(),
                         canvas.paletteRgb565(), sceneId)
                 .thenApply(open -> {
                     if (open.ok() && !display.sendCanvasFrame(deviceId, canvas.frame())) {

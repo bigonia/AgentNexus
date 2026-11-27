@@ -25,9 +25,6 @@ public final class DebugOperationCatalog {
 
     private static final List<Definition> DEFINITIONS = List.of(
             define("debug.display.info", "查询屏幕信息", false, V2Names.DISPLAY_INFO_GET),
-            define("debug.theme.apply", "设置原生主题", false, V2Names.DISPLAY_THEME_SET,
-                    integer("background", 0xffffff), integer("primary", 0xffffff),
-                    integer("muted", 0xffffff), integer("accent", 0xffffff)),
             define("debug.volume.set", "设置音量", false, V2Names.SYSTEM_VOLUME_SET, integer("value", 100)),
             define("debug.brightness.set", "设置亮度", false, V2Names.SYSTEM_BRIGHTNESS_SET, integer("value", 100)),
             define("debug.device.restart", "重启终端", true, V2Names.SYSTEM_REBOOT),

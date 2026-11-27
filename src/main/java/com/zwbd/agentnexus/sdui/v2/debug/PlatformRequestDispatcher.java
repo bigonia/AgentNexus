@@ -303,8 +303,7 @@ public class PlatformRequestDispatcher {
             PlatformRequestService.Outcome outcome = await(pending);
             return new Result(requestId, name, outcome.ok(), outcome.error(), declared, true, Map.of());
         } catch (IllegalArgumentException e) {
-            return failure(requestId, name, V2Names.DISPLAY_THEME_SET.equals(name) ? "invalid_config"
-                    : ProtocolErrors.INVALID_VALUE, e.getMessage());
+            return failure(requestId, name, ProtocolErrors.INVALID_VALUE, e.getMessage());
         } catch (RuntimeException e) {
             log.warn("调试请求失败: device={}, name={}", deviceId, name, e);
             return failure(requestId, name, "internal_error", String.valueOf(e.getMessage()));
@@ -376,7 +375,6 @@ public class PlatformRequestDispatcher {
             case V2Names.AUDIO_START -> audio.startDownlink(deviceId);
             case V2Names.AUDIO_STOP -> audio.stopDownlink(deviceId, Boolean.TRUE.equals(params.get("immediate")));
             // v2 没有 audio.abort（C4）：异常结束由平台侧状态收敛 + 终端断流超时处理
-            case V2Names.DISPLAY_THEME_SET -> display.setTheme(deviceId, params);
             case V2Names.DISPLAY_SECTION_SET -> display.sendSection(deviceId, params.get("section"),
                     stringParam(params, DisplayCommandService.SCENE_ID_FIELD));
             case V2Names.DISPLAY_IMAGE_END -> display.endImage(deviceId);
@@ -503,7 +501,7 @@ public class PlatformRequestDispatcher {
         int height = required(request.height(), "height");
         int[] palette = palette(request.palette());
         PlatformRequestService.Outcome open = await(display.openCanvas(
-                deviceId, width, height, palette.length, request.maxFps(), palette, request.sceneId()));
+                deviceId, width, height, palette.length, palette, request.sceneId()));
         return from(requestId, V2Names.DISPLAY_CANVAS_OPEN, open);
     }
 
@@ -650,7 +648,6 @@ public class PlatformRequestDispatcher {
         if (request.width() != null) values.put("width", request.width());
         if (request.height() != null) values.put("height", request.height());
         if (request.palette() != null) values.put("palette", request.palette());
-        if (request.maxFps() != null) values.put("maxFps", request.maxFps());
         return values;
     }
 }

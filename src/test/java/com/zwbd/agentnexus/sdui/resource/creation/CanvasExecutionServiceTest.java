@@ -30,7 +30,7 @@ class CanvasExecutionServiceTest {
     void capability() {
         var surface = new CapabilitySchemaV2.Surface(new CapabilitySchemaV2.ScreenSpec(128, 128, false),
                 new CapabilitySchemaV2.UiSpec(List.of(), List.of("canvas"), Map.of()), null,
-                new CapabilitySchemaV2.CanvasSpec(List.of("128x128"), List.of(1), 30), null);
+                new CapabilitySchemaV2.CanvasSpec(List.of("128x128"), List.of(1)), null);
         var schema = new CapabilitySchemaV2("lcd085.v3", "10", "board", List.of(), List.of(
                 new CapabilitySchemaV2.ActionSpec("display.canvas.open", List.of(), List.of("request")),
                 new CapabilitySchemaV2.ActionSpec("display.canvas.close", List.of(), List.of("request"))), surface);
@@ -47,14 +47,14 @@ class CanvasExecutionServiceTest {
     @Test
     void studioSceneCanRenderWithoutAnAgentForegroundAndKeepsItsSceneIdentity() {
         var frame = new IndexedImageEncoder.IndexedFrame(128, 128, new int[]{0, 65535}, new byte[2048]);
-        var rendered = new AgentCanvasRenderer.Rendered(128, 1, 128, 128, 10, List.of(frame), List.of(), List.of());
+        var rendered = new AgentCanvasRenderer.Rendered(128, 1, 128, 128, frame, Map.of(), "");
         when(renderer.render(content, 128, 128)).thenReturn(rendered);
-        when(display.openCanvas(eq("device"), eq(128), eq(128), eq(2), eq(10), any(int[].class), eq("studio-scene")))
+        when(display.openCanvas(eq("device"), eq(128), eq(128), eq(2), any(int[].class), eq("studio-scene")))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
-        when(display.sendCanvasFrameOrdered(eq("device"), any(byte[].class))).thenReturn(true);
+        when(display.sendCanvasFrame(eq("device"), any(byte[].class))).thenReturn(true);
         when(display.closeCanvas("device")).thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
         assertThat(executor.execute("device", content, "studio-scene", () -> { }).ok()).isTrue();
-        verify(display).openCanvas(eq("device"), eq(128), eq(128), eq(2), eq(10), any(int[].class), eq("studio-scene"));
+        verify(display).openCanvas(eq("device"), eq(128), eq(128), eq(2), any(int[].class), eq("studio-scene"));
         verify(display).closeCanvas("device");
     }
 }

@@ -410,11 +410,9 @@ public class AgentPresentationService {
                 "mode", enumeration("solid", "blink", "breathe")), List.of("r", "g", "b"));
     }
     public static Map<String, Object> canvasSchema() {
-        var frame = object(Map.of("text", text(500), "commands", Map.of("type", "array", "minItems", 1, "maxItems", 256, "items", Map.of("type", "object"))), List.of());
         return object(Map.of("text", text(500), "commands", Map.of("type", "array", "minItems", 1, "maxItems", 256, "items", Map.of("type", "object")),
-                "frames", Map.of("type", "array", "minItems", 1, "maxItems", 120, "items", frame),
                 "resolution", Map.of("type", "integer", "enum", List.of(16, 32, 64, 128)),
-                "colorBits", Map.of("type", "integer", "enum", List.of(1, 2, 4)), "fps", integer(1, 30)), List.of());
+                "colorBits", Map.of("type", "integer", "enum", List.of(1, 2, 4))), List.of());
     }
     private static Map<String, Object> tool(String name, String description, Map<String, Object> schema) {
         return Map.of("name", name, "description", description, "inputSchema", schema,

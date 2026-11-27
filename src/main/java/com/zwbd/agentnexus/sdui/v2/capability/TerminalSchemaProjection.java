@@ -222,7 +222,7 @@ final class TerminalSchemaProjection {
                 new CapabilitySchemaV2.ImageSpec(uiSchema == null ? null : integer(uiSchema.get("encoded_image"), "max_file_bytes")),
                 new CapabilitySchemaV2.CanvasSpec(resolutions(commandSurface, uiSurface),
                         firstNonEmpty(intList(commandSurface, "bits_per_index"),
-                                intList(uiSurface, "bits_per_index")), null),
+                                intList(uiSurface, "bits_per_index"))),
                 new CapabilitySchemaV2.AudioSpec(List.of("pcm_s16le"), AUDIO_SAMPLE_RATE, null));
     }
 

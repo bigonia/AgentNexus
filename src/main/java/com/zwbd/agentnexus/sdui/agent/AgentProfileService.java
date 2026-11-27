@@ -195,13 +195,11 @@ public class AgentProfileService {
         }
         if (CapabilityPackaging.supports(capabilities, "canvas.play")) {
             for (String name : List.of("draw_canvas", "preview_canvas")) operations.add(operation(name,
-                    name.equals("draw_canvas") ? "自由绘制并展示画布，默认单帧静态，多帧可选" : "预览量化后的最终画布，不向设备发送",
+                    name.equals("draw_canvas") ? "自由绘制并展示静态画布" : "预览量化后的最终静态画布，不向设备发送",
                     Map.of("resolution", Map.of("type","int","values",List.of(16,32,64,128),"default",128),
                             "colorBits",Map.of("type","int","values",List.of(1,2,4),"default",4),
                             "text",Map.of("type","string","maxLength",500),
-                            "commands",Map.of("type","array","maxItems",256),
-                            "frames",Map.of("type","array","maxItems",120),
-                            "fps",Map.of("type","int","min",1,"max",30,"default",10)),
+                            "commands",Map.of("type","array","maxItems",256)),
                     name.equals("draw_canvas") ? CONFIRM_VIEW : "仅生成预览，不保证真机物理显示效果"));
         }
         if (schema.action("system.volume.set") != null) {
@@ -363,15 +361,12 @@ public class AgentProfileService {
         }
         if (surface.canvas() != null) {
             Map<String, Object> canvas = new LinkedHashMap<>();
-            if (surface.canvas().resolutions() != null) canvas.put("resolutions", surface.canvas().resolutions());
-            if (surface.canvas().colorBits() != null) canvas.put("colorBits", surface.canvas().colorBits());
-            if (surface.canvas().maxFps() != null) canvas.put("maxFps", surface.canvas().maxFps());
             canvas.put("resolutions", surface.canvas().resolutions() == null ? List.of() : surface.canvas().resolutions().stream()
                     .filter(r -> List.of("16x16","32x32","64x64","128x128").contains(r)).toList());
             canvas.put("colorBits", surface.canvas().colorBits() == null ? List.of() : surface.canvas().colorBits().stream().filter(b -> Set.of(1,2,4).contains(b)).toList());
             canvas.put("defaultResolution",128); canvas.put("defaultColorBits",4);
             canvas.put("resampling","nearest_neighbor");
-            canvas.put("semantics","自由绘制；默认单帧静态。text 与 commands 可组合，多帧 frames 与顶层内容互斥，单帧不传 fps。");
+            canvas.put("semantics","自由绘制；仅静态单帧。text 与 commands 可组合，表达一张最终画面。");
             canvas.put("textPolicy", "原文字面渲染、黑底白字、居中、显式换行；不自动折行，最小字号8；缺字 missing_glyphs、放不下 text_overflow，均不发送终端。");
             canvas.put("commands",Map.of(
                     "pixel",Map.of("required",List.of("type","x","y")),
@@ -381,8 +376,7 @@ public class AgentProfileService {
             canvas.put("coordinatePolicy","整数逻辑坐标，左上为(0,0)，图形必须完整在画布内；color 可选 #RRGGBB 默认白，fill 默认false；先 commands 后 text。");
             canvas.put("examples",List.of(
                     Map.of("text","(^_^)","resolution",128,"colorBits",4),
-                    Map.of("resolution",32,"commands",List.of(Map.of("type","rect","x",4,"y",4,"width",24,"height",24,"color","#00FF00","fill",true))),
-                    Map.of("resolution",128,"fps",2,"frames",List.of(Map.of("text","(^_^)"),Map.of("text","(-_-)")))));
+                    Map.of("resolution",32,"commands",List.of(Map.of("type","rect","x",4,"y",4,"width",24,"height",24,"color","#00FF00","fill",true)))));
             projection.put("canvas", canvas);
         }
         if (surface.audio() != null) {
@@ -401,14 +395,9 @@ public class AgentProfileService {
     private static Map<String, Map<String, Object>> pageExamples() {
         return Map.of(
                 "text_section", Map.of("title", "任务完成", "text", "代码开发已完成"),
-                "status_section", Map.of("title", "运行状态", "value", "正常", "description", "设备已连接"),
                 "metrics_section", Map.of("title", "设备指标", "items", List.of(
                         Map.of("label", "温度", "value", "25", "unit", "C"),
                         Map.of("label", "进度", "value", "80", "unit", "%"))),
-                "chart_section", Map.of("title", "变化趋势", "chart_type", "line", "series", List.of(
-                        Map.of("points", List.of(0, 10, 5, 20)), Map.of("points", List.of(5, 8, 12, 16)))),
-                "distribution_section", Map.of("title", "占比分布", "chart_type", "donut", "values", List.of(30, 70)),
-                "gauge_section", Map.of("title", "完成进度", "value", 75, "min", 0, "max", 100),
                 "menu_section", Map.of("title", "功能菜单", "items", List.of(
                         Map.of("label", "查看状态", "token", "view-status"))));
     }

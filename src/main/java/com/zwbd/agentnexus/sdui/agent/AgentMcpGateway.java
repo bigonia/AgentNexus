@@ -20,10 +20,13 @@ public class AgentMcpGateway {
     private final BusinessAuthoringService businessAuthoring;
     private final AgentDeploymentService businessDeployment;
     private final AgentToolTransport transport;
+    private final com.zwbd.agentnexus.sdui.app.api.AppAuthoringService apps;
+    private final com.zwbd.agentnexus.sdui.app.installation.AppInstallationService appInstallation;
+    private final com.zwbd.agentnexus.sdui.app.runtime.AppRuntimeService appRuntime;
 
     public List<Map<String, Object>> tools() {
         return List.of(
-                tool("nexus_guide", "从用户场景开始：overview 产品地图，display 临时展示，creations 作品复用与自定义灯效/Canvas，workflow 自动化开发部署，business Studio业务开发部署，interaction 跨端留言/按钮/菜单，custom_page Lua 页面开发部署，processing 外部处理，diagnostics 故障排查。只读，按 topic 读取。",
+                tool("nexus_guide", "从用户场景开始：overview 产品地图，display 临时展示，creations 作品复用与自定义灯效/Canvas，apps 统一业务创作与安装（运行时待接通），workflow 当前自动化开发部署，business 当前Studio业务开发部署，interaction 跨端留言/按钮/菜单，custom_page Lua 页面开发部署，processing 外部处理，diagnostics 故障排查。只读，按 topic 读取。",
                         object(Map.of("topic", Map.of("type", "string", "enum", AgentMcpGuide.TOPICS))), true),
                 tool("nexus_discover", "按需发现已授权能力。无参数只返回分组和数量；group/query 返回每页最多8项摘要，默认 level=use；reuse 查作品复用，custom 查创作，all 查全部；name 返回单个操作完整参数契约及调用入口。先获取契约再调用，不猜测参数。分页 offset 只用于摘要，不会自动展开全部 Schema。",
                         object(Map.of("group", text(40), "query", text(100), "name", text(100), "offset", Map.of("type", "integer", "minimum", 0), "level", Map.of("type", "string", "enum", List.of("use", "reuse", "custom", "all")))), true),
@@ -51,6 +54,11 @@ public class AgentMcpGateway {
         var result = new ArrayList<>(operations.tools());
         var access = operations.access();
         if (access.authoring()) result.addAll(pages.authoringTools());
+        if (access.authoring()) result.addAll(apps.tools());
+        if (access.authoring()) result.addAll(appInstallation.readTools());
+        if (access.authoring()) result.addAll(appRuntime.readTools());
+        if (access.execution()) result.addAll(appInstallation.writeTools());
+        if (access.execution()) result.addAll(appRuntime.writeTools());
         if (access.execution()) result.addAll(pages.executionTools());
         if (access.authoring()) businessAuthoring.tools().stream().filter(t -> !((String)t.get("name")).startsWith("workflow_"))
                 .forEach(t -> result.add(businessTool(t)));
@@ -106,6 +114,11 @@ public class AgentMcpGateway {
         if (readOnly(operation) != entry.equals("nexus_read")) throw new IllegalArgumentException("调用入口不匹配；请使用 " + (readOnly(operation) ? "nexus_read" : "nexus_execute"));
         Map<String, Object> input = (Map<String, Object>) args.get("arguments");
         AgentInputValidator.validate(input, (Map<?, ?>) operation.get("inputSchema"), "arguments");
+        if (name.equals("app_install") || name.equals("app_status") || name.equals("app_control"))
+            return transport.normalize(appInstallation.execute(name, input));
+        if (name.equals("app_invoke") || name.equals("app_run") || name.equals("app_cancel") || name.equals("app_resume"))
+            return transport.normalize(appRuntime.execute(name, input));
+        if (name.startsWith("app_")) return transport.normalize(apps.execute(name, input));
         if (name.startsWith("studio_")) {
             String original = name.substring(7);
             boolean authoring = businessAuthoring.tools().stream().anyMatch(t -> original.equals(t.get("name")));
@@ -149,6 +162,7 @@ public class AgentMcpGateway {
     }
 
     private static String group(String name) {
+        if (name.startsWith("app_")) return "apps";
         if (name.startsWith("interaction_")) return "interaction";
         if (List.of("list_devices", "get_device", "claim_device", "release_device", "set_volume").contains(name)) return "devices";
         if (name.startsWith("studio_")) return "business";
@@ -167,7 +181,7 @@ public class AgentMcpGateway {
 
     private static String level(String name) {
         if (List.of("list_creations", "get_creation", "use_creation", "preview_creation", "list_materials", "prepare_material", "page_list", "page_list_modules", "page_get_module").contains(name)) return "reuse";
-        if (name.startsWith("page_") || name.startsWith("studio_") || name.startsWith("workflow_")
+        if (name.startsWith("app_") || name.startsWith("page_") || name.startsWith("studio_") || name.startsWith("workflow_")
                 || name.startsWith("interaction_") || name.startsWith("processor_") || name.startsWith("processing_")
                 || List.of("set_light_frame", "play_light_sequence", "save_creation", "get_creation_contract", "preview_canvas", "add_material", "delete_material", "upload_file").contains(name)) return "custom";
         return "use";

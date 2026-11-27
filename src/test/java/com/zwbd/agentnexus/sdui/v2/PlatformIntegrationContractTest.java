@@ -51,17 +51,14 @@ public class PlatformIntegrationContractTest {
         rejects(()->SdrResourceCodec.encodeLua(new byte[]{0}));
         rejects(()->SdrResourceCodec.encodeLua(new byte[65537]));
         byte[] bad=wrapped.clone();bad[16]=1;rejects(()->SdrResourceCodec.validate(bad,null));
-        var theme=Map.<String,Object>of("background",0,"primary",0xffffff,"muted",0xa0a0a0,"accent",5088255);
-        DisplayTheme.validate(theme);
-        rejects(()->DisplayTheme.validate(Map.of("background",0,"primary",0,"muted",0xffffff,"accent",0xffffff)));
     }
     static void schema() throws Exception {
         var clazz=Class.forName("com.zwbd.agentnexus.sdui.v2.capability.TerminalSchemaProjection");
         var method=clazz.getDeclaredMethod("project",JsonNode.class,JsonNode.class,String.class);method.setAccessible(true);
-        var command=JSON.readTree(PlatformIntegrationContractTest.class.getResourceAsStream("/sdui/command-schema-8.json"));
-        var ui=JSON.readTree(PlatformIntegrationContractTest.class.getResourceAsStream("/sdui/ui-schema-3.json"));
+        var command=JSON.readTree(PlatformIntegrationContractTest.class.getResourceAsStream("/sdui/command-schema-10.json"));
+        var ui=JSON.readTree(PlatformIntegrationContractTest.class.getResourceAsStream("/sdui/ui-schema-5.json"));
         var schema=(CapabilitySchemaV2)method.invoke(null,command,ui,"lcd085");
-        check("8".equals(schema.schemaVersion()),"Command schema version");
+        check("10".equals(schema.schemaVersion()),"Command schema version");
         check(schema.surface().image().maxBytes()==1048576,"Encoded-image limit");
         check(schema.surface().canvas().resolutions().contains("128x128"),"Canvas retained");
         check(schema.events().contains("display.lua.result") && schema.events().contains("resource.transfer.state"),"SD event extension merged");

@@ -30,7 +30,7 @@ class DisplaySessionServiceTest {
     @Test
     @DisplayName("切换主视图会清除上一会话的参数")
     void switchingClearsPreviousSpec() {
-        sessions.openCanvas("dev-1", 32, 32, 16, 10);
+        sessions.openCanvas("dev-1", 32, 32, 16);
         assertTrue(sessions.canvasSpec("dev-1").isPresent());
 
         sessions.beginSection("dev-1");
@@ -60,7 +60,7 @@ class DisplaySessionServiceTest {
     @Test
     @DisplayName("Canvas 会话内接受合法帧并计数")
     void acceptsValidCanvasFrames() {
-        sessions.openCanvas("dev-1", 32, 32, 16, 10);
+        sessions.openCanvas("dev-1", 32, 32, 16);
 
         assertTrue(sessions.onCanvasFrame("dev-1", canvasFrame(32, 32, 16)));
         assertTrue(sessions.onCanvasFrame("dev-1", canvasFrame(32, 32, 16)));
@@ -77,7 +77,7 @@ class DisplaySessionServiceTest {
         byte[] first = canvasFrame(32, 32, 16);
         byte[] latest = canvasFrame(32, 32, 16);
         latest[0] = 7;
-        sessions.openCanvas("dev-1", 32, 32, 16, 10);
+        sessions.openCanvas("dev-1", 32, 32, 16);
         sessions.setCanvasPalette("dev-1", palette);
         sessions.onCanvasFrame("dev-1", first);
         sessions.rememberCanvasFrame("dev-1", first);
@@ -91,7 +91,7 @@ class DisplaySessionServiceTest {
     @Test
     @DisplayName("长度错误的 Canvas 帧被拒绝但会话保持")
     void rejectsMalformedCanvasFrame() {
-        sessions.openCanvas("dev-1", 32, 32, 16, 10);
+        sessions.openCanvas("dev-1", 32, 32, 16);
 
         assertFalse(sessions.onCanvasFrame("dev-1", new byte[10]));
 
@@ -104,14 +104,14 @@ class DisplaySessionServiceTest {
     @Test
     @DisplayName("重新打开会话后旧调色板对应的帧长度不匹配会被拒绝")
     void rejectsFrameFromPreviousPalette() {
-        sessions.openCanvas("dev-1", 32, 32, 4, 10);
+        sessions.openCanvas("dev-1", 32, 32, 4);
 
         int pixelCount = 32 * 32;
         byte[] fourColorFrame = new byte[PaletteImageCodec.expectedIndexBytes(pixelCount, 4)];
         assertTrue(sessions.onCanvasFrame("dev-1", fourColorFrame));
 
         // 以 2 色重开会话后，4 色的帧长度超出期望，应被拒绝
-        sessions.openCanvas("dev-1", 32, 32, 2, 10);
+        sessions.openCanvas("dev-1", 32, 32, 2);
         assertFalse(sessions.onCanvasFrame("dev-1", fourColorFrame));
     }
 
@@ -127,7 +127,7 @@ class DisplaySessionServiceTest {
     @Test
     @DisplayName("business.reset 清空主视图")
     void clearRemovesState() {
-        sessions.openCanvas("dev-1", 32, 32, 16, 10);
+        sessions.openCanvas("dev-1", 32, 32, 16);
         sessions.clear("dev-1");
 
         assertEquals(DisplaySessionService.ViewMode.NONE, sessions.modeOf("dev-1"));

@@ -186,11 +186,6 @@ public class DeviceSender {
     }
 
     public boolean sendCanvasFrame(String deviceId, BinaryDataType type, byte[] frame) {
-        return sendCanvasFrame(deviceId, type, frame, null);
-    }
-
-    /** 非阻塞发送最新 Canvas 帧，并可选限制成功发送帧率。 */
-    public boolean sendCanvasFrame(String deviceId, BinaryDataType type, byte[] frame, Integer maxFps) {
         if (connections.find(deviceId).filter(DeviceConnection::isOpen).isEmpty()) {
             return false;
         }
@@ -216,7 +211,6 @@ public class DeviceSender {
                     CanvasSendState summaryState = state;
                     canvasExecutor.schedule(() -> summarizeCanvas(deviceId, summaryState), 5, TimeUnit.SECONDS);
                 }
-                state.maxFps = maxFps;
                 byte[] replaced = state.pendingFrame.getAndSet(frame);
                 if (replaced != null) recordDroppedCanvasFrame(deviceId);
                 startDrain = state.draining.compareAndSet(false, true);
@@ -253,12 +247,6 @@ public class DeviceSender {
                         removeIdleCanvasState(deviceId, state);
                         return;
                     }
-                    long waitNanos = state.nextSendAtNanos - System.nanoTime();
-                    if (waitNanos > 0) {
-                        canvasExecutor.schedule(() -> drainCanvas(deviceId, state),
-                                waitNanos, TimeUnit.NANOSECONDS);
-                        return;
-                    }
                     try {
                         locked = connection.outboundLock().tryLock(0, TimeUnit.NANOSECONDS);
                     } catch (InterruptedException e) {
@@ -289,9 +277,6 @@ public class DeviceSender {
                             state.writtenBytes += encoded.length;
                             state.writeNanos += System.nanoTime() - writeStarted;
                         }
-                        Integer maxFps = state.maxFps;
-                        state.nextSendAtNanos = maxFps == null ? 0L
-                                : System.nanoTime() + TimeUnit.SECONDS.toNanos(1) / maxFps;
                     } else {
                         recordDroppedCanvasFrame(deviceId);
                     }
@@ -360,7 +345,7 @@ public class DeviceSender {
 
     private void removeIdleCanvasState(String deviceId, CanvasSendState state) {
         if (!state.draining.get() && state.pendingFrame.get() == null && state.pausedFrame == null
-                && !state.closing && state.maxFps == null && !state.summaryScheduled) {
+                && !state.closing && !state.summaryScheduled) {
             canvasStates.remove(deviceId, state);
         }
     }
@@ -394,8 +379,6 @@ public class DeviceSender {
             state.pendingFrame.set(null);
             state.pausedFrame = null;
             state.closing = false;
-            state.maxFps = null;
-            state.nextSendAtNanos = 0L;
             removeIdleCanvasState(deviceId, state);
         }
     }
@@ -441,8 +424,6 @@ public class DeviceSender {
                 canvasState.pendingFrame.set(null);
                 canvasState.pausedFrame = null;
                 canvasState.closing = false;
-                canvasState.maxFps = null;
-                canvasState.nextSendAtNanos = 0L;
                 removeIdleCanvasState(deviceId, canvasState);
             }
         }
@@ -464,8 +445,6 @@ public class DeviceSender {
             state.pendingFrame.set(null);
             state.pausedFrame = null;
             state.closing = true;
-            state.maxFps = null;
-            state.nextSendAtNanos = 0L;
             removeIdleCanvasState(event.deviceId(), state);
         }
         droppedCanvasFrames.remove(event.deviceId());
@@ -474,8 +453,6 @@ public class DeviceSender {
     private static final class CanvasSendState {
         private final AtomicReference<byte[]> pendingFrame = new AtomicReference<>();
         private final AtomicBoolean draining = new AtomicBoolean();
-        private volatile Integer maxFps;
-        private volatile long nextSendAtNanos;
         private long submittedFrames;
         private long writtenFrames;
         private long writtenBytes;

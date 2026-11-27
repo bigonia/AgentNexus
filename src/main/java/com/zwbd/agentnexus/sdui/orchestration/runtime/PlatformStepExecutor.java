@@ -135,49 +135,22 @@ public class PlatformStepExecutor {
 
     private StepExecution executeCanvasPlay(String deviceId, FlowStep step, InvocationScope scope, String sceneId) {
         if (!commands.isOnline(deviceId)) return StepExecution.failed("canvas.play", "设备不在线");
-        Object source = scope.resolve(argOf(step, "frames"));
-        if (!(source instanceof List<?> images) || images.isEmpty() || images.size() > 120) {
-            return StepExecution.failed("canvas.play", "frames 必须包含 1～120 张 PNG/JPEG 图片");
-        }
-        Object requestedFps = scope.resolve(argOf(step, "fps"));
-        if (argOf(step, "fps") instanceof com.zwbd.agentnexus.sdui.orchestration.model.ValueArgument.Reference
-                && requestedFps == null) {
-            return StepExecution.failed("canvas.play", "fps 引用值不存在");
-        }
-        int fps = requestedFps == null ? 10
-                : requestedFps instanceof Number number ? number.intValue() : -1;
-        if (fps < 1 || fps > 30 || (requestedFps instanceof Number number && number.doubleValue() != fps)) {
-            return StepExecution.failed("canvas.play", "fps 必须是 1～30 的整数");
-        }
-        IndexedImageEncoder.IndexedFrame first;
+        Object source = scope.resolve(argOf(step, "image"));
+        IndexedImageEncoder.IndexedFrame frame;
         try {
-            first = IndexedImageEncoder.encode(images.get(0));
+            frame = IndexedImageEncoder.encode(source);
         } catch (IllegalArgumentException error) {
-            return StepExecution.failed("canvas.play", "第 1 帧: " + error.getMessage());
+            return StepExecution.failed("canvas.play", error.getMessage());
         }
-        FlowRuntimePorts.CommandResult open = await(commands.openCanvas(deviceId, first.width(), first.height(),
-                first.palette(), fps, sceneId));
+        FlowRuntimePorts.CommandResult open = await(commands.openCanvas(deviceId, frame.width(), frame.height(),
+                frame.palette(), sceneId));
         if (!open.ok()) return StepExecution.failed("canvas.play", "Canvas 会话打开失败: " + open.error());
-        StepExecution frameFailure = null;
-        try {
-            for (int index = 0; index < images.size(); index++) {
-                IndexedImageEncoder.IndexedFrame frame = index == 0 ? first : IndexedImageEncoder.encode(images.get(index));
-                if (!commands.sendCanvasFrame(deviceId, frame.bytes())) {
-                    frameFailure = StepExecution.failed("canvas.play", "第 " + (index + 1) + " 帧发送失败");
-                    break;
-                }
-                Thread.sleep((long) Math.ceil(1000.0 / fps) + 5);
-            }
-        } catch (IllegalArgumentException error) {
-            frameFailure = StepExecution.failed("canvas.play", error.getMessage());
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            frameFailure = StepExecution.failed("canvas.play", "Canvas 播放被中断");
+        if (!commands.sendCanvasFrame(deviceId, frame.bytes())) {
+            return StepExecution.failed("canvas.play", "Canvas 帧发送失败");
         }
         FlowRuntimePorts.CommandResult close = await(commands.closeCanvas(deviceId));
-        if (frameFailure != null) return frameFailure;
         if (!close.ok()) return StepExecution.failed("canvas.play", "Canvas 会话关闭失败: " + close.error());
-        return StepExecution.ok("canvas.play", Map.of("frames", images.size(), "fps", fps));
+        return StepExecution.ok("canvas.play", Map.of("state", "displayed"));
     }
 
     /** Physical microphone ownership: at most one actively recording flow per device. */

@@ -65,7 +65,7 @@ public interface CapabilityManagementQuery {
     record SchemaScreen(int width, int height, boolean touch) { }
     record SchemaUi(List<String> sectionTypes, List<String> viewModes, Map<String, String> menuNativeInput) { }
     record SchemaImage(Integer maxBytes) { }
-    record SchemaCanvas(List<String> resolutions, List<Integer> colorBits, Integer maxFps) { }
+    record SchemaCanvas(List<String> resolutions, List<Integer> colorBits) { }
     record SchemaAudio(List<String> formats, Integer sampleRate, Integer maxBufferBytes) { }
 
     OverviewProjection overview();

@@ -35,7 +35,7 @@ public class BusinessCatalogController {
         return ApiResponse.ok(new CatalogProjection(sectionTypes(), triggerSources.sources(), actionNames()));
     }
 
-    /** Section 类型目录（03_UI_MODEL.md §2.1 的五类及其字段）。 */
+    /** Section 类型目录（原生模板收敛为文本、指标卡、菜单三类及其字段）。 */
     @GetMapping("/sections")
     public ApiResponse<Map<String, UiTemplateCatalog.Template>> sections(
             @org.springframework.web.bind.annotation.RequestParam(required = false) String deviceId) {

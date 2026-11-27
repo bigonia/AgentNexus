@@ -8,4 +8,4 @@ import java.util.Map;
 /** Typed metadata for opening one mutually exclusive device view. */
 public record DebugViewRequest(String mode, Map<String, Object> section,
                                @JsonProperty("scene_id") String sceneId,
-                               Integer width, Integer height, List<Integer> palette, Integer maxFps) { }
+                               Integer width, Integer height, List<Integer> palette) { }

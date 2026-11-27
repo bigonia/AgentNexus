@@ -1,7 +1,6 @@
 package com.zwbd.agentnexus.sdui.orchestration.validate;
 
 import com.zwbd.agentnexus.sdui.orchestration.resource.BusinessMaterialService;
-import com.zwbd.agentnexus.sdui.v2.display.ChartSectionValidator;
 import com.zwbd.agentnexus.sdui.orchestration.model.MenuInteraction;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.zwbd.agentnexus.sdui.orchestration.model.BusinessDefinition;
@@ -264,13 +263,6 @@ public class BusinessConfigChecker implements ConfigGate {
                 String location = base + "." + field.name();
                 problems.add(ConfigProblem.error(ConfigProblem.Codes.UI_FIELD_REQUIRED, location,
                         field.type(), value == null ? "缺失" : "空", "为每个实际展示的界面补齐必填字段，或在 ui.show 绑定该字段"));
-            }
-        }
-        if (bound.isEmpty()) {
-            try {
-                ChartSectionValidator.validate(ui.template(), ui.fields());
-            } catch (IllegalArgumentException error) {
-                invalidUiField(base, error.getMessage(), ui.fields(), problems);
             }
         }
         return problems;

@@ -12,7 +12,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.*;
 
-/** Pure rendering: both preview and execution consume the same quantized frames. */
+/** Pure rendering: both preview and execution consume the same quantized single frame. */
 @Component
 public class AgentCanvasRenderer {
     private final List<Font> fonts;
@@ -31,16 +31,15 @@ public class AgentCanvasRenderer {
         fonts = List.copyOf(loaded);
     }
 
-    public record Rendered(int resolution, int colorBits, int width, int height, int fps,
-                           List<IndexedFrame> frames, List<Map<String, Object>> metadata,
-                           List<String> previews) {
+    /** Canvas 只表达一张最终静态画面；不再有多帧、帧率或帧序列。 */
+    public record Rendered(int resolution, int colorBits, int width, int height,
+                           IndexedFrame frame, Map<String, Object> metadata, String preview) {
         public Map<String, Object> detail(boolean preview) {
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("resolution", resolution); d.put("colorBits", colorBits);
             d.put("outputWidth", width); d.put("outputHeight", height);
-            d.put("frames", frames.size()); if (frames.size() > 1) d.put("fps", fps);
             d.put("resampling", "nearest_neighbor"); d.put("frameMetadata", metadata);
-            if (preview) d.put("previewPng", previews);
+            if (preview) d.put("previewPng", preview);
             return d;
         }
     }
@@ -51,73 +50,52 @@ public class AgentCanvasRenderer {
     }
 
     public Rendered render(Map<String, Object> input, int width, int height) {
-        keys(input, Set.of("resolution", "colorBits", "fps", "text", "commands", "frames"));
+        keys(input, Set.of("resolution", "colorBits", "text", "commands"));
         int size = integer(input.getOrDefault("resolution", 128), "resolution");
         int bits = integer(input.getOrDefault("colorBits", 4), "colorBits");
         if (!Set.of(16, 32, 64, 128).contains(size)) throw invalid("resolution 必须为 16/32/64/128");
         if (!Set.of(1, 2, 4).contains(bits)) throw invalid("colorBits 必须为 1/2/4");
-        List<?> definitions;
-        if (input.containsKey("frames")) {
-            if (input.containsKey("text") || input.containsKey("commands")) throw invalid("frames 不能与顶层 text/commands 同时使用");
-            if (!(input.get("frames") instanceof List<?> list) || list.isEmpty() || list.size() > 120)
-                throw invalid("frames 必须包含 1～120 帧");
-            definitions = list;
-        } else {
-            Map<String, Object> single = new LinkedHashMap<>();
-            for (String key : List.of("text", "commands")) if (input.containsKey(key)) single.put(key, input.get(key));
-            definitions = List.of(single);
+        Map<String, Object> frame = new LinkedHashMap<>();
+        for (String key : List.of("text", "commands")) if (input.containsKey(key)) frame.put(key, input.get(key));
+        if (frame.isEmpty()) throw invalid("必须提供 text 或 commands");
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        try {
+            g.setColor(Color.BLACK); g.fillRect(0,0,size,size);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
+            if (frame.containsKey("commands")) draw(g, frame.get("commands"), size);
+            if (frame.containsKey("text")) meta.put("fontSize", text(g, frame.get("text"), size));
+        } finally { g.dispose(); }
+        BufferedImage output = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        g = output.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            g.drawImage(image, 0, 0, width, height, null);
+        } finally { g.dispose(); }
+        int colors = 1 << bits;
+        int[] palette = new int[colors];
+        for (int i=0;i<colors;i++) {
+            int rgb = color(i, bits);
+            palette[i] = (((rgb>>16)&255)>>3)<<11 | (((rgb>>8)&255)>>2)<<5 | ((rgb&255)>>3);
         }
-        if (definitions.size() == 1 && input.containsKey("fps")) throw invalid("单帧无需 fps，请移除该参数");
-        int fps = integer(input.getOrDefault("fps", 10), "fps");
-        if (fps < 1 || fps > 30) throw invalid("fps 必须为 1～30");
-        List<IndexedFrame> frames = new ArrayList<>();
-        List<String> previews = new ArrayList<>();
-        List<Map<String, Object>> metadata = new ArrayList<>();
-        for (Object definition : definitions) {
-            if (!(definition instanceof Map<?, ?> raw)) throw invalid("每帧必须为 text/commands 对象");
-            Map<String, Object> frame = new LinkedHashMap<>();
-            raw.forEach((k,v) -> frame.put(String.valueOf(k), v));
-            keys(frame, Set.of("text", "commands"));
-            if (frame.isEmpty()) throw invalid("每帧必须提供 text 或 commands");
-            BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
-            Graphics2D g = image.createGraphics();
-            Map<String, Object> meta = new LinkedHashMap<>();
-            try {
-                g.setColor(Color.BLACK); g.fillRect(0,0,size,size);
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
-                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
-                if (frame.containsKey("commands")) draw(g, frame.get("commands"), size);
-                if (frame.containsKey("text")) meta.put("fontSize", text(g, frame.get("text"), size));
-            } finally { g.dispose(); }
-            BufferedImage output = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-            g = output.createGraphics();
-            try {
-                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-                g.drawImage(image, 0, 0, width, height, null);
-            } finally { g.dispose(); }
-            int colors = 1 << bits;
-            int[] palette = new int[colors];
+        byte[] packed = new byte[(width*height*bits+7)/8];
+        for (int y=0;y<height;y++) for (int x=0;x<width;x++) {
+            int rgb = output.getRGB(x,y); int best=0, distance=Integer.MAX_VALUE;
             for (int i=0;i<colors;i++) {
-                int rgb = color(i, bits);
-                palette[i] = (((rgb>>16)&255)>>3)<<11 | (((rgb>>8)&255)>>2)<<5 | ((rgb&255)>>3);
+                int c=color(i,bits), dr=((rgb>>16)&255)-((c>>16)&255), dg=((rgb>>8)&255)-((c>>8)&255), db=(rgb&255)-(c&255);
+                int dist=dr*dr+dg*dg+db*db; if(dist<distance){distance=dist;best=i;}
             }
-            byte[] packed = new byte[(width*height*bits+7)/8];
-            for (int y=0;y<height;y++) for (int x=0;x<width;x++) {
-                int rgb = output.getRGB(x,y); int best=0, distance=Integer.MAX_VALUE;
-                for (int i=0;i<colors;i++) {
-                    int c=color(i,bits), dr=((rgb>>16)&255)-((c>>16)&255), dg=((rgb>>8)&255)-((c>>8)&255), db=(rgb&255)-(c&255);
-                    int dist=dr*dr+dg*dg+db*db; if(dist<distance){distance=dist;best=i;}
-                }
-                int offset=(y*width+x)*bits; packed[offset/8] |= (byte)(best << (8-bits-offset%8));
-                int c=palette[best], r=(c>>11)&31, green=(c>>5)&63, b=c&31;
-                output.setRGB(x,y, ((r*255/31)<<16)|((green*255/63)<<8)|(b*255/31));
-            }
-            frames.add(new IndexedFrame(width,height,palette,packed));
-            try { ByteArrayOutputStream bytes=new ByteArrayOutputStream(); ImageIO.write(output,"png",bytes); previews.add(Base64.getEncoder().encodeToString(bytes.toByteArray())); }
-            catch (java.io.IOException e) { throw new IllegalStateException("Canvas PNG 编码失败",e); }
-            meta.put("missingGlyphs", List.of()); meta.put("overflow", false); metadata.add(meta);
+            int offset=(y*width+x)*bits; packed[offset/8] |= (byte)(best << (8-bits-offset%8));
+            int c=palette[best], r=(c>>11)&31, green=(c>>5)&63, b=c&31;
+            output.setRGB(x,y, ((r*255/31)<<16)|((green*255/63)<<8)|(b*255/31));
         }
-        return new Rendered(size,bits,width,height,fps,frames,metadata,previews);
+        meta.put("missingGlyphs", List.of()); meta.put("overflow", false);
+        String preview;
+        try { ByteArrayOutputStream bytes=new ByteArrayOutputStream(); ImageIO.write(output,"png",bytes); preview=Base64.getEncoder().encodeToString(bytes.toByteArray()); }
+        catch (java.io.IOException e) { throw new IllegalStateException("Canvas PNG 编码失败",e); }
+        return new Rendered(size,bits,width,height,new IndexedFrame(width,height,palette,packed),meta,preview);
     }
 
     private int text(Graphics2D g, Object value, int size) {

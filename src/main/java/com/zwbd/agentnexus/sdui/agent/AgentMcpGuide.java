@@ -8,7 +8,7 @@ import java.util.Map;
 /** Task-oriented entry points, rather than a second copy of parameter schemas. */
 @Component
 public class AgentMcpGuide {
-    public static final List<String> TOPICS = List.of("overview", "display", "creations", "workflow", "business", "interaction", "custom_page", "processing", "diagnostics");
+    public static final List<String> TOPICS = List.of("overview", "display", "creations", "apps", "workflow", "business", "interaction", "custom_page", "processing", "diagnostics");
 
     public Map<String, Object> read(String topic) {
         Object content = switch (topic) {
@@ -26,6 +26,10 @@ public class AgentMcpGuide {
                     "author", List.of("Canvas先preview_canvas验证渲染；灯效按frames/pixels/duration_ms定义完整序列。", "save_creation保存不可变内容版本；修改另存并可传derivedFrom，旧creationId始终引用原内容。保存不操作设备，也不证明目标设备可执行。", "use_creation按creationId使用；Canvas自动渲染下发，灯效展开为现有请求；图片音频仍走自动准备和SD同步，Lua仍走独立部署重启。"),
                     "workflowReuse", "工作流V2和Studio均支持light.sequence、display.canvas，以固定creationId引用同一份作品；V2用with、Studio用步骤with。亮度/次数可运行时覆盖。临时互动也可使用；不加入终端本地binding。Lua仍先部署激活，再通过display.section传字段。",
                     "boundaries", List.of("灯效repeat默认1，0无限，负数非法；可在use_creation覆盖repeat/brightness，不修改保存内容。", "灯光只有现有命令回执，不查询状态、不通知播放结束。平台记录不代表设备当前灯光状态。", "get_operation记录当前进程保留24小时；服务重启或记录过期后不能推断未执行，不自动重放。", "临时操作无需保存。当前作品库支持Canvas和灯效，Lua与SD素材沿用已有管理入口，不统一终端传输格式。"));
+            case "apps" -> Map.of(
+                    "phase", "统一业务已接入创作、安装与运行：app_install 冻结并绑定角色，app_invoke FIFO 排队运行，app_run 查询，处理器等待经 app_resume 续接；终端规则下沉尚未接通",
+                    "steps", List.of("nexus_discover(group=apps,level=custom) 发现统一工具", "app_contract 按需读取 schema、example 或单个 action", "app_review 检查角色、页面、入口、顺序动作及类型引用，执行计划仅为候选", "app_save 新建可省略 appId，更新使用 app_get 返回的 revision；保存不操作设备", "app_install 冻结修订并绑定角色到设备（校验归属与页面模板能力），app_status 查逐设备结果", "app_invoke 传入结构化 input 排队运行具名操作，返回 runId；app_run 按 runId 查询", "processor 步骤进入 waiting_processor，app_run 返回 result_ready 时 app_resume(runId) 继续；app_cancel 取消排队中的运行", "app_control 对安装 enable/disable/uninstall"),
+                    "boundaries", List.of("不要将 appId 或新定义传给 workflow_*／studio_*；旧入口在统一运行链路完成前仍按原模型工作", "app_install 只冻结定义与角色/能力校验，尚未向终端下发规则；app_status.terminalRulesInstalled=false", "app_invoke 为 FIFO 串行，排队上限 64；处理器等待不占线程，续接为显式 app_resume；产物字节上传与授权、外部凭据尚未接通", "processor 步骤暂仅支持放在操作顶层，不支持嵌套在 if 或 operation 调用内", "Lua 仍使用 custom.* Section 与 page_* 部署，不增加 moduleId/revision 新语法", "本地缓存页面、菜单动作和可靠续接尚需后续平台与终端实现；候选前缀不是终端能力保证"));
             case "workflow" -> Map.of(
                     "steps", List.of("发现 workflow_get_contract，先读 section=overview，再按需 section=schema/action/template/example；优先带 deviceId 获取真实设备能力", "新建使用 expectedRevision=0，workflow_review 返回字段问题与差异，修正后 workflow_save 获取 revision；保存不操作设备", "external 用 workflow_run；device_event/menu_select 用 workflow_enable 持久安装，再 workflow_status 核对入口是否激活", "workflow_list_events 查按键受理与 runId，workflow_get_run 查逐步结果；部署成功不等于入口激活或动作执行", "修改前 workflow_disable 并等待已有运行结束，workflow_get 当前修订，review/save 完整定义，再启用"),
                     "apps", "workflow_apps_list 每页8项摘要，用 nextOffset 翻页；workflow_status(workflowId) 读取完整冻结定义与状态；workflow_open 切换入口；workflow_app_configure 使用 deployment.revision；workflow_uninstall 保留定义和历史。",

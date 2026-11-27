@@ -164,7 +164,7 @@ class PlatformRequestDispatcherTest {
 
         PlatformRequestDispatcher.Result result =
                 dispatcher.publishView(DEVICE,
-                        new DebugViewRequest("section", section, "dashboard", null, null, null, null));
+                        new DebugViewRequest("section", section, "dashboard", null, null, null));
 
         assertTrue(result.ok());
         assertEquals(V2Names.DISPLAY_SECTION_SET, result.name());
@@ -181,7 +181,7 @@ class PlatformRequestDispatcherTest {
     @DisplayName("view 的 section 模式缺少 section 时被拒绝")
     void publishViewSectionWithoutBodyIsRefused() {
         PlatformRequestDispatcher.Result result = dispatcher.publishView(DEVICE,
-                new DebugViewRequest("section", null, null, null, null, null, null));
+                new DebugViewRequest("section", null, null, null, null, null));
 
         assertFalse(result.ok());
         assertEquals(ProtocolErrors.INVALID_VALUE, result.error());
@@ -192,7 +192,7 @@ class PlatformRequestDispatcherTest {
     @DisplayName("未知 view 模式被拒绝")
     void publishViewUnknownModeIsRefused() {
         PlatformRequestDispatcher.Result result = dispatcher.publishView(DEVICE,
-                new DebugViewRequest("patch", null, null, null, null, null, null));
+                new DebugViewRequest("patch", null, null, null, null, null));
 
         assertFalse(result.ok());
         assertEquals(ProtocolErrors.INVALID_VALUE, result.error());

@@ -21,5 +21,3 @@ CREATE TABLE sdui_lua_preview_provenance (
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, resource_id, device_id)
 );
-
-ALTER TABLE sdui_lua_deployment ADD COLUMN verification jsonb;

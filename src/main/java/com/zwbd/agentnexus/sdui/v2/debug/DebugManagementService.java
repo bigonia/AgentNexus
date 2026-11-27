@@ -143,8 +143,8 @@ public class DebugManagementService implements DebugOperations {
                 state.imageBytesReceived(), state.canvasFramesReceived(), state.canvasFramesRejected(),
                 displaySessions.imageSpec(deviceId).map(spec -> new ImageSpecProjection(spec.width(), spec.height(),
                         spec.format(), spec.expectedBytes())).orElse(null), displaySessions.canvasSpec(deviceId)
-                        .map(spec -> new CanvasSpecProjection(spec.width(), spec.height(), spec.paletteSize(),
-                                spec.maxFps() == null ? 0 : spec.maxFps())).orElse(null),
+                        .map(spec -> new CanvasSpecProjection(spec.width(), spec.height(), spec.paletteSize()))
+                        .orElse(null),
                 primaryView, owner);
     }
 

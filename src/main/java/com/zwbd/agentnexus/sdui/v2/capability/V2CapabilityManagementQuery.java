@@ -136,7 +136,7 @@ public class V2CapabilityManagementQuery implements CapabilityManagementQuery {
                         surface.ui().viewModes(), surface.ui().menuNativeInput()),
                 surface.image() == null ? null : new SchemaImage(surface.image().maxBytes()),
                 surface.canvas() == null ? null : new SchemaCanvas(surface.canvas().resolutions(),
-                        surface.canvas().colorBits(), surface.canvas().maxFps()),
+                        surface.canvas().colorBits()),
                 surface.audio() == null ? null : new SchemaAudio(surface.audio().formats(),
                         surface.audio().sampleRate(), surface.audio().maxBufferBytes()));
     }

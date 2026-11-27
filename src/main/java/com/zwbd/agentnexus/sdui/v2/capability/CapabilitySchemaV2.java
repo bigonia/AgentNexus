@@ -78,7 +78,7 @@ public record CapabilitySchemaV2(
     public record ScreenSpec(int width, int height, boolean touch) {}
 
     /**
-     * @param sectionTypes     允许的 Section 类型，收敛为 03_UI_MODEL.md §2.1 的五类
+     * @param sectionTypes     允许的 Section 类型，收敛为文本、指标卡、菜单三类
      * @param viewModes        允许的主视图模式：{@code section} / {@code image} / {@code canvas}
      * @param menuNativeInput  菜单类模板**自己消费**的按键，形如 {@code {button.plus.short_press: focus_next}}。
      *                         这些按键的语义被终端拿去导航菜单了，因此**不能再被平台绑定规则**——
@@ -102,7 +102,7 @@ public record CapabilitySchemaV2(
 
     public record ImageSpec(Integer maxBytes) {}
 
-    public record CanvasSpec(List<String> resolutions, List<Integer> colorBits, Integer maxFps) {}
+    public record CanvasSpec(List<String> resolutions, List<Integer> colorBits) {}
 
     public record AudioSpec(List<String> formats, Integer sampleRate, Integer maxBufferBytes) {}
 

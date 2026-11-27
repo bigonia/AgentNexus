@@ -125,11 +125,11 @@ class PlatformStepExecutorTest {
 
 
     @Test
-    void playsCanvasFramesInsideOneOpenCloseSession() throws Exception {
+    void playsSingleCanvasFrameInsideOneOpenCloseSession() throws Exception {
         FlowRuntimePorts.DeviceCommands commands = mock(FlowRuntimePorts.DeviceCommands.class);
         when(commands.isOnline("device-1")).thenReturn(true);
         when(commands.requestTimeoutMs()).thenReturn(1000L);
-        when(commands.openCanvas(eq("device-1"), eq(128), eq(128), any(int[].class), eq(30), eq("scene-1")))
+        when(commands.openCanvas(eq("device-1"), eq(128), eq(128), any(int[].class), eq("scene-1")))
                 .thenReturn(CompletableFuture.completedFuture(new FlowRuntimePorts.CommandResult(true, null)));
         when(commands.sendCanvasFrame(eq("device-1"), any(byte[].class))).thenReturn(true);
         when(commands.closeCanvas("device-1"))
@@ -138,10 +138,9 @@ class PlatformStepExecutorTest {
         ByteArrayOutputStream png = new ByteArrayOutputStream();
         ImageIO.write(source, "png", png);
         InvocationScope scope = new InvocationScope("canvas-invocation");
-        scope.put("animation.frames", List.of(png.toByteArray(), png.toByteArray()));
         FlowStep step = new FlowStep(DeviceRole.LOCAL, "canvas.play",
-                Map.of("frames", ValueArgument.Reference.of(ValueReference.of("animation.frames")),
-                        "fps", ValueArgument.of(30)), Map.of(), null, Map.of());
+                Map.of("image", ValueArgument.of(java.util.Base64.getEncoder().encodeToString(png.toByteArray()))),
+                Map.of(), null, Map.of());
         PlatformStepExecutor executor = new PlatformStepExecutor(commands,
                 mock(FlowRuntimePorts.ViewState.class), mock(ProviderRegistry.class),
                 mock(FlowRuntimePorts.RecordedAudio.class), org.mockito.Mockito.mock(com.zwbd.agentnexus.sdui.orchestration.resource.BusinessMaterialPlayer.class));
@@ -151,9 +150,8 @@ class PlatformStepExecutorTest {
 
         assertTrue(result.ok());
         var order = org.mockito.Mockito.inOrder(commands);
-        order.verify(commands).openCanvas(eq("device-1"), eq(128), eq(128), any(int[].class), eq(30), eq("scene-1"));
-        order.verify(commands, org.mockito.Mockito.times(2))
-                .sendCanvasFrame(eq("device-1"), any(byte[].class));
+        order.verify(commands).openCanvas(eq("device-1"), eq(128), eq(128), any(int[].class), eq("scene-1"));
+        order.verify(commands).sendCanvasFrame(eq("device-1"), any(byte[].class));
         order.verify(commands).closeCanvas("device-1");
     }
     @Test

@@ -54,9 +54,6 @@ public class V2DeviceCommandAdapter implements FlowRuntimePorts.DeviceCommands {
             return CompletableFuture.completedFuture(
                     new FlowRuntimePorts.CommandResult(false, "unsupported_action"));
         }
-        if (com.zwbd.agentnexus.sdui.v2.protocol.V2Names.DISPLAY_THEME_SET.equals(action)) {
-            return display.setTheme(deviceId, parameters).thenApply(V2DeviceCommandAdapter::map);
-        }
         return requests.send(deviceId, action, parameters).thenApply(V2DeviceCommandAdapter::map);
     }
 
@@ -89,8 +86,8 @@ public class V2DeviceCommandAdapter implements FlowRuntimePorts.DeviceCommands {
 
     @Override
     public CompletableFuture<FlowRuntimePorts.CommandResult> openCanvas(String deviceId, int width, int height,
-                                                                         int[] palette, int fps, String sceneId) {
-        return display.openCanvas(deviceId, width, height, palette.length, fps, palette, sceneId)
+                                                                         int[] palette, String sceneId) {
+        return display.openCanvas(deviceId, width, height, palette.length, palette, sceneId)
                 .thenApply(V2DeviceCommandAdapter::map);
     }
 

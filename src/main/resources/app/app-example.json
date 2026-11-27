@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "name": "本地菜单与页面跳转",
+  "roles": {
+    "local": {
+      "description": "使用者设备"
+    }
+  },
+  "views": {
+    "home": {
+      "role": "local",
+      "sectionType": "text_section",
+      "fields": {
+        "title": "首页",
+        "text": "按 A 打开菜单"
+      }
+    },
+    "menu": {
+      "role": "local",
+      "sectionType": "menu_section",
+      "fields": {
+        "title": "操作",
+        "items": [
+          {
+            "label": "亮灯",
+            "value": "light"
+          },
+          {
+            "label": "返回首页",
+            "value": "back"
+          }
+        ]
+      }
+    }
+  },
+  "operations": {
+    "openMenu": {
+      "steps": [
+        {
+          "id": "showMenu",
+          "type": "call",
+          "call": "page.open",
+          "with": {
+            "pageId": "menu"
+          }
+        }
+      ]
+    },
+    "light": {
+      "steps": [
+        {
+          "id": "turnOn",
+          "type": "call",
+          "call": "light.set",
+          "role": "local",
+          "with": {
+            "r": 32,
+            "g": 128,
+            "b": 255,
+            "brightness": 50,
+            "mode": "solid"
+          }
+        }
+      ]
+    },
+    "home": {
+      "steps": [
+        {
+          "id": "showHome",
+          "type": "call",
+          "call": "page.open",
+          "with": {
+            "pageId": "home"
+          }
+        }
+      ]
+    }
+  },
+  "entries": {
+    "onOpen": {
+      "type": "open",
+      "operation": "home",
+      "with": {}
+    },
+    "openMenu": {
+      "type": "button",
+      "view": "home",
+      "event": "button.plus.short_press",
+      "operation": "openMenu",
+      "with": {}
+    },
+    "chooseLight": {
+      "type": "menu",
+      "view": "menu",
+      "value": "light",
+      "operation": "light",
+      "with": {}
+    },
+    "chooseBack": {
+      "type": "menu",
+      "view": "menu",
+      "value": "back",
+      "operation": "home",
+      "with": {}
+    },
+    "externalLight": {
+      "type": "external",
+      "operation": "light",
+      "with": {}
+    }
+  }
+}

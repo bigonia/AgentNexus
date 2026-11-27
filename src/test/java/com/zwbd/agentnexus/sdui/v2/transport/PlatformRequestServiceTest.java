@@ -57,7 +57,7 @@ class PlatformRequestServiceTest {
     void blocksUiAndRgbModeBeforeHandshakeCompletes() {
         when(capabilities.businessAllowed("dev")).thenReturn(false);
         assertEquals(ProtocolErrors.NOT_READY, requests.send("dev", V2Names.DISPLAY_SECTION_SET,
-                Map.of("type", "gauge_section", "value", 50)).join().error());
+                Map.of("type", "text_section", "text", "hi")).join().error());
         assertEquals(ProtocolErrors.NOT_READY, requests.send("dev", "feedback.rgb.set",
                 Map.of("mode", "rainbow")).join().error());
         verify(sender, never()).sendControl(any(), any(), anyLong());

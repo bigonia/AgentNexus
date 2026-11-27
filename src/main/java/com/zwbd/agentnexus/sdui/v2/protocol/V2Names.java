@@ -43,7 +43,6 @@ public final class V2Names {
     public static final String DISPLAY_LUA_STATUS = "display.lua.status";
     public static final String DISPLAY_LUA_RESULT = "display.lua.result";
     public static final String DISPLAY_LUA_STATE = "display.lua.state";
-    public static final String DISPLAY_THEME_SET = "display.theme.set";
     public static final String DISPLAY_SECTION_SET = "display.section.set";
     public static final String DISPLAY_IMAGE_BEGIN = "display.image.begin";
     public static final String DISPLAY_IMAGE_STATUS = "display.image.status";

@@ -34,7 +34,7 @@ class BusinessDefinitionCodecTest {
               "uis": [
                 { "key": "local_main", "owner": "local", "template": "text_section",
                   "fields": { "title": "对讲机", "text": "按住 PWR 说话" } },
-                { "key": "peer_main", "owner": "target", "template": "status_section",
+                { "key": "peer_main", "owner": "target", "template": "text_section",
                   "fields": { "title": "对讲机" } }
               ],
               "flows": [

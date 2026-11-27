@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class TerminalSchemaProjectionTest {
 
     private static final String UI_HASH =
-            "772a6af3d078aec4679ed925f5de369ad9e955aaa86c32b6b99531c5530af331";
+            "b089a4486b12b025d782c782d501d9cc2a8d9a4a7980747ada1fd042ac4d1c73";
 
     private static final String COMMAND_JSON = """
             {"protocol_version":"lcd085.v3","schema_version":3,
@@ -50,9 +50,7 @@ class TerminalSchemaProjectionTest {
             {"ui_schema_version":1,
              "primary_view":{"single":true,"modes":["template","image","canvas"]},
              "templates":[{"type":"text_section","fields":["title?:string(0..64)","text:string(1..240)"]},
-                           {"type":"status_section","fields":["title?:string(0..64)","value:string(1..64)","description?:string(0..128)"]},
                            {"type":"metrics_section","items":"2..4","fields":["label:string(1..32)","value:string(1..32)","unit?:string(0..16)"]},
-                           {"type":"chart_section","points":"int16[2..32]"},
                            {"type":"menu_section","items":"1..5","fields":["label:string(1..48)","token:string(1..95)"],
                             "native_input":{"button.plus.short_press":"focus_next","button.pwr.short_press":"activate_selected"}}],
              "indexed_surface":{"sizes":[16,32,64,128],"square":true,"bits_per_index":[1,2,4],
@@ -76,7 +74,7 @@ class TerminalSchemaProjectionTest {
         assertTrue(schema.action("business.reset").usableInRequest());
         assertTrue(schema.action("audio.capture.start").usableInRequest());
         assertTrue(schema.events().contains("business.interaction"));
-        assertEquals(List.of("text_section", "status_section", "metrics_section", "chart_section", "menu_section"),
+        assertEquals(List.of("text_section", "metrics_section", "menu_section"),
                 schema.surface().ui().sectionTypes());
         assertEquals(Map.of("button.plus.short_press", "focus_next",
                         "button.pwr.short_press", "activate_selected"),

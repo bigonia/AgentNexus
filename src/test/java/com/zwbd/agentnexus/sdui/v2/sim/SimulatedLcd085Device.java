@@ -103,13 +103,13 @@ public final class SimulatedLcd085Device {
             new CapabilitySchemaV2.Surface(
                     new CapabilitySchemaV2.ScreenSpec(128, 128, false),
                     new CapabilitySchemaV2.UiSpec(
-                            List.of("status_section", "metrics_section", "text_section", "menu_section", "chart_section"),
+                            List.of("text_section", "metrics_section", "menu_section"),
                             List.of("template", "image", "canvas"),
                             Map.of("button.plus.short_press", "focus_next",
                                     "button.pwr.short_press", "activate_selected")),
                     new CapabilitySchemaV2.ImageSpec(8192),
                     new CapabilitySchemaV2.CanvasSpec(List.of("16x16", "32x32", "64x64", "128x128"),
-                            List.of(1, 2, 4), 10),
+                            List.of(1, 2, 4)),
                     new CapabilitySchemaV2.AudioSpec(List.of("pcm_s16le"), 22050, 65536)
             ));
 
@@ -155,9 +155,7 @@ public final class SimulatedLcd085Device {
             {"ui_schema_version":1,
              "primary_view":{"single":true,"modes":["template","image","canvas"]},
              "templates":[{"type":"text_section","fields":["title?:string(0..64)","text:string(1..240)"]},
-                           {"type":"status_section","fields":["title?:string(0..64)","value:string(1..64)","description?:string(0..128)"]},
                            {"type":"metrics_section","items":"2..4","fields":["label:string(1..32)","value:string(1..32)","unit?:string(0..16)"]},
-                           {"type":"chart_section","points":"int16[2..32]"},
                            {"type":"menu_section","items":"1..5","fields":["label:string(1..48)","token:string(1..95)"],
                             "native_input":{"button.plus.short_press":"focus_next","button.pwr.short_press":"activate_selected"}}],
              "indexed_surface":{"sizes":[16,32,64,128],"square":true,"bits_per_index":[1,2,4],
