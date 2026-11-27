@@ -17,7 +17,7 @@ public class AgentMcpGuide {
                     "hooks", "客户端在开始/正常结束/失败/中断时上报page_report_execution。MCP连接本身不会感知整个对话；不让模型逐轮手动打状态。",
                     "identity", "sessionId标识会话，turnId标识本轮，startedAt为本轮开始的Unix毫秒时间戳，结束时保持三个字段不变。每轮时间戳严格递增。",
                     "display", "started显示Thinking；completed显示OK!；failed/interrupted显示失败或中断。5分钟未结束显示超时，不冒充成功。只有前台首页会更新，旧轮和用户离开后的消息不会抢屏；若已展示结果则保留结果。",
-                    "templates", "page_list读取终端字段；应用与首页共用status_section(state=doing|success|fail,text)。Thinking和Loading只换文本。录音/声音灯效仍为预期功能，尚未实现。",
+                    "templates", "page_list读取终端字段；应用与首页共用status_section(state=doing|success|fail,text)。Thinking和Loading只换文本。执行态同时联动指示灯：doing呼吸、成功/失败闪灯约4秒后熄灭，只在前台首页生效；声音联动仍为预期功能，尚未实现。",
                     "integration", "HTTP POST /api/v1/sdui/agent/home/execution，body包含deviceId，沿用Agent Token及执行权限；也可通过nexus_execute(operation=page_report_execution,arguments=...)上报。不要把Hook配置成调用模型生成提示词。");
             case "overview" -> Map.of(
                     "start", List.of("nexus_discover(name=get_current_user)，再 nexus_read", "nexus_discover(name=list_devices)，再 nexus_read；无设备时向用户获取绑定码，不枚举设备", "按用户目的读取本指南具体 topic，再仅发现需要的操作"),

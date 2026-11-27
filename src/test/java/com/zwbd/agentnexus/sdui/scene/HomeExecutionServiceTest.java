@@ -1,12 +1,16 @@
 package com.zwbd.agentnexus.sdui.scene;
 
 import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
+import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
+import com.zwbd.agentnexus.sdui.v2.debug.PlatformRequestDispatcher;
 import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
 import com.zwbd.agentnexus.sdui.v2.transport.DeviceTaskExecutor;
 import com.zwbd.agentnexus.sdui.v2.transport.PlatformRequestService;
+import com.zwbd.agentnexus.sdui.v2.transport.RgbCommandControl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -20,8 +24,11 @@ class HomeExecutionServiceTest {
     private final TerminalSceneService scenes = mock(TerminalSceneService.class);
     private final TerminalSceneRegistry registry = mock(TerminalSceneRegistry.class);
     private final PrimaryViewPublisher views = mock(PrimaryViewPublisher.class);
+    private final PlatformRequestDispatcher dispatcher = mock(PlatformRequestDispatcher.class);
+    private final RgbCommandControl rgb = mock(RgbCommandControl.class);
+    private final CapabilityQueryService capabilities = mock(CapabilityQueryService.class);
     private final HomeExecutionService service = new HomeExecutionService(scenes, registry, views,
-            mock(DeviceTaskExecutor.class), mock(DeviceTenantScope.class));
+            mock(DeviceTaskExecutor.class), mock(DeviceTenantScope.class), dispatcher, rgb, capabilities);
     private final AtomicLong revision = new AtomicLong();
     private long started;
 
@@ -32,6 +39,8 @@ class HomeExecutionServiceTest {
         when(registry.foreground("device")).thenReturn(foreground);
         when(views.currentSceneId("device")).thenReturn(Optional.of("nexus-home"));
         when(registry.viewRevision("device")).thenAnswer(invocation -> revision.get());
+        // Unit tests exercise the page state machine only; a terminal without the light action keeps light() inert.
+        when(capabilities.actions("device")).thenReturn(List.of());
         when(scenes.presentation(eq("device"), any())).thenAnswer(invocation -> ((Supplier<?>)invocation.getArgument(1)).get());
         when(views.deliver(eq("device"), any(), eq("nexus-home"))).thenAnswer(invocation -> {
             revision.incrementAndGet(); return PlatformRequestService.Outcome.success();
