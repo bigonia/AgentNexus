@@ -15,6 +15,8 @@ public record BusinessClearedEvent(String deviceId, Reason reason) {
     public enum Reason {
         /** 平台主动下发 {@code business.reset} 且终端确认成功。 */
         RESET_REQUESTED,
+        /** Platform deployment uninstall started; no business state may be restored while reset is pending. */
+        UNINSTALL_REQUESTED,
         /** 设备注销或平台侧强制遗忘。 */
         DEVICE_FORGOTTEN
     }

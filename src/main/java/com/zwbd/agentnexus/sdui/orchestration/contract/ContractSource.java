@@ -1,5 +1,7 @@
 package com.zwbd.agentnexus.sdui.orchestration.contract;
 
+import com.zwbd.agentnexus.sdui.capability.contract.DeviceCapabilities;
+
 /**
  * 能力的<b>来源</b>（R3 三层）。
  *
@@ -9,7 +11,7 @@ package com.zwbd.agentnexus.sdui.orchestration.contract;
  *
  * <p>三层：</p>
  * <ul>
- *   <li>{@link #TERMINAL}：终端原生上报（经 {@code CapabilitySchemaV2} 投影）。</li>
+ *   <li>{@link #TERMINAL}：终端原生上报（经 {@link DeviceCapabilities} 投影）。</li>
  *   <li>{@link #PLATFORM}：平台自带实现（本期先做 STT / TTS，开箱可用）。</li>
  *   <li>{@link #EXTERNAL}：外部服务（可替换项，经 provider 调用层）。</li>
  * </ul>

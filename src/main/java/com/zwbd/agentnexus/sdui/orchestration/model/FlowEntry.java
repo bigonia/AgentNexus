@@ -11,8 +11,7 @@ import java.util.Map;
  * 设备触发器额外带"挂在哪个界面 + 哪个交互点"。token 签发、鉴权、方法名映射、路由、幂等、
  * 激活环节、把值绑定进界面——全部是平台功能，**一个字都不进配置**。</p>
  *
- * <p>**首个环节没有 entry**（R21）：它由平台在部署时激活，等价于一个隐含触发器，
- * 用户的编辑体验是"进入编辑后直接就能配界面和步骤"。因此 {@code entry} 可为 {@code null}。</p>
+ * <p>初始化使用显式 initialization 入口；无入口草稿不会自动执行。</p>
  *
  * <h2>values 为什么是"写下的原始类型名"而不是 ValueType</h2>
  * <p>编解码必须无损往返（{@code BusinessDefinitionCodec} 的契约）：类型名写错
@@ -31,7 +30,8 @@ public record FlowEntry(TriggerKind kind,
                         String ui,
                         String interaction,
                         String name,
-                        Map<String, String> values) {
+                        Map<String, String> values,
+                        Map<String, String> valueDescriptions) {
 
     public FlowEntry {
         kind = kind == null ? TriggerKind.DEVICE : kind;
@@ -39,21 +39,31 @@ public record FlowEntry(TriggerKind kind,
         values = values == null || values.isEmpty()
                 ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(values));
+        valueDescriptions = valueDescriptions == null || valueDescriptions.isEmpty()
+                ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(valueDescriptions));
     }
 
     /** 设备触发器：挂在一个界面的某个交互点上，没有值。 */
     public static FlowEntry device(String ui, String interaction) {
-        return new FlowEntry(TriggerKind.DEVICE, ui, interaction, null, Map.of());
+        return new FlowEntry(TriggerKind.DEVICE, ui, interaction, null, Map.of(), Map.of());
     }
 
     /** 外部触发器：一个对外方法名 + 调用方交给环节的值。 */
     public static FlowEntry external(String name, Map<String, String> values) {
-        return new FlowEntry(TriggerKind.EXTERNAL, null, null, name, values);
+        return new FlowEntry(TriggerKind.EXTERNAL, null, null, name, values, Map.of());
     }
 
-    /** 平台在部署时激活的首个环节所用的隐含入口。 */
-    public static FlowEntry implicit() {
-        return null;
+    public static FlowEntry external(String name, Map<String, String> values, Map<String, String> descriptions) {
+        return new FlowEntry(TriggerKind.EXTERNAL, null, null, name, values, descriptions);
+    }
+
+    /** 显式初始化入口，不需要页面或输入值。 */
+    public static FlowEntry initialization() {
+        return new FlowEntry(TriggerKind.INITIALIZATION, null, null, null, Map.of(), Map.of());
+    }
+
+    public boolean isInitialization() {
+        return kind == TriggerKind.INITIALIZATION;
     }
 
     public boolean isDevice() {

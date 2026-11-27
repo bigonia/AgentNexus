@@ -40,12 +40,12 @@ public final class TriggerCatalog {
 
     private final String businessId;
     private final List<TriggerEntry> entries;
-    private final String initialFlowKey;
+    private final String initializationFlowKey;
 
-    private TriggerCatalog(String businessId, List<TriggerEntry> entries, String initialFlowKey) {
+    private TriggerCatalog(String businessId, List<TriggerEntry> entries, String initializationFlowKey) {
         this.businessId = businessId;
         this.entries = List.copyOf(entries);
-        this.initialFlowKey = initialFlowKey;
+        this.initializationFlowKey = initializationFlowKey;
     }
 
     /**
@@ -67,20 +67,14 @@ public final class TriggerCatalog {
         }
     }
 
-    /**
-     * 把一份定义编译成触发器目录。
-     *
-     * <p>首个环节（{@code entry == null}，R21）**不进 {@link #entries()}**：它没有触发器，
-     * 由平台在部署时激活。它单独放在 {@link #initialFlowKey()} 里——混进同一张表会让
-     * "触发器目录"和"环节目录"变成一回事，而它们回答的是不同的问题。</p>
-     */
+    /** 编译所有显式入口；初始化可选且业务内唯一。 */
     public static Compilation compile(BusinessDefinition definition) {
         List<TriggerEntry> entries = new ArrayList<>();
         List<ConfigProblem> problems = new ArrayList<>();
         Set<String> externalNames = new LinkedHashSet<>();
         Set<String> deviceSlots = new LinkedHashSet<>();
         Set<String> knownUis = new LinkedHashSet<>(definition.uiOwners().keySet());
-        String initialFlowKey = null;
+        String initializationFlowKey = null;
 
         List<Flow> flows = definition.flows();
         for (int index = 0; index < flows.size(); index++) {
@@ -89,14 +83,16 @@ public final class TriggerCatalog {
             FlowEntry entry = flow.entry();
 
             if (entry == null) {
-                if (initialFlowKey == null) {
-                    initialFlowKey = flow.key();
-                } else {
-                    problems.add(ConfigProblem.error(ConfigProblem.Codes.INITIAL_FLOW_DUPLICATED, location,
-                            "首个环节（没有触发器的那个）",
-                            "又一个没有触发器的环节（" + flow.key() + "，首个是 " + initialFlowKey + "）",
-                            "首个环节只能有一个——它由平台在部署时激活；给后面的环节各加一个触发器"));
-                }
+                problems.add(ConfigProblem.error("trigger_missing", location + ".entry",
+                        "显式触发器", "未配置", "请选择初始化、设备交互或外部调用触发器"));
+                continue;
+            }
+            if (entry.isInitialization()) {
+                if (initializationFlowKey != null) {
+                    problems.add(ConfigProblem.error(ConfigProblem.Codes.INITIALIZATION_DUPLICATED, location + ".entry",
+                            "业务内最多一个初始化触发器", flow.key(), "移除重复的初始化触发器"));
+                } else initializationFlowKey = flow.key();
+                entries.add(TriggerEntry.fromEntry(flow.key(), entry));
                 continue;
             }
 
@@ -131,23 +127,24 @@ public final class TriggerCatalog {
                         location + ".entry.interaction",
                         "一个交互点（如 button.pwr.short_press）", "空",
                         "设备触发器必须说明是哪个交互点"));
-            } else if (!deviceSlots.add(entry.ui() + "#" + entry.interaction())) {
+            } else if (!deviceSlots.add(com.zwbd.agentnexus.sdui.orchestration.model.MenuInteraction.isMenu(entry.interaction())
+                    ? entry.ui() + "#" + entry.interaction() : entry.interaction().trim())) {
                 problems.add(ConfigProblem.error(ConfigProblem.Codes.TRIGGER_INTERACTION_DUPLICATED,
                         location + ".entry.interaction",
-                        "同一界面上唯一的交互点", entry.ui() + "#" + entry.interaction() + "（已经用过了）",
-                        "换一个交互点，或把两段逻辑合进同一个环节——规则内嵌在界面里，同一交互点只能有一条规则"));
+                        "业务内唯一的触发", entry.interaction() + "（已经用过了）",
+                        "换一个触发，或把两段逻辑合进同一个环节——业务内一个触发只对应一个环节"));
             }
             entries.add(compiled);
         }
 
-        return new Compilation(new TriggerCatalog(definition.id(), entries, initialFlowKey), problems);
+        return new Compilation(new TriggerCatalog(definition.id(), entries, initializationFlowKey), problems);
     }
 
     public String businessId() {
         return businessId;
     }
 
-    /** 真实触发器（设备 / 外部）。首个环节的隐含入口不在其中。 */
+    /** 真实触发器（设备 / 外部）。显式初始化入口不在其中。 */
     public List<TriggerEntry> entries() {
         return entries;
     }
@@ -159,25 +156,19 @@ public final class TriggerCatalog {
      * 再校验一遍只会产生第二种说法，而"冻结的东西就是事实"正是 D3 要的。重建时若发现条目形状不合法，
      * 会直接抛 {@link IllegalArgumentException}——那是**数据损坏**，不是用户配置错误。</p>
      */
-    public static TriggerCatalog ofFrozen(String businessId, List<TriggerEntry> entries, String initialFlowKey) {
+    public static TriggerCatalog ofFrozen(String businessId, List<TriggerEntry> entries, String initializationFlowKey) {
         return new TriggerCatalog(businessId, entries == null ? List.of() : entries,
-                initialFlowKey == null || initialFlowKey.isBlank() ? null : initialFlowKey.trim());
+                initializationFlowKey == null || initializationFlowKey.isBlank() ? null : initializationFlowKey.trim());
     }
 
-    /** 首个环节 key；没有则 {@code null}。 */
-    public String initialFlowKey() {
-        return initialFlowKey;
+    /** 初始化触发环节 key；没有则 {@code null}。 */
+    public String initializationFlowKey() {
+        return initializationFlowKey;
     }
 
-    /**
-     * 首个环节的隐含入口。
-     *
-     * <p>它**不是一个配置项**（用户在编辑器里看不到，R21），所以只在需要"激活"时才被合成出来，
-     * 不参与目录的唯一性检查，也不出现在冻结的 {@code entries} 里——那份清单是给路由用的，
-     * 而隐含入口没有任何东西可以拿它来路由。</p>
-     */
-    public Optional<TriggerEntry> implicit() {
-        return initialFlowKey == null ? Optional.empty() : Optional.of(TriggerEntry.implicit(initialFlowKey));
+    /** 从冻结目录查找显式初始化入口。 */
+    public Optional<TriggerEntry> initialization() {
+        return initializationFlowKey == null ? Optional.empty() : entries.stream().filter(TriggerEntry::isInitialization).findFirst();
     }
 
     /** 按对外方法名找。 */
@@ -215,8 +206,8 @@ public final class TriggerCatalog {
         if (source == null || source.isBlank()) {
             return Optional.empty();
         }
-        if (TriggerEntry.SOURCE_IMPLICIT.equals(source)) {
-            return implicit();
+        if (TriggerEntry.SOURCE_INITIALIZATION.equals(source)) {
+            return initialization();
         }
         String normalized = source.trim();
         return entries.stream().filter(entry -> normalized.equals(entry.source())).findFirst();

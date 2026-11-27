@@ -4,9 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
 
 /**
- * v2 信封编解码器。
+ * LCD_085 v3 文本信封编解码器。
  *
  * <p>判定顺序是显式的，避免 {@code name} 与 {@code id} 同时出现时的歧义：</p>
  *
@@ -52,6 +53,10 @@ public class EnvelopeCodec {
         String name = textOrNull(node, FIELD_NAME);
         JsonNode ok = node.get(FIELD_OK);
 
+        if (node.has(FIELD_ID) && (id == null || !validId(id))) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "id must contain 1-63 UTF-8 bytes");
+        }
+
         if (id != null && ok != null && ok.isBoolean()) {
             String error = textOrNull(node, FIELD_ERROR);
             if (ok.asBoolean() && error != null) {
@@ -81,14 +86,25 @@ public class EnvelopeCodec {
     // ── encode ──────────────────────────────────────────────────────────────
 
     public ObjectNode encodeRequest(String id, String name, Object body) {
+        if (!validId(id)) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "id must contain 1-63 UTF-8 bytes");
+        }
         ObjectNode node = objectMapper.createObjectNode();
         node.put(FIELD_ID, id);
         node.put(FIELD_NAME, name);
         attachBody(node, body);
+        // 无参数 Request 必须省略 body；终端会拒绝关灯等命令携带空对象。
+        JsonNode requestBody = node.get(FIELD_BODY);
+        if (requestBody != null && requestBody.isObject() && requestBody.isEmpty()) {
+            node.remove(FIELD_BODY);
+        }
         return node;
     }
 
     public ObjectNode encodeResult(String id, boolean ok, String error) {
+        if (!validId(id)) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "id must contain 1-63 UTF-8 bytes");
+        }
         ObjectNode node = objectMapper.createObjectNode();
         node.put(FIELD_ID, id);
         node.put(FIELD_OK, ok);
@@ -115,6 +131,12 @@ public class EnvelopeCodec {
 
     public ObjectMapper objectMapper() {
         return objectMapper;
+    }
+
+    private static boolean validId(String id) {
+        if (id == null) return false;
+        int bytes = id.getBytes(StandardCharsets.UTF_8).length;
+        return bytes >= 1 && bytes <= 63;
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

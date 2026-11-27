@@ -2,6 +2,7 @@ package com.zwbd.agentnexus.sdui.orchestration.trigger;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import com.zwbd.agentnexus.sdui.orchestration.run.StepSummary;
 
 /**
  * 一次外部触发器调用的结果。
@@ -36,13 +37,21 @@ public sealed interface TriggerOutcome permits TriggerOutcome.Accepted, TriggerO
                       String runId,
                       String businessId,
                       String deploymentId,
-                      int businessVersion,
-                      String deviceId,
+                                            String deviceId,
                       String flowKey,
                       String triggerSource,
                       String idempotencyKey,
                       boolean duplicate,
-                      LocalDateTime startedAt) {
+                      LocalDateTime startedAt,
+                      String status,
+                      boolean terminal,
+                      Integer stoppedAtIndex,
+                      String stoppedAtAction,
+                      String error,
+                      List<StepSummary> stepSummaries) {
+        public Invocation {
+            stepSummaries = stepSummaries == null ? List.of() : List.copyOf(stepSummaries);
+        }
     }
 
     /** 错误码。取值刻意与 HTTP 语义解耦：这里是业务结论，状态码只是它的一个投影。 */
@@ -62,6 +71,18 @@ public sealed interface TriggerOutcome permits TriggerOutcome.Accepted, TriggerO
 
         /** 部署记录里没有这台设备的冻结计划（部署时未覆盖到它）。 */
         public static final String NO_FROZEN_PLAN = "no_frozen_plan";
+
+        /** 设备尚未确认安装此实例，或实例已进入卸载流程。 */
+        public static final String INSTANCE_NOT_APPLIED = "instance_not_applied";
+
+        /** A previous invocation for this flow still owns a suspended toggle continuation. */
+        public static final String INVOCATION_SUSPENDED = "invocation_suspended";
+
+        /** 计划格式已被当前运行时移除，需要重新冻结和部署。 */
+        public static final String UNSUPPORTED_PLAN_VERSION = "unsupported_plan_version";
+
+        /** 冻结计划与当前版本匹配但内部结构损坏。 */
+        public static final String INVALID_FROZEN_PLAN = "invalid_frozen_plan";
 
         /** 这个业务里没有叫这个名字的外部触发器。 */
         public static final String UNKNOWN_TRIGGER = "unknown_trigger";

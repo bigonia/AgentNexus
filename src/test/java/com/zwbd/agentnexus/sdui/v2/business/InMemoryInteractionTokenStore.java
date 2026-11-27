@@ -1,5 +1,8 @@
 package com.zwbd.agentnexus.sdui.v2.business;
 
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionToken;
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionTokenStore;
+
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -84,6 +87,24 @@ public class InMemoryInteractionTokenStore implements InteractionTokenStore {
             return List.of();
         }
         return revokeMatching(liveOf(entity -> deploymentId.equals(entity.deploymentId())), Set.of());
+    }
+
+    @Override
+    public synchronized List<String> revokeAllOfDeploymentExcept(String deploymentId, Collection<String> keep) {
+        if (deploymentId == null || deploymentId.isBlank()) {
+            return List.of();
+        }
+        Set<String> retained = keep == null ? Set.of() : new HashSet<>(keep);
+        return revokeMatching(liveOf(entity -> deploymentId.equals(entity.deploymentId())), retained);
+    }
+
+    @Override
+    public synchronized List<String> revokeExternalOfDeployment(String deploymentId) {
+        if (deploymentId == null || deploymentId.isBlank()) {
+            return List.of();
+        }
+        return revokeMatching(liveOf(entity -> deploymentId.equals(entity.deploymentId())
+                && entity.domain() == InteractionToken.Domain.EXTERNAL), Set.of());
     }
 
     @Override

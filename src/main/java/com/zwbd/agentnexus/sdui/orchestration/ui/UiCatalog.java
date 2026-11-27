@@ -6,7 +6,6 @@ import com.zwbd.agentnexus.sdui.orchestration.model.DeviceRole;
 import com.zwbd.agentnexus.sdui.orchestration.model.Flow;
 import com.zwbd.agentnexus.sdui.orchestration.model.FlowStep;
 import com.zwbd.agentnexus.sdui.orchestration.model.UiResource;
-import com.zwbd.agentnexus.sdui.section.SectionTypeCatalog;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,14 +24,13 @@ import java.util.Set;
  * 内容只在这里有一份；{@link UiEntry#referencedBy()} 把"被谁引用"算出来，
  * 是为了让"改一处即生效"这件事**可被外部看见**——它本来是个不可观测的性质。</p>
  *
- * <h2>"初始界面"不是一个字段</h2>
- * <p>**第一个配置的界面就是初始界面**（业务模型 §4），顺序由 {@code uis[]} 的次序表达。
- * 加一个 {@code initial: true} 字段会造出第二份真值：用户拖一下顺序，两处就不一致了。</p>
+ * <p>界面列表位置不决定初始化展示；初始化内容由显式初始化入口中的显示步骤表达。</p>
  *
- * <h2>本类只查两件事</h2>
- * <p>界面 key 重复、模板名不在 {@link SectionTypeCatalog} 里。引用能否解析（某个 {@code ui.show}
- * 指向不存在的界面）归 {@link ScreenPlan}——它是唯一会走 {@code ui.show} 步骤的地方；
- * 与其让两个类各走一遍引用，不如让走的那一处报出来，M4 只负责把问题汇成机器可读形状。</p>
+ * <h2>本类负责资源自身的结构</h2>
+ * <p>除 key 唯一性与模板存在性外，也按模板目录校验静态字段名。字段值及其实际展示时的必填约束
+ * 由 {@code BusinessConfigChecker} 在静态内容与步骤绑定合成后的口径校验，避免仅在运行时遭到终端拒绝。
+ * 引用能否解析（某个 {@code ui.show} 指向不存在的界面）归 {@link ScreenPlan}——它是唯一会走
+ * {@code ui.show} 步骤的地方；M4 负责汇总成机器可读形状。</p>
  */
 public final class UiCatalog {
 
@@ -54,6 +52,8 @@ public final class UiCatalog {
                           DeviceRole owner,
                           String template,
                           Map<String, Object> fields,
+                          List<ConfigProblem> fieldProblems,
+                          int index,
                           boolean initial,
                           List<String> referencedBy) {
     }
@@ -74,11 +74,11 @@ public final class UiCatalog {
     /**
      * 编译界面资源目录。
      *
-     * @param sectionTypes 平台的 Section 类型目录（界面模板的**唯一**白名单来源）。
+     * @param sectionTypes UI 模板目录。
      *                     传 {@code null} 表示不校验模板存在性——只有"平台还没装载类型目录"这种
      *                     异常场景会出现，此时宁可少报一类问题，也不要凭空通过或凭空拒绝。
      */
-    public static Compilation compile(BusinessDefinition definition, SectionTypeCatalog sectionTypes) {
+    public static Compilation compile(BusinessDefinition definition, UiTemplateCatalog sectionTypes) {
         List<ConfigProblem> problems = new ArrayList<>();
         Map<String, List<String>> referencedBy = references(definition);
         Set<String> keys = new LinkedHashSet<>();
@@ -88,6 +88,8 @@ public final class UiCatalog {
         for (int index = 0; index < uis.size(); index++) {
             UiResource resource = uis.get(index);
             String location = "uis[" + index + "]";
+            List<ConfigProblem> fieldProblems = sectionTypes == null ? List.of()
+                    : validateStaticFields(resource, sectionTypes, location);
             if (!keys.add(resource.key())) {
                 problems.add(ConfigProblem.error(ConfigProblem.Codes.UI_KEY_DUPLICATED, location + ".key",
                         "业务内唯一的界面 key", resource.key() + "（已经用过了）",
@@ -103,8 +105,8 @@ public final class UiCatalog {
                         resource.template().trim(),
                         "换一个已登记的模板"));
             }
-            entries.add(new UiEntry(resource.key(), resource.owner(), resource.template(), resource.fields(),
-                    index == 0,
+            entries.add(new UiEntry(resource.key(), resource.owner(), resource.template(), resource.fields(), fieldProblems,
+                    index, index == 0,
                     List.copyOf(referencedBy.getOrDefault(resource.key(), List.of()))));
         }
 
@@ -120,6 +122,28 @@ public final class UiCatalog {
         }
 
         return new Compilation(new UiCatalog(definition.id(), entries), problems);
+    }
+
+    private static List<ConfigProblem> validateStaticFields(
+            UiResource resource, UiTemplateCatalog catalog, String location) {
+        UiTemplateCatalog.Template template = catalog.get(resource.template() == null
+                ? "" : resource.template().trim()).orElse(null);
+        if (template == null) {
+            return List.of();
+        }
+        List<ConfigProblem> problems = new ArrayList<>();
+        Map<String, UiTemplateCatalog.Field> fields = new LinkedHashMap<>();
+        template.displayFields().forEach(field -> fields.put(field.name(), field));
+        resource.fields().forEach((name, value) -> {
+            String fieldLocation = location + ".fields." + name;
+            UiTemplateCatalog.Field field = fields.get(name);
+            if (field == null) {
+                problems.add(ConfigProblem.error(ConfigProblem.Codes.UI_FIELD_UNKNOWN, fieldLocation,
+                        "模板 " + template.type() + " 的字段之一（可选：" + fields.keySet() + "）", name,
+                        "删除该字段或改成模板声明的字段名"));
+            }
+        });
+        return List.copyOf(problems);
     }
 
     /**

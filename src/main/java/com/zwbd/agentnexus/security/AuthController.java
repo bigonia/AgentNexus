@@ -4,12 +4,18 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpStatus;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.List;
 
 /**
  * @Author: wnli
@@ -63,16 +69,26 @@ public class AuthController {
      * @return 用户信息
      */
     @GetMapping("/info")
-    public Map<String, Object> getUserInfo() {
+    public Map<String, Object> getUserInfo(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || !(authentication.getPrincipal() instanceof UserDetails userDetails)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
 
         Map<String, Object> result = new HashMap<>();
 
-        // 模拟返回用户信息
         Map<String, Object> userInfo = new HashMap<>();
-        userInfo.put("roles", new String[]{"guest"});
-        userInfo.put("introduction", "I am a super administrator");
+        List<String> roles = userDetails.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .map(authority -> authority.startsWith("ROLE_") ? authority.substring(5) : authority)
+                .map(role -> role.toLowerCase(Locale.ROOT))
+                .distinct()
+                .sorted()
+                .toList();
+        userInfo.put("roles", roles);
+        userInfo.put("introduction", "Signed-in account");
         userInfo.put("avatar", "https://wpimg.wallstcn.com/f778738c-e4f8-4870-b634-56703b4acafe.gif");
-        userInfo.put("name", "Super Admin");
+        userInfo.put("name", userDetails.getUsername());
 
         result.put("code", 20000);
         result.put("data", userInfo);

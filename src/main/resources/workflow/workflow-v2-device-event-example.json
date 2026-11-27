@@ -1,0 +1,48 @@
+{
+  "name": "门口按键提醒桌面",
+  "devices": {
+    "entrance": "替换入口设备ID",
+    "desktop": "替换桌面设备ID"
+  },
+  "trigger": {
+    "type": "device_event",
+    "device": "entrance",
+    "event": "替换为契约中的可配置button事件",
+    "view": "entryHome"
+  },
+  "views": {
+    "entryHome": {
+      "device": "entrance",
+      "sectionType": "text_section",
+      "fields": {
+        "title": "门口提醒",
+        "text": "按下指定按键通知桌面"
+      }
+    }
+  },
+  "actions": [
+    {
+      "id": "notify",
+      "type": "call",
+      "device": "desktop",
+      "action": "display.text",
+      "with": {
+        "title": "门口提醒",
+        "text": "有人来了"
+      }
+    },
+    {
+      "id": "light",
+      "type": "call",
+      "device": "desktop",
+      "action": "light.set",
+      "with": {
+        "r": 0,
+        "g": 255,
+        "b": 0,
+        "brightness": 60,
+        "mode": "blink"
+      }
+    }
+  ]
+}

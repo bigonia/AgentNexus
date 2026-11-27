@@ -1,10 +1,11 @@
 package com.zwbd.agentnexus.sdui.dto;
 
+import com.zwbd.agentnexus.sdui.capability.contract.CapabilityManagementQuery;
+import com.zwbd.agentnexus.sdui.capability.contract.CapabilityManagementQuery.SchemaSurface;
 import lombok.Builder;
 import lombok.Data;
 
 import java.time.LocalDateTime;
-import java.util.Map;
 
 /**
  * 设备详情。
@@ -29,8 +30,8 @@ public class SduiDeviceDetailResponse {
     private String capabilityHash;
     private String capabilitySyncState;
     private boolean businessAllowed;
-    private Map<String, Object> capabilitySummary;
-    private Map<String, Object> surface;
+    private CapabilityManagementQuery.SummaryProjection capabilitySummary;
+    private SchemaSurface surface;
 
     // ── 连接 ──
     private LocalDateTime connectedAt;
@@ -42,5 +43,5 @@ public class SduiDeviceDetailResponse {
     private LocalDateTime createdAt;
 
     // ── 最新遥测 ──
-    private Map<String, Object> lastTelemetry;
+    private DeviceTelemetrySummary lastTelemetry;
 }

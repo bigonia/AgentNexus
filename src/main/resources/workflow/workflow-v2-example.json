@@ -1,0 +1,48 @@
+{
+  "name": "双屏展示",
+  "devices": {
+    "entranceScreen": "替换为自己的设备ID",
+    "desktopScreen": "替换为另一台自己的设备ID"
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "message": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8000
+      }
+    },
+    "required": [
+      "message"
+    ],
+    "additionalProperties": false
+  },
+  "trigger": {
+    "type": "external"
+  },
+  "actions": [
+    {
+      "id": "entrance",
+      "type": "call",
+      "device": "entranceScreen",
+      "action": "display.text",
+      "with": {
+        "text": {
+          "ref": "input.message"
+        }
+      }
+    },
+    {
+      "id": "desktop",
+      "type": "call",
+      "device": "desktopScreen",
+      "action": "display.text",
+      "with": {
+        "text": {
+          "ref": "input.message"
+        }
+      }
+    }
+  ]
+}

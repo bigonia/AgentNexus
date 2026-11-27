@@ -37,16 +37,23 @@ M2 的验收标准（《交付台账》§6.3）有一条写得非常具体，也
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import re
+import subprocess
 import sys
+import time
+import threading
 import urllib.error
 import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+SIMULATOR = os.path.join(REPO_ROOT, "docs", "sdui", "terminal", "lcd085_platform_simulator.py")
 
-# 未认领设备解析出来的租户。见 sdui-m0-acceptance.py 文件头"租户必须与设备归属一致"。
-DEFAULT_TENANT = "default"
+# 未认领设备解析出来的租户；设备面租户取设备 owner，部署调用应使用一致的租户。
+DEFAULT_TENANT = "sdui-acceptance"
 
 # 本对拍专用的业务 id。**不复用 biz_m1_acceptance**：M1 那份定义没有外部触发器，
 # 而复用会让"这份定义是谁建的"在两份脚本之间变得含混。
@@ -91,7 +98,7 @@ def call(base: str, method: str, path: str, body: dict | None = None,
     if tenant:
         request.add_header("X-Space-Id", tenant)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
             return response.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as error:
@@ -119,7 +126,7 @@ def definition() -> dict:
         "devices": {"local": {}},
         "uis": [
             {"key": "local_main", "template": "text_section",
-             "fields": {"title": "M2", "body": "待机"}},
+             "fields": {"title": "M2", "text": "待机"}},
         ],
         "flows": [
             {"key": "initial", "steps": [
@@ -135,22 +142,106 @@ def definition() -> dict:
              "entry": {"kind": "external", "name": "say", "values": {"value": "text"}},
              "steps": [
                  {"target": "local", "action": "ui.show", "ui": "local_main",
-                  "bind": {"body": "@say.value"}},
+                  "bind": {"text": "@say.value"}},
              ]},
         ],
         "mirror": False,
     }
 
 
-def run(base: str, device: str, check: Check) -> None:
+class Terminal:
+    def __init__(self, ws_url: str, device_id: str, log_path: str):
+        self.log_path = log_path
+        self.handle = open(log_path, "w")
+        self.process = subprocess.Popen(
+            [sys.executable, "-u", SIMULATOR, ws_url, "--device-id", device_id],
+            stdout=self.handle, stderr=subprocess.STDOUT,
+        )
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+        self.handle.close()
+
+
+def wait_for(condition, timeout_s: float, interval_s: float = 0.25):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        value = condition()
+        if value:
+            return value
+        time.sleep(interval_s)
+    return None
+
+
+def _online(base: str, device: str) -> bool:
+    _, payload = call(base, "GET", f"/api/v1/sdui/capabilities/{device}/sync")
+    return (payload.get("data") or {}).get("online") is True
+
+
+def _claim_code(log_path: str) -> str | None:
+    try:
+        with open(log_path, encoding="utf-8") as terminal_log:
+            lines = terminal_log.readlines()
+    except OSError:
+        return None
+    for line in lines:
+        if not line.startswith("← "):
+            continue
+        try:
+            message = json.loads(line[2:])
+        except json.JSONDecodeError:
+            continue
+        body = message.get("body") or {}
+        if body.get("sectionId") != "claim_code_screen":
+            continue
+        match = re.match(r"([A-Z0-9]{3})\s+([A-Z0-9]{3})",
+                         ((body.get("fields") or {}).get("text") or ""))
+        if match:
+            return "".join(match.groups())
+    return None
+
+
+def _terminal_saw_platform_trigger(log_path: str) -> bool:
+    try:
+        with open(log_path, encoding="utf-8") as terminal_log:
+            return any("* trigger platform.trigger." in line for line in terminal_log)
+    except OSError:
+        return False
+
+
+def _terminal_saw_display_text(log_path: str, expected_text: str) -> bool:
+    try:
+        with open(log_path, encoding="utf-8") as terminal_log:
+            for line in terminal_log:
+                if not line.startswith("← "):
+                    continue
+                try:
+                    message = json.loads(line[2:])
+                except json.JSONDecodeError:
+                    continue
+                body = message.get("body") or {}
+                fields = body.get("fields") or {}
+                if body.get("sectionId") == "local_main" and fields.get("text") == expected_text:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def run(base: str, device: str, check: Check, terminal: Terminal) -> None:
     print(f"== M2 对拍 device={device} tenant={DEFAULT_TENANT} base={base} ==", flush=True)
 
-    status, body = call(base, "GET", "/api/v1/sdui/events/catalog")
+    status, body = call(base, "GET", "/api/v1/sdui/catalog")
     if not check.add("平台就绪", status == 200, f"HTTP {status}"):
         return
 
     # ── 1. 建定义 ──────────────────────────────────────────────────────────
-    status, body = call(base, "PUT", f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}",
+    status, body = call(base, "PUT", f"/api/v1/sdui/businesses/{BUSINESS_ID}",
                        definition())
     version = ((body.get("data") or {}).get("version"))
     if not check.add("1. 业务定义（含初始 / 设备 / 外部三个环节）保存成功",
@@ -160,7 +251,7 @@ def run(base: str, device: str, check: Check) -> None:
 
     # ── 2. 冻结：编译触发器目录 + 建部署 + 发凭据 + 激活首环节 ────────────────
     status, body = call(base, "POST",
-                       f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}/freeze",
+                       f"/api/v1/sdui/businesses/{BUSINESS_ID}/deployments",
                        {"localDeviceId": device})
     frozen = body.get("data") or {}
     if not check.add("2. 冻结成功（编译触发器目录、建立部署记录）",
@@ -185,21 +276,72 @@ def run(base: str, device: str, check: Check) -> None:
               isinstance(credential, str) and credential.startswith("xc_"),
               f"credential={credential}")
 
-    # ── 6. 用对外凭据发起一次调用 ─────────────────────────────────────────
-    status, body = call(base, "POST", f"/api/v1/sdui/businesses/{BUSINESS_ID}/triggers/say",
-                       {"credential": credential, "idempotencyKey": "k-1",
-                        "values": {"value": "你好对端"}})
+    # 外部调用必须经过已安装到设备的冻结配置；仅 freeze 不会创建终端 binding。
+    status, install_body = call(base, "POST", f"/api/v1/sdui/deployments/{deployment_id}/install")
+    installed = install_body.get("data") or {}
+    check.add("5a. 冻结配置成功安装到在线终端",
+              status == 200 and installed.get("succeeded") == 1 and installed.get("failed") == 0,
+              f"HTTP {status} body={install_body}")
+
+    status, export_body = call(base, "GET", f"/api/v1/sdui/ai/apps/{BUSINESS_ID}/export")
+    export = export_body.get("data") or {}
+    export_instances = export.get("instances") or []
+    export_instance = next((item for item in export_instances if item.get("deviceId") == device), {})
+    check.add("5b. AI 静态导出包含租户作用域、空白凭据及结果查询地址",
+              status == 200 and export.get("tenantId") == DEFAULT_TENANT
+              and export_instance.get("method") == "POST"
+              and export_instance.get("endpoint") ==
+                  f"/api/v1/sdui/businesses/{BUSINESS_ID}/triggers/{{triggerName}}"
+              and export_instance.get("credential") == ""
+              and export_instance.get("resultMethod") == "GET"
+              and export_instance.get("resultEndpoint") == "/api/v1/sdui/runs/{runId}"
+              and any(trigger.get("name") == "say" for trigger in export_instance.get("triggers", [])),
+              f"HTTP {status} export={export}")
+
+    # Exercise the returned integration contract itself: fill the blank credential,
+    # substitute the external trigger, scope by exported tenantId, and put the
+    # retry key in the documented header instead of rebuilding a hardcoded URL.
+    trigger = next((item for item in export_instance.get("triggers", [])
+                    if item.get("name") == "say"), {})
+    exported_endpoint = (export_instance.get("endpoint") or "").replace(
+        "{triggerName}", trigger.get("name", ""))
+    exported_trigger_url = base.rstrip("/") + exported_endpoint
+    exported_idempotency_key = "k-export-1"
+    status, body = _post_with_header(
+        exported_trigger_url,
+        {"credential": credential, "values": {"value": "你好对端"}},
+        exported_idempotency_key, tenant=export.get("tenantId"))
     data = body if status == 200 else {}
     first_run = data.get("runId")
     check.add("6. 外部调用被受理并进入 say 环节",
               status == 200 and data.get("accepted") is True
-              and data.get("flowKey") == "say" and data.get("duplicate") is False,
+              and data.get("flowKey") == "say" and data.get("duplicate") is False
+              and data.get("status") == "passed"
+              and any(step.get("action") == "ui.show" and step.get("status") == "ok"
+                      for step in data.get("stepSummaries", [])),
               f"HTTP {status} body={body}")
+    check.add("6a. 外部调用确实下发 business.trigger 并由终端执行云端绑定",
+              wait_for(lambda: _terminal_saw_platform_trigger(terminal.log_path), 3.0) is True,
+              f"terminalLog={terminal.log_path}")
+    check.add("6b. 本次外部值原样到达终端 local_main 显示",
+              wait_for(lambda: _terminal_saw_display_text(terminal.log_path, "你好对端"), 3.0) is True,
+              f"expectedText=你好对端 terminalLog={terminal.log_path}")
+
+    result_endpoint = (export_instance.get("resultEndpoint") or "").replace(
+        "{runId}", data.get("runId", ""))
+    result_status, result_body = call(base, "GET", result_endpoint,
+                                      tenant=export.get("tenantId"))
+    queried_run = result_body.get("data") or {}
+    check.add("6c. 按静态导出的 resultEndpoint + tenantId 查询到同一终态 run",
+              result_status == 200 and queried_run.get("runId") == data.get("runId")
+              and queried_run.get("status") == data.get("status") == "passed",
+              f"HTTP {result_status} result={result_body}")
 
     # ── 7. 同一幂等键重复投递：**复用**，不产生第二条执行记录 ────────────────
-    status, body = call(base, "POST", f"/api/v1/sdui/businesses/{BUSINESS_ID}/triggers/say",
-                       {"credential": credential, "idempotencyKey": "k-1",
-                        "values": {"value": "你好对端"}})
+    status, body = _post_with_header(
+        exported_trigger_url,
+        {"credential": credential, "values": {"value": "你好对端"}},
+        exported_idempotency_key, tenant=export.get("tenantId"))
     repeat = body if status == 200 else {}
     check.add("7. 同一幂等键重复投递：duplicate=true 且复用同一条执行记录",
               status == 200 and repeat.get("duplicate") is True
@@ -237,6 +379,28 @@ def run(base: str, device: str, check: Check) -> None:
               and headers_first[1].get("duplicate") is False
               and headers_second[1].get("duplicate") is True,
               f"first={headers_first} second={headers_second}")
+
+    # ── 10a. 同一幂等键并发首次投递：数据库唯一键选出唯一获胜者 ──────────────
+    concurrent_key = "k-concurrent-1"
+    concurrent_barrier = threading.Barrier(8)
+
+    def concurrent_call(_index: int) -> tuple[int, dict]:
+        concurrent_barrier.wait(timeout=10)
+        return call(base, "POST", f"/api/v1/sdui/businesses/{BUSINESS_ID}/triggers/say",
+                    {"credential": credential, "idempotencyKey": concurrent_key,
+                     "values": {"value": "并发重试"}})
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        concurrent_results = list(pool.map(concurrent_call, range(8)))
+    concurrent_payloads = [payload for status, payload in concurrent_results if status == 200]
+    concurrent_runs = {payload.get("runId") for payload in concurrent_payloads}
+    concurrent_invocations = {payload.get("invocationId") for payload in concurrent_payloads}
+    concurrent_winners = sum(payload.get("duplicate") is False for payload in concurrent_payloads)
+    check.add("10a. 相同幂等键并发首次投递：8 个请求共用唯一 run，恰好一个首次受理",
+              len(concurrent_payloads) == 8 and len(concurrent_runs) == 1
+              and len(concurrent_invocations) == 1 and concurrent_winners == 1,
+              f"HTTP={[status for status, _ in concurrent_results]} runs={concurrent_runs} "
+              f"invocations={concurrent_invocations} first={concurrent_winners}")
 
     # ── 11. 值缺失 ────────────────────────────────────────────────────────
     status, body = call(base, "POST", f"/api/v1/sdui/businesses/{BUSINESS_ID}/triggers/say",
@@ -313,7 +477,7 @@ def run(base: str, device: str, check: Check) -> None:
 
     # ── 20. 重新冻结：新部署、新凭据，旧凭据失效 ───────────────────────────
     status, body = call(base, "POST",
-                       f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}/freeze",
+                       f"/api/v1/sdui/businesses/{BUSINESS_ID}/deployments",
                        {"localDeviceId": device})
     refrozen = body.get("data") or {}
     status_old, body_old = call(base, "POST", f"/api/v1/sdui/businesses/{BUSINESS_ID}/triggers/say",
@@ -336,9 +500,9 @@ def run(base: str, device: str, check: Check) -> None:
          "entry": {"kind": "external", "name": "say", "values": {}},
          "steps": [{"target": "local", "action": "feedback.rgb.off"}]},
     ]
-    call(base, "PUT", f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_dup", bad)
+    call(base, "PUT", f"/api/v1/sdui/businesses/{BUSINESS_ID}_dup", bad)
     status, body = call(base, "POST",
-                       f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_dup/freeze",
+                       f"/api/v1/sdui/businesses/{BUSINESS_ID}_dup/deployments",
                        {"localDeviceId": device})
     detail = str((body.get("message") or "")) + str(body.get("data") or "")
     check.add("22. 对外方法名重复的定义无法被冻结（编译器拒绝，不制造假的部署成功）",
@@ -346,7 +510,7 @@ def run(base: str, device: str, check: Check) -> None:
               f"HTTP {status} body={body}")
 
     # ── 23. 执行记录里只有一条首环节激活 ──────────────────────────────────
-    status, body = call(base, "GET", f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}")
+    status, body = call(base, "GET", f"/api/v1/sdui/businesses/{BUSINESS_ID}")
     check.add("23. 冻结记录可查询（业务定义仍在，版本未变）",
               status == 200 and (body.get("data") or {}).get("version") == version,
               f"HTTP {status} body={body}")
@@ -354,14 +518,15 @@ def run(base: str, device: str, check: Check) -> None:
     print(f"\n== {check.total - check.failed}/{check.total} 项通过 ==", flush=True)
 
 
-def _post_with_header(url: str, body: dict, idempotency_key: str) -> tuple[int, dict]:
+def _post_with_header(url: str, body: dict, idempotency_key: str,
+                      tenant: str = DEFAULT_TENANT) -> tuple[int, dict]:
     """只用 header 传幂等键——模拟"调用方的基础设施生成幂等键"这种真实形态。"""
     request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST")
     request.add_header("Content-Type", "application/json")
-    request.add_header("X-Space-Id", DEFAULT_TENANT)
+    request.add_header("X-Space-Id", tenant)
     request.add_header("Idempotency-Key", idempotency_key)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         raw = error.read().decode("utf-8")
@@ -374,11 +539,35 @@ def _post_with_header(url: str, body: dict, idempotency_key: str) -> tuple[int, 
 def main() -> int:
     parser = argparse.ArgumentParser(description="M2 触发器与外部接口验收对拍")
     parser.add_argument("--base", default="http://127.0.0.1:18080")
+    parser.add_argument("--ws", default="ws://127.0.0.1:18080/ws/sdui/v2")
     parser.add_argument("--device", default="LCD085-SIM-001")
+    parser.add_argument("--handshake-timeout", type=float, default=25.0)
     args = parser.parse_args()
 
     check = Check()
-    run(args.base, args.device, check)
+    terminal = Terminal(args.ws, args.device, "/tmp/sdui-m2-terminal.log")
+    try:
+        ready = wait_for(lambda: _online(args.base, args.device), args.handshake_timeout)
+        if not check.add("模拟终端完成协商并 device.ready", ready is True,
+                         f"online={_online(args.base, args.device)}"):
+            return 1
+
+        device_status, device_body = call(args.base, "GET", f"/api/v1/sdui/devices/{args.device}")
+        claimed = (device_status == 200
+                   and (device_body.get("data") or {}).get("registrationStatus") == "CLAIMED")
+        if not claimed:
+            code = wait_for(lambda: _claim_code(terminal.log_path), 5.0)
+            claim_status, claim_body = call(
+                args.base, "POST", f"/api/v1/sdui/devices/{args.device}/claim",
+                {"claimCode": code, "deviceName": "M2 acceptance simulator"}) if code else (0, {})
+            claimed = claim_status == 200 and claim_body.get("code") == 20000
+        if not check.add("模拟终端通过认领码绑定到验收租户", claimed,
+                         f"deviceStatus={device_status}; claimCodeReceived="
+                         f"{bool(_claim_code(terminal.log_path))}"):
+            return 1
+        run(args.base, args.device, check, terminal)
+    finally:
+        terminal.close()
     return 1 if check.failed else 0
 
 

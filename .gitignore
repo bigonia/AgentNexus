@@ -42,3 +42,6 @@ build/
 **/*.flac
 **/*.dsf
 **/*.sdui_cache
+
+# Local development credentials
+/.local/

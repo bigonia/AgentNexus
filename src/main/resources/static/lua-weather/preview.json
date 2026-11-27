@@ -1,0 +1,72 @@
+{
+  "date": "2026-11-26",
+  "sha256": "23182a5672f99f40b2560eab94b2d8e06e3b2bb279d9ba8ef594612825a2d101",
+  "deploymentStatus": "已加载 · 天气页已打开",
+  "cases": {
+    "deployed": {
+      "body": {
+        "type": "custom.weather",
+        "city": "SUQIAN",
+        "temperature": 15,
+        "condition": "晴",
+        "low": 7,
+        "high": 18,
+        "humidity": 64,
+        "wind": 3.8,
+        "updated": "17:00",
+        "is_day": false
+      },
+      "image": "deployed.png",
+      "report": "deployed.json"
+    },
+    "day": {
+      "body": {
+        "type": "custom.weather",
+        "city": "SUQIAN",
+        "temperature": 26,
+        "condition": "晴",
+        "low": 19,
+        "high": 29,
+        "humidity": 64,
+        "wind": 3.8,
+        "updated": "12:00",
+        "is_day": true
+      },
+      "image": "day.png",
+      "report": "day.json"
+    },
+    "cold": {
+      "body": {
+        "type": "custom.weather",
+        "city": "SUQIAN",
+        "temperature": -12,
+        "condition": "COLD",
+        "low": -18,
+        "high": -7,
+        "humidity": 100,
+        "wind": 9.9,
+        "updated": "17:00",
+        "is_day": false
+      },
+      "image": "cold.png",
+      "report": "cold.json"
+    },
+    "rain": {
+      "body": {
+        "type": "custom.weather",
+        "city": "SUQIAN",
+        "temperature": 17,
+        "condition": "中雨",
+        "low": 14,
+        "high": 19,
+        "humidity": 96,
+        "wind": 4.2,
+        "updated": "17:00",
+        "is_day": true
+      },
+      "image": "rain.png",
+      "report": "rain.json"
+    }
+  },
+  "resourceSha256": "6f65537320cd5065debec0ca854f6d3bf5a862b80d3ab820228a6952b3d9d5b4"
+}

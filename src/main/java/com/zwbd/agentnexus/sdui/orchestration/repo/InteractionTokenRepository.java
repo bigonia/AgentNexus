@@ -38,6 +38,9 @@ public interface InteractionTokenRepository extends JpaRepository<InteractionTok
 
     List<InteractionTokenEntity> findByDeploymentIdAndRevokedAtIsNull(String deploymentId);
 
+    List<InteractionTokenEntity> findByDeploymentIdAndDomainAndRevokedAtIsNull(String deploymentId, String domain);
+
+
     long countByDeviceIdAndRevokedAtIsNull(String deviceId);
 
     long countByDomainAndRevokedAtIsNull(String domain);

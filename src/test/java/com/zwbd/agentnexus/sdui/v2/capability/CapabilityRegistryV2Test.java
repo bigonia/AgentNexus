@@ -2,6 +2,7 @@ package com.zwbd.agentnexus.sdui.v2.capability;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zwbd.agentnexus.sdui.v2.sim.SimulatedLcd085Device;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -23,23 +24,12 @@ class CapabilityRegistryV2Test {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private static final String COMMAND_JSON = """
-            {"protocol_version":"lcd085.v2","schema_version":2,
-             "triggers":["button.pwr.short_press","platform.trigger.*"],
-             "responses":["feedback.rgb.off","platform.interaction.report"],
-             "requests":["business.scenes.replace","display.section.set"],
-             "sections":["text_section"],
-             "indexed_surface":{"sizes":[16,32,64,128],"palette_sizes":[2,4,16],
-                                "bits_per_index":[1,2,4],"max_frame_bytes":8192}}
-            """;
+    private static final String COMMAND_JSON = SimulatedLcd085Device.COMMAND_SCHEMA_JSON;
+    private static final String UI_JSON = SimulatedLcd085Device.UI_SCHEMA_JSON;
 
-    private static final String UI_JSON = """
-            {"templates":["text_section","metrics_section"],
-             "primary_view":{"modes":["template","image","canvas"]},
-             "indexed_surface":{"sizes":[16,32,64,128]}}
-            """;
-
-    private final CapabilityRegistryV2 registry = new CapabilityRegistryV2(new InMemoryCapabilitySnapshotStore());
+    private final InMemoryCapabilitySnapshotStore snapshotStore = new InMemoryCapabilitySnapshotStore();
+    private final InMemoryDeviceCapabilityLinkStore linkStore = new InMemoryDeviceCapabilityLinkStore();
+    private final CapabilityRegistryV2 registry = new CapabilityRegistryV2(snapshotStore, linkStore);
 
     @Test
     @DisplayName("未收到 hello 时无协商上下文，且不允许业务下发")
@@ -150,6 +140,30 @@ class CapabilityRegistryV2Test {
     }
 
     @Test
+    @DisplayName("同一动作同时声明为 response 和 request 时合并用途而不丢失能力")
+    void projectionMergesActionUsagesDeclaredInBothLists() throws Exception {
+        String command = """
+                {"protocol_version":"lcd085.v3","schema_version":3,
+                 "commands":[{"name":"shared.action","invocable_from":["request","binding"]}],
+                 "triggers":["button.{pwr|plus}.short_press"],
+                 "binding":{"steps":"step[1..4]"},"events":["business.interaction"]}
+                """;
+        registry.onHello("dev-1", "lcd085.v3", CapabilityHash.sha256Hex(command),
+                CapabilityHash.sha256Hex(UI_JSON));
+        registry.bind("dev-1", schema(SchemaKind.COMMAND, command));
+        registry.bind("dev-1", schema(SchemaKind.UI, UI_JSON));
+
+        CapabilitySchemaV2.ActionSpec action = registry.schemaFor("dev-1").orElseThrow()
+                .actions().stream().filter(candidate -> candidate.name().equals("shared.action"))
+                .findFirst().orElseThrow();
+
+        assertEquals(1, registry.schemaFor("dev-1").orElseThrow().actions().stream()
+                .filter(candidate -> candidate.name().equals("shared.action")).count());
+        assertTrue(action.usableInBinding());
+        assertTrue(action.usableInRequest());
+    }
+
+    @Test
     @DisplayName("连接关闭清理协商上下文，全局 Schema 缓存保留")
     void forgetDeviceKeepsGlobalCache() throws Exception {
         negotiateBoth("dev-1");
@@ -159,6 +173,48 @@ class CapabilityRegistryV2Test {
 
         assertEquals(CapabilityRegistryV2.Readiness.HELLO_PENDING, registry.readinessOf("dev-1"));
         assertEquals(cached, registry.cachedSchemaCount());
+    }
+
+    // ── 增量 1：设备 ↔ 能力 Schema 关联（离线可读） ──
+
+    @Test
+    @DisplayName("绑定 Schema 时记下设备关联，离线读取才有依据")
+    void bindingRecordsDeviceLink() throws Exception {
+        negotiateBoth("dev-1");
+
+        assertEquals(CapabilityHash.sha256Hex(COMMAND_JSON),
+                linkStore.linksOf("dev-1").get(SchemaKind.COMMAND));
+        assertEquals(CapabilityHash.sha256Hex(UI_JSON),
+                linkStore.linksOf("dev-1").get(SchemaKind.UI));
+    }
+
+    @Test
+    @DisplayName("平台重启后协商态消失，但设备声明过的能力仍读得出来")
+    void knownSchemaSurvivesRestart() throws Exception {
+        negotiateBoth("dev-1");
+
+        // 模拟重启：同一份留存（快照 + 关联），全新的注册表实例
+        CapabilityRegistryV2 restarted = new CapabilityRegistryV2(snapshotStore, linkStore);
+
+        assertTrue(restarted.schemaFor("dev-1").isEmpty(), "重启后没有在线协商态，当前能力为空");
+        CapabilitySchemaV2 known = restarted.knownSchemaFor("dev-1").orElseThrow();
+        assertTrue(known.action("business.scenes.replace").usableInRequest(),
+                "离线读取必须给出设备声明过的动作，而不是空壳");
+        assertTrue(known.trigger("platform.trigger").source().equals("platform"));
+    }
+
+    @Test
+    @DisplayName("留存快照自证失败时按“不知道”处理，不把可疑内容当成能力")
+    void knownSchemaRejectsTamperedSnapshot() throws Exception {
+        negotiateBoth("dev-1");
+        // 用同一个声明 hash 覆盖快照内容：hash 对不上即视为不可信
+        byte[] tampered = "{\"tampered\":true}".getBytes(StandardCharsets.UTF_8);
+        snapshotStore.save(new TerminalSchema(SchemaKind.COMMAND,
+                CapabilityHash.sha256Hex(COMMAND_JSON), tampered, MAPPER.readTree(tampered)));
+
+        CapabilityRegistryV2 restarted = new CapabilityRegistryV2(snapshotStore, linkStore);
+
+        assertTrue(restarted.knownSchemaFor("dev-1").isEmpty());
     }
 
     // ── 辅助 ──

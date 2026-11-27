@@ -4,18 +4,18 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 响应序列中的一个动作。
+ * v3 Binding 中的一个有序 Step。
  *
  * <p>01_INTERACTION_MODEL.md §2：Response 序列"有限、有序、不可编程"，不支持条件表达式、
  * 分支循环、动态跳转、等待云端业务结果、动态调用外部接口。因此本结构刻意只保留动作名与参数，
  * 不提供任何控制流字段。</p>
  *
- * <p>wire 形态按终端接入指南 §5.1：{@code {"name":<动作名>,"body":{<参数>}}}。终端把动作名写在
+ * <p>wire 形态按 v3 命令模型：{@code {"do":"command|emit","name":<名称>,"body":{<参数>}}}。终端把名称写在
  * {@code name} 而不是 {@code action}，参数写在 {@code body} 而不是 {@code params}，平台侧字段名
  * 保持内部语义，只在 {@link #toWire()} 一次映射——下半段改名字段名是最容易漂移的地方，收敛在一个
  * 方法里比散在调用点可控。</p>
  *
- * @param action 动作名，必须出现在能力 Schema 的 {@code actions} 中且可用于本地绑定
+ * @param action Command 名称或 {@code business.interaction} Event
  * @param params 参数表；缺省为空表
  */
 public record ResponseStep(String action, Map<String, Object> params) {
@@ -43,9 +43,10 @@ public record ResponseStep(String action, Map<String, Object> params) {
         return new ResponseStep(action, newParams);
     }
 
-    /** 供终端使用的 wire 形式；参数为空时省略 {@code body}。 */
+    /** v3 Binding Step: command execution or an interaction event. */
     public Map<String, Object> toWire() {
         Map<String, Object> wire = new LinkedHashMap<>();
+        wire.put("do", "business.interaction".equals(action) ? "emit" : "command");
         wire.put("name", action);
         if (!params.isEmpty()) {
             wire.put("body", params);
@@ -69,7 +70,10 @@ public record ResponseStep(String action, Map<String, Object> params) {
             return null;
         }
         Object name = wire.get("name");
-        if (!(name instanceof String action) || action.isBlank()) {
+        Object operation = wire.get("do");
+        if (!(name instanceof String action) || action.isBlank()
+                || !("business.interaction".equals(action) ? "emit".equals(operation)
+                : "command".equals(operation))) {
             return null;
         }
         Object body = wire.get("body");

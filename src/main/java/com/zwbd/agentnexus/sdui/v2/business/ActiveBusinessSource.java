@@ -1,6 +1,6 @@
 package com.zwbd.agentnexus.sdui.v2.business;
 
-import java.util.Optional;
+import java.util.List;
 
 /**
  * "该设备当前应该生效的业务配置"的**持久化来源**。
@@ -17,7 +17,7 @@ import java.util.Optional;
  * <p>而配置本身并没有丢——它就在部署记录的固化内容里。丢的只是"去哪儿找"这一步。</p>
  *
  * <h2>为什么是端口而不是直接依赖部署仓库</h2>
- * <p>{@code business} 是协议域，{@code orchestration} / {@code workflow} 是业务域，依赖方向只能是
+ * <p>{@code business} 是协议域，{@code orchestration} 是业务域，依赖方向只能是
  * 后者指向前者。让协议域去 import 部署实体，会立刻造出包环，也会把"配置存在哪张表"这个业务决定
  * 写死在协议层里。因此这里只声明"我需要能取回一份配置"，由业务域实现。</p>
  *
@@ -32,11 +32,13 @@ import java.util.Optional;
  */
 public interface ActiveBusinessSource {
 
+    record ActiveInstance(String instanceId, BusinessConfig config) { }
+
     /**
      * 取回该设备当前生效的业务配置。
      *
      * @return 无活动部署、部署已停止或内容不可解析时返回空（**不抛异常**：
      *         这是设备重连路径上的一步，为它中断整个初始化不值得，如实返回"没有"即可）
      */
-    Optional<BusinessConfig> activeConfigOf(String deviceId);
+    List<ActiveInstance> activeConfigsOf(String deviceId);
 }

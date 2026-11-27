@@ -20,13 +20,19 @@ public record CapabilitySchemaV2(
         String board,
         List<TriggerSpec> triggers,
         List<ActionSpec> actions,
-        Surface surface
+        Surface surface,
+        List<String> events
 ) {
+
+    public CapabilitySchemaV2(String protocolVersion, String schemaVersion, String board,
+                              List<TriggerSpec> triggers, List<ActionSpec> actions, Surface surface) {
+        this(protocolVersion, schemaVersion, board, triggers, actions, surface, List.of());
+    }
 
     /**
      * 一个可配置的 Trigger 源。
      *
-     * @param id           例如 {@code button.ok}、{@code platform.trigger}
+     * @param id           例如 {@code button.pwr.short_press}、{@code platform.trigger}
      * @param source       取值见 {@code TriggerSource}
      * @param configurable 是否允许平台在绑定表中使用
      * @param maxResponses 该 Trigger 允许绑定的 Response 数量上限
@@ -94,7 +100,7 @@ public record CapabilitySchemaV2(
         }
     }
 
-    public record ImageSpec(Integer maxBytes, Integer maxPaletteColors) {}
+    public record ImageSpec(Integer maxBytes) {}
 
     public record CanvasSpec(List<String> resolutions, List<Integer> colorBits, Integer maxFps) {}
 
@@ -115,4 +121,5 @@ public record CapabilitySchemaV2(
         }
         return triggers.stream().filter(t -> t.id().equals(id)).findFirst().orElse(null);
     }
+
 }

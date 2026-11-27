@@ -1,5 +1,7 @@
 package com.zwbd.agentnexus.sdui.v2.business;
 
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionToken;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -24,8 +26,8 @@ class InteractionTokenServiceTest {
     @Test
     @DisplayName("触发 token 不能被当作上报 token 解析，反之亦然")
     void keepsDomainsIsolated() {
-        String triggerToken = service.issueTriggerToken("dev-1", "platform.trigger", "ctx");
-        String reportToken = service.issueReportToken("dev-1", "button.ok", "ctx");
+        String triggerToken = service.issueTriggerToken("dev-1", "platform.trigger");
+        String reportToken = service.issueReportToken("dev-1", "button.ok", null, null);
 
         assertTrue(service.resolveTrigger(triggerToken).isPresent());
         assertTrue(service.resolveReport(reportToken).isPresent());
@@ -38,8 +40,8 @@ class InteractionTokenServiceTest {
     @Test
     @DisplayName("token 带方向前缀且长度不超过上限")
     void tokenShape() {
-        String triggerToken = service.issueTriggerToken("dev-1", "platform.trigger", "ctx");
-        String reportToken = service.issueReportToken("dev-1", "button.ok", "ctx");
+        String triggerToken = service.issueTriggerToken("dev-1", "platform.trigger");
+        String reportToken = service.issueReportToken("dev-1", "button.ok", null, null);
 
         assertTrue(triggerToken.startsWith(InteractionToken.Domain.TRIGGER.prefix()));
         assertTrue(reportToken.startsWith(InteractionToken.Domain.REPORT.prefix()));
@@ -50,22 +52,24 @@ class InteractionTokenServiceTest {
     @Test
     @DisplayName("重复签发产生不同 token，且都能解析到自己的上下文")
     void issuesUniqueTokens() {
-        String first = service.issueTriggerToken("dev-1", "platform.trigger", "ctx-a");
-        String second = service.issueTriggerToken("dev-1", "platform.trigger", "ctx-b");
+        String first = service.issue(InteractionToken.Domain.REPORT, "dev-1", "button.ok", "dep-a", "flow-a");
+        String second = service.issue(InteractionToken.Domain.REPORT, "dev-1", "button.ok", "dep-b", "flow-b");
 
         assertNotEquals(first, second);
-        assertEquals("ctx-a", service.resolveTrigger(first).orElseThrow().contextRef());
-        assertEquals("ctx-b", service.resolveTrigger(second).orElseThrow().contextRef());
+        assertEquals("dep-a", service.resolveReport(first).orElseThrow().deploymentId());
+        assertEquals("flow-a", service.resolveReport(first).orElseThrow().flowKey());
+        assertEquals("dep-b", service.resolveReport(second).orElseThrow().deploymentId());
+        assertEquals("flow-b", service.resolveReport(second).orElseThrow().flowKey());
     }
 
     @Test
     @DisplayName("retainOnly 撤销该设备其余 token，保留指定项")
     void retainOnlyRevokesTheRest() {
-        String keptTrigger = service.issueTriggerToken("dev-1", "platform.trigger", "ctx");
-        String keptReport = service.issueReportToken("dev-1", "button.ok", "ctx");
-        String staleTrigger = service.issueTriggerToken("dev-1", "platform.trigger", "old");
-        String staleReport = service.issueReportToken("dev-1", "button.ok", "old");
-        String otherDevice = service.issueTriggerToken("dev-2", "platform.trigger", "ctx");
+        String keptTrigger = service.issueTriggerToken("dev-1", "platform.trigger");
+        String keptReport = service.issueReportToken("dev-1", "button.ok", null, null);
+        String staleTrigger = service.issueTriggerToken("dev-1", "platform.trigger");
+        String staleReport = service.issueReportToken("dev-1", "button.ok", null, null);
+        String otherDevice = service.issueTriggerToken("dev-2", "platform.trigger");
 
         List<String> revoked = service.retainOnly("dev-1", List.of(keptTrigger, keptReport));
 
@@ -81,9 +85,9 @@ class InteractionTokenServiceTest {
     @Test
     @DisplayName("revokeAllOfDevice 撤销该设备全部 token")
     void revokeAllOfDevice() {
-        String triggerToken = service.issueTriggerToken("dev-1", "platform.trigger", "ctx");
-        String reportToken = service.issueReportToken("dev-1", "button.ok", "ctx");
-        String otherDevice = service.issueReportToken("dev-2", "button.ok", "ctx");
+        String triggerToken = service.issueTriggerToken("dev-1", "platform.trigger");
+        String reportToken = service.issueReportToken("dev-1", "button.ok", null, null);
+        String otherDevice = service.issueReportToken("dev-2", "button.ok", null, null);
 
         List<String> revoked = service.revokeAllOfDevice("dev-1");
 
@@ -107,7 +111,7 @@ class InteractionTokenServiceTest {
     @Test
     @DisplayName("换一个服务实例、共享同一存放处，旧 token 仍可解析——重启恢复的单元形态")
     void tokensSurviveNewServiceInstance() {
-        String token = service.issueTriggerToken("dev-1", "flow-a", "wf:1:flow-a");
+        String token = service.issueTriggerToken("dev-1", "flow-a");
 
         // 平台重启：服务对象重建，但存放处（生产是数据库）保留
         InteractionTokenService restarted = new InteractionTokenService(store);
@@ -119,8 +123,8 @@ class InteractionTokenServiceTest {
     @Test
     @DisplayName("按部署撤销：同设备换部署后，旧部署 token 失效而新部署不受牵连")
     void revokeByDeployment() {
-        String oldToken = service.issue(InteractionToken.Domain.TRIGGER, "dev-1", "flow-a", "ctx", "dep-1", "flow-a");
-        String newToken = service.issue(InteractionToken.Domain.TRIGGER, "dev-1", "flow-a", "ctx", "dep-2", "flow-a");
+        String oldToken = service.issue(InteractionToken.Domain.TRIGGER, "dev-1", "flow-a", "dep-1", "flow-a");
+        String newToken = service.issue(InteractionToken.Domain.TRIGGER, "dev-1", "flow-a", "dep-2", "flow-a");
 
         List<String> revoked = service.revokeAllOfDeployment("dep-1");
 
@@ -132,9 +136,9 @@ class InteractionTokenServiceTest {
     @Test
     @DisplayName("已撤销的 token 仍占主键，不会被重新签发覆盖")
     void revokedTokenIsNotReused() {
-        String token = service.issueTriggerToken("dev-1", "flow-a", "ctx");
+        String token = service.issueTriggerToken("dev-1", "flow-a");
         service.revoke(token);
-        String reissued = service.issueTriggerToken("dev-1", "flow-a", "ctx");
+        String reissued = service.issueTriggerToken("dev-1", "flow-a");
 
         assertTrue(store.exists(token), "撤销是标记而不是删除，行必须留着");
         assertTrue(service.resolveTrigger(token).isEmpty());

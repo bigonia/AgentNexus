@@ -1,0 +1,66 @@
+{
+  "name": "语音自定义处理示例",
+  "devices": {
+    "terminal": "替换设备ID"
+  },
+  "trigger": {
+    "type": "device_event",
+    "device": "terminal",
+    "event": "button.boot.short_press",
+    "view": "main"
+  },
+  "views": {
+    "main": {
+      "device": "terminal",
+      "sectionType": "text_section",
+      "fields": {
+        "title": "语音对话",
+        "text": "按键后录音5秒，交给自己的处理器"
+      }
+    }
+  },
+  "actions": [
+    {
+      "id": "record",
+      "type": "call",
+      "device": "terminal",
+      "action": "audio.record",
+      "with": {
+        "durationMs": 5000
+      }
+    },
+    {
+      "id": "stt",
+      "type": "call",
+      "action": "audio.transcribe",
+      "with": {
+        "audio": {
+          "ref": "steps.record.audio"
+        }
+      }
+    },
+    {
+      "id": "answer",
+      "type": "process",
+      "processor": "dialogue",
+      "processorRevision": 1,
+      "with": {
+        "text": {
+          "ref": "steps.stt.text"
+        }
+      },
+      "timeoutSeconds": 300
+    },
+    {
+      "id": "speak",
+      "type": "call",
+      "device": "terminal",
+      "action": "audio.speak",
+      "with": {
+        "text": {
+          "ref": "steps.answer.reply"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "ok": true,
+  "renderer": "firmware Lua bridge / LVGL 9.4.0",
+  "fontProfile": "LCD_085: Montserrat14 + built-in SourceHanSansSC14 fallback",
+  "labels": [
+    {
+      "text": "SUQIAN",
+      "missingGlyphs": [],
+      "width": 62,
+      "height": 18,
+      "textHeight": 16,
+      "overflow": false
+    },
+    {
+      "text": "12:00",
+      "missingGlyphs": [],
+      "width": 45,
+      "height": 17,
+      "textHeight": 16,
+      "overflow": false
+    },
+    {
+      "text": "°C",
+      "missingGlyphs": [],
+      "width": 24,
+      "height": 18,
+      "textHeight": 16,
+      "overflow": false
+    },
+    {
+      "text": "晴",
+      "missingGlyphs": [],
+      "width": 43,
+      "height": 18,
+      "textHeight": 16,
+      "overflow": false
+    },
+    {
+      "text": "19 / 29°C",
+      "missingGlyphs": [],
+      "width": 74,
+      "height": 17,
+      "textHeight": 16,
+      "overflow": false
+    },
+    {
+      "text": "RH64% W3.8",
+      "missingGlyphs": [],
+      "width": 114,
+      "height": 17,
+      "textHeight": 16,
+      "overflow": false
+    }
+  ],
+  "sourceSha256": "23182a5672f99f40b2560eab94b2d8e06e3b2bb279d9ba8ef594612825a2d101",
+  "build": {
+    "lvglVersion": "9.4.0",
+    "lvglCommit": "c016f72d4c125098287be5e83c0f1abed4706ee5",
+    "firmwareBridgeSha256": "043bf0f4b819fadb1b3b2b258c6996e5bbd96dfb6569203008d3e459baa68f6d"
+  },
+  "warnings": []
+}

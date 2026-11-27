@@ -2,8 +2,8 @@ package com.zwbd.agentnexus.sdui.orchestration.store;
 
 import com.zwbd.agentnexus.sdui.orchestration.entity.InteractionTokenEntity;
 import com.zwbd.agentnexus.sdui.orchestration.repo.InteractionTokenRepository;
-import com.zwbd.agentnexus.sdui.v2.business.InteractionToken;
-import com.zwbd.agentnexus.sdui.v2.business.InteractionTokenStore;
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionToken;
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionTokenStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -117,6 +117,30 @@ public class JpaInteractionTokenStore implements InteractionTokenStore {
     }
 
     @Override
+    @Transactional
+    public List<String> revokeAllOfDeploymentExcept(String deploymentId, Collection<String> keep) {
+        if (deploymentId == null || deploymentId.isBlank()) return List.of();
+        Set<String> retained = keep == null ? Set.of() : new HashSet<>(keep);
+        List<InteractionTokenEntity> terminalSide = repository.findByDeploymentIdAndRevokedAtIsNull(deploymentId)
+                .stream()
+                .filter(entity -> !isExternalCredential(entity))
+                .toList();
+        return revokeMatching(terminalSide, retained);
+    }
+
+    @Override
+    @Transactional
+    public List<String> revokeExternalOfDeployment(String deploymentId) {
+        if (deploymentId == null || deploymentId.isBlank()) {
+            return List.of();
+        }
+        List<String> revoked = revokeMatching(repository.findByDeploymentIdAndDomainAndRevokedAtIsNull(
+                deploymentId, InteractionToken.Domain.EXTERNAL.name()), Set.of());
+        repository.flush();
+        return revoked;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public long countLiveOfDevice(String deviceId) {
         return deviceId == null || deviceId.isBlank()
@@ -156,7 +180,6 @@ public class JpaInteractionTokenStore implements InteractionTokenStore {
                 entity.getToken(),
                 entity.getDeviceId(),
                 entity.getTriggerId(),
-                entity.getContextRef(),
                 entity.getDeploymentId(),
                 entity.getFlowKey(),
                 entity.getIssuedAt(),
@@ -169,7 +192,6 @@ public class JpaInteractionTokenStore implements InteractionTokenStore {
         entity.setDomain(token.domain() == null ? null : token.domain().name());
         entity.setDeviceId(token.deviceId());
         entity.setTriggerId(token.triggerId());
-        entity.setContextRef(token.contextRef());
         entity.setDeploymentId(token.deploymentId());
         entity.setFlowKey(token.flowKey());
         entity.setIssuedAt(token.issuedAt() == null ? LocalDateTime.now() : token.issuedAt());

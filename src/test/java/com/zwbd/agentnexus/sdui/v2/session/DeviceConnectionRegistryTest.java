@@ -64,11 +64,14 @@ class DeviceConnectionRegistryTest {
         // 旧会话的关闭事件不得把设备置为离线
         registry.detach(oldSession);
         assertTrue(registry.isOnline("dev-1"));
+        verify(publisher, org.mockito.Mockito.never())
+                .publishEvent(org.mockito.ArgumentMatchers.any(DeviceDisconnectedEvent.class));
 
         // 新会话关闭才真正下线
         registry.detach(newSession);
         assertFalse(registry.isOnline("dev-1"));
         assertEquals(0L, registry.currentGeneration("dev-1"));
+        verify(publisher).publishEvent(new DeviceDisconnectedEvent("dev-1"));
     }
 
     @Test

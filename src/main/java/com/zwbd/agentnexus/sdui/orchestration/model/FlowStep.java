@@ -18,14 +18,14 @@ import java.util.Map;
  *                 录音结束这类动作终端侧只做 {@code stop}，上传 / 合并 / 资源化藏在平台里，
  *                 配置只写"这次调用产出了什么"（业务模型 §5.4）
  * @param ui       仅 {@link #ACTION_UI_SHOW}：要显示哪个界面资源
- * @param bind     仅 {@link #ACTION_UI_SHOW}：界面字段名 → 引用（值在这里绑定，不在界面里写死）
+ * @param bind     仅 {@link #ACTION_UI_SHOW}：界面字段名 → 字面量或引用
  */
 public record FlowStep(DeviceRole target,
                        String action,
                        Map<String, ValueArgument> with,
                        Map<String, ValueReference> produces,
                        String ui,
-                       Map<String, ValueReference> bind) {
+                       Map<String, ValueArgument> bind) {
 
     /** 平台隐含的续接标记：{@code { "action": "platform.callback" }}。用户只读，不可编辑。 */
     public static final String ACTION_PLATFORM_CALLBACK = "platform.callback";
@@ -93,7 +93,7 @@ public record FlowStep(DeviceRole target,
                 ModelCollections.mutable(produces), ui, ModelCollections.mutable(bind));
     }
 
-    public FlowStep withUi(String newUi, Map<String, ValueReference> newBind) {
+    public FlowStep withUi(String newUi, Map<String, ValueArgument> newBind) {
         return new FlowStep(target, action, ModelCollections.mutable(with),
                 ModelCollections.mutable(produces), newUi,
                 newBind == null ? Map.of() : ModelCollections.mutable(newBind));

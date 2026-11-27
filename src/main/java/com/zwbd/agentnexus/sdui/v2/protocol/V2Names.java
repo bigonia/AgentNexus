@@ -1,15 +1,9 @@
 package com.zwbd.agentnexus.sdui.v2.protocol;
 
 /**
- * v2 控制面消息名称常量。
+ * LCD_085 v3 控制面消息名称常量。
  *
- * <p>取值固定为终端接入指南（lcd085.v2）与模拟脚本使用的字面量，平台不再自行命名。
- * 注意两处易混名称：</p>
- *
- * <pre>
- * platform.interaction         终端 → 平台的主动事件（无 id）
- * platform.interaction.report  本地响应序列中的一个动作，由平台配置 token
- * </pre>
+ * <p>取值固定为 lcd085.v3 Command Schema 与事件模型。历史类名保留为内部代码标识。</p>
  *
  * <p>{@code device.hello} / {@code device.schema.begin} / {@code device.schema.end} /
  * {@code device.ready} 都是**事件**（无 id）；{@code device.schema.get} 与
@@ -25,8 +19,13 @@ public final class V2Names {
     public static final String BUSINESS_TRIGGER = "business.trigger";
 
     // ── 平台交互 ──
-    public static final String PLATFORM_INTERACTION = "platform.interaction";
-    public static final String ACTION_PLATFORM_REPORT = "platform.interaction.report";
+    public static final String PLATFORM_INTERACTION = "business.interaction";
+    public static final String ACTION_PLATFORM_REPORT = "business.interaction";
+    public static final String AUDIO_CAPTURE_START = "audio.capture.start";
+    public static final String AUDIO_CAPTURE_STOP = "audio.capture.stop";
+    public static final String AUDIO_CAPTURE_TOGGLE = "audio.capture.toggle";
+    public static final String AUDIO_CAPTURE_STARTED = "audio.capture.started";
+    public static final String AUDIO_CAPTURE_STOPPED = "audio.capture.stopped";
 
     // ── 初始化与 Schema 协商（终端接入指南 §3）──
     public static final String DEVICE_HELLO = "device.hello";
@@ -37,15 +36,48 @@ public final class V2Names {
     public static final String DEVICE_READY = "device.ready";
 
     // ── 显示（终端接入指南 §6）──
+    public static final String DISPLAY_INFO_GET = "display.info.get";
+    public static final String DISPLAY_INFO_EVENT = "display.info";
+    public static final String DISPLAY_LUA_SELECT = "display.lua.select";
+    public static final String DISPLAY_LUA_DISABLE = "display.lua.disable";
+    public static final String DISPLAY_LUA_STATUS = "display.lua.status";
+    public static final String DISPLAY_LUA_RESULT = "display.lua.result";
+    public static final String DISPLAY_LUA_STATE = "display.lua.state";
+    public static final String DISPLAY_THEME_SET = "display.theme.set";
     public static final String DISPLAY_SECTION_SET = "display.section.set";
     public static final String DISPLAY_IMAGE_BEGIN = "display.image.begin";
+    public static final String DISPLAY_IMAGE_STATUS = "display.image.status";
+    public static final String DISPLAY_IMAGE_STATE = "display.image.state";
     public static final String DISPLAY_IMAGE_END = "display.image.end";
     public static final String DISPLAY_CANVAS_OPEN = "display.canvas.open";
     public static final String DISPLAY_CANVAS_CLOSE = "display.canvas.close";
 
     // ── 音频（终端接入指南 §7）──
-    public static final String AUDIO_START = "audio.start";
-    public static final String AUDIO_STOP = "audio.stop";
+    public static final String AUDIO_START = "audio.playback.start";
+    public static final String AUDIO_PLAYBACK_STATUS = "audio.playback.status";
+    public static final String AUDIO_PLAYBACK_STATE = "audio.playback.state";
+    public static final String AUDIO_STOP = "audio.playback.stop";
+
+    // ── SD resource library ──
+    public static final String STORAGE_STATUS_GET = "storage.status.get";
+    public static final String STORAGE_FORMAT = "storage.format";
+    public static final String STORAGE_FORMAT_RESULT_EVENT = "storage.format.result";
+    public static final String RESOURCE_INVENTORY_GET = "resource.inventory.get";
+    public static final String RESOURCE_TRANSFER_BEGIN = "resource.transfer.begin";
+    public static final String RESOURCE_TRANSFER_PROGRESS = "resource.transfer.progress";
+    public static final String RESOURCE_TRANSFER_COMMIT = "resource.transfer.commit";
+    public static final String RESOURCE_TRANSFER_ABORT = "resource.transfer.abort";
+    public static final String RESOURCE_REMOVE = "resource.remove";
+    public static final String DISPLAY_RESOURCE_SHOW = "display.resource.show";
+    public static final String DISPLAY_RESOURCE_STATUS = "display.resource.status";
+    public static final String AUDIO_RESOURCE_PLAY = "audio.resource.play";
+    public static final String AUDIO_RESOURCE_STOP = "audio.resource.stop";
+    public static final String AUDIO_RESOURCE_STATUS = "audio.resource.status";
+    public static final String STORAGE_STATUS_EVENT = "storage.status";
+    public static final String RESOURCE_INVENTORY_EVENT = "resource.inventory";
+    public static final String RESOURCE_TRANSFER_STATE_EVENT = "resource.transfer.state";
+    public static final String DISPLAY_RESOURCE_STATE_EVENT = "display.resource.state";
+    public static final String AUDIO_RESOURCE_STATE_EVENT = "audio.resource.state";
 
     // ── 系统命令（终端接入指南 §8）──
     public static final String SYSTEM_VOLUME_SET = "system.volume.set";

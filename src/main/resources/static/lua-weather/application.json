@@ -1,0 +1,109 @@
+{
+  "name": "宿迁天气",
+  "roles": [
+    "local"
+  ],
+  "home": "weather",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "city": {
+        "type": "string",
+        "maxLength": 6,
+        "minLength": 1
+      },
+      "temperature": {
+        "type": "integer",
+        "minimum": -50,
+        "maximum": 60
+      },
+      "condition": {
+        "type": "string",
+        "maxLength": 4,
+        "minLength": 1
+      },
+      "low": {
+        "type": "integer",
+        "minimum": -50,
+        "maximum": 60
+      },
+      "high": {
+        "type": "integer",
+        "minimum": -50,
+        "maximum": 60
+      },
+      "humidity": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "wind": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 99
+      },
+      "updated": {
+        "type": "string",
+        "maxLength": 5,
+        "minLength": 1
+      },
+      "is_day": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "city",
+      "temperature",
+      "condition",
+      "low",
+      "high",
+      "humidity",
+      "wind",
+      "updated",
+      "is_day"
+    ],
+    "additionalProperties": false
+  },
+  "views": {
+    "weather": {
+      "sectionType": "custom.weather",
+      "fields": {
+        "city": {
+          "ref": "input.city"
+        },
+        "temperature": {
+          "ref": "input.temperature"
+        },
+        "condition": {
+          "ref": "input.condition"
+        },
+        "low": {
+          "ref": "input.low"
+        },
+        "high": {
+          "ref": "input.high"
+        },
+        "humidity": {
+          "ref": "input.humidity"
+        },
+        "wind": {
+          "ref": "input.wind"
+        },
+        "updated": {
+          "ref": "input.updated"
+        },
+        "is_day": {
+          "ref": "input.is_day"
+        }
+      }
+    }
+  },
+  "handlers": {
+    "open": [
+      {
+        "action": "display.view",
+        "view": "weather"
+      }
+    ]
+  }
+}

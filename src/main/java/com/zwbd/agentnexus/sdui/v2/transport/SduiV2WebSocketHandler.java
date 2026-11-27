@@ -56,7 +56,7 @@ public class SduiV2WebSocketHandler extends TextWebSocketHandler {
         // 建档与在场标记：v2 没有心跳，连接建立就是首次接触。放在 attach 之后、等 hello 之前——
         // 设备行存在是管理面可见性与后续部署归属的前提，不该等到协商成功才做（协商失败的设备
         // 同样"来过"，运维需要看到它）。
-        presence.markConnected(deviceId, session.getId());
+        presence.markConnected(deviceId, session.getId(), remoteAddress(session));
         log.info("v2 设备连接已建立，等待 device.hello: device={}, session={}", deviceId, session.getId());
     }
 
@@ -99,7 +99,11 @@ public class SduiV2WebSocketHandler extends TextWebSocketHandler {
         log.info("v2 连接已关闭: device={}, session={}, status={}", deviceId, session.getId(), status.getCode());
         // 在场记录要回落，否则管理面会一直显示"在线"。序号在 registry 里已经判过一次接管，
         // 这里再按 sessionId 判一次是为了防止"新连接已接管、旧连接的 close 才姗姗来迟"这种顺序。
-        presence.markDisconnected(deviceId, session.getId());
+        String reason = status.getReason();
+        if (reason == null || reason.isBlank()) {
+            reason = "websocket_close_" + status.getCode();
+        }
+        presence.markDisconnected(deviceId, session.getId(), reason);
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
@@ -130,6 +134,11 @@ public class SduiV2WebSocketHandler extends TextWebSocketHandler {
             log.debug("解析连接参数失败: {}", e.getMessage());
             return Map.of();
         }
+    }
+
+    private static String remoteAddress(WebSocketSession session) {
+        return session.getRemoteAddress() == null || session.getRemoteAddress().getAddress() == null
+                ? null : session.getRemoteAddress().getAddress().getHostAddress();
     }
 
     private static String firstNonNull(Map<String, List<String>> params, String[] names) {

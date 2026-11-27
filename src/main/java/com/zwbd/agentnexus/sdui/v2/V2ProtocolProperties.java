@@ -18,8 +18,17 @@ public class V2ProtocolProperties {
     /** 平台请求的默认超时（毫秒）。按请求名可覆写。 */
     private long requestTimeoutMs = 10_000L;
 
+    /** 停止录音等待确认超时后的最大重试次数；0 表示关闭。 */
+    private int audioCaptureStopRetries = 2;
+
+    /** 设备清理业务状态的最长等待时间（毫秒）；reset 会同步停止多类运行中任务。 */
+    private long businessResetTimeoutMs = 30_000L;
+
     /** 二进制单帧 payload 上限（字节）。 */
     private int maxBinaryFrameBytes = 8_192;
+
+    /** LCD085 单条 WebSocket Text/Binary 消息上限（字节），包括 Binary 类型头。 */
+    private int maxMessageBytes = 9_216;
 
     /** 单设备控制消息出站队列上限（条）。 */
     private int maxControlQueue = 256;
@@ -42,8 +51,8 @@ public class V2ProtocolProperties {
     /** 平台侧音频接收超时（毫秒），超时后标记异常终止。 */
     private long audioReceiveTimeoutMs = 15_000L;
 
-    /** Canvas 待发帧队列深度。固定为 1 表示只保留最新帧。 */
-    private int canvasPendingFrameDepth = 1;
+    /** 单设备单次上行 PCM 接收上限；超限按 buffer_full 收敛并保留已收部分。 */
+    private long maxUplinkAudioBytes = 2L * 1024 * 1024;
 
     /**
      * 设备任务跑道的条数。
@@ -55,4 +64,18 @@ public class V2ProtocolProperties {
 
     /** 每条跑道的待执行队列深度。超限如实丢弃并记 WARN，不做无限缓存。 */
     private int deviceTaskQueueDepth = 64;
+
+    /** 单设备外部业务触发的最大排队数（不含当前执行中的一个）。 */
+    private int externalTriggerQueueDepth = 32;
+
+    /** 外部触发等待终端首个报告的时限（秒）。 */
+    private long externalTriggerContinuationTimeoutSeconds = 120L;
+
+    /** 外部触发等待终端上报超时后，继续接受迟到上报的宽限期（毫秒）。 */
+    private long externalTriggerLateReportGraceMs = 120_000L;
+
+    /** Binary payload 既受自身限制，也必须给消息总上限里的类型头留一个字节。 */
+    public int maxBinaryPayloadBytes() {
+        return Math.max(0, Math.min(maxBinaryFrameBytes, maxMessageBytes - 1));
+    }
 }

@@ -1,0 +1,21 @@
+{
+  "name": "复用灯光与画布作品",
+  "devices": { "local": "REPLACE_WITH_DEVICE_ID" },
+  "trigger": { "type": "external" },
+  "actions": [
+    {
+      "id": "light",
+      "type": "call",
+      "device": "local",
+      "action": "light.sequence",
+      "with": { "creationId": "REPLACE_LIGHT_CREATION_ID", "repeat": 3, "brightness": 60 }
+    },
+    {
+      "id": "canvas",
+      "type": "call",
+      "device": "local",
+      "action": "display.canvas",
+      "with": { "creationId": "REPLACE_CANVAS_CREATION_ID" }
+    }
+  ]
+}

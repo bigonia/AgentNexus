@@ -19,7 +19,7 @@ import java.util.Set;
  * 控件不会在配置里留下字段。</p>
  *
  * @param key   环节 key，业务内唯一；也是外部触发器值的引用名前缀（{@code @<key>.<值名>}）
- * @param entry 入口；{@code null} = **首个环节**，由平台在部署时激活（R21）
+ * @param entry 入口；草稿可为空，但校验时必须配置显式触发器
  * @param steps 有序步骤列表，数组顺序即执行顺序
  */
 public record Flow(String key, FlowEntry entry, List<FlowStep> steps) {
@@ -36,9 +36,9 @@ public record Flow(String key, FlowEntry entry, List<FlowStep> steps) {
         return new Flow(key, entry, steps);
     }
 
-    /** 首个环节：没有触发器，由平台在部署时激活。 */
-    public boolean isInitial() {
-        return entry == null;
+    /** 是否显式配置初始化触发器。 */
+    public boolean isInitialization() {
+        return entry != null && entry.isInitialization();
     }
 
     /** 纯平台环节：没有任何设备侧步骤，因此**可以完全没有界面**（R15）。 */

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 设备连接注册表：保证同一 {@code device_id} 同一时刻只有一个有效连接。
@@ -83,15 +84,19 @@ public class DeviceConnectionRegistry {
         if (deviceId == null) {
             return;
         }
-        boolean removed = connections.computeIfPresent(deviceId, (key, current) -> {
+        AtomicBoolean detachedCurrent = new AtomicBoolean(false);
+        connections.computeIfPresent(deviceId, (key, current) -> {
             if (current.sessionId().equals(session.getId())) {
                 log.info("设备连接已关闭并下线: device={}, generation={}", deviceId, current.getGeneration());
+                detachedCurrent.set(true);
                 return null;
             }
             log.debug("旧连接关闭，设备仍由新连接持有: device={}, closedSession={}", deviceId, session.getId());
             return current;
-        }) == null;
-        if (!removed) {
+        });
+        if (detachedCurrent.get()) {
+            eventPublisher.publishEvent(new DeviceDisconnectedEvent(deviceId));
+        } else {
             log.debug("连接关闭事件来自非当前连接: device={}", deviceId);
         }
     }
@@ -139,5 +144,10 @@ public class DeviceConnectionRegistry {
 
     public String deviceIdOfSession(String sessionId) {
         return sessionToDevice.get(sessionId);
+    }
+
+    public java.util.Set<String> onlineDeviceIds() {
+        return connections.entrySet().stream().filter(entry -> entry.getValue().isOpen())
+                .map(Map.Entry::getKey).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 }

@@ -6,15 +6,14 @@ import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolErrors;
 /**
  * 调色板索引矩阵解码与校验。
  *
- * <p>03_UI_MODEL.md §3 与 §4 定义全屏图片与 Matrix Canvas 都用"调色板 + 颜色索引矩阵"表示，
- * 调色板项为 RGB565。文档未规定索引矩阵的打包方式（缺口 G20），平台侧首期假设：</p>
+ * <p>终端接入指南 §6.2 定义 Image 与 Canvas 使用 RGB565 调色板和紧凑索引矩阵，行优先，
+ * 每字节内高位优先：</p>
  *
  * <pre>
  * 调色板   ：每项 2 字节，大端序 RGB565，顺序即索引 0..N-1
- * 索引矩阵 ：按 ceil(log2(paletteSize)) 位紧凑打包，行优先，字节内低位在前
+ * 索引矩阵 ：1/2/4 bits per pixel，行优先，字节内高位在前
  * </pre>
  *
- * <p>该假设风险较高，必须与终端实现对齐后才能用于真实设备。</p>
  */
 public final class PaletteImageCodec {
 
@@ -72,6 +71,27 @@ public final class PaletteImageCodec {
         return (int) (((long) pixelCount * bits + 7L) / 8L);
     }
 
+    /** 将行优先像素索引按终端契约的字节内高位优先格式打包。 */
+    public static byte[] pack(int[] indices, int paletteSize) {
+        if (indices == null) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "index matrix is null");
+        }
+        int bits = indexBits(paletteSize);
+        byte[] packed = new byte[expectedIndexBytes(indices.length, paletteSize)];
+        int mask = (1 << bits) - 1;
+        for (int pixel = 0; pixel < indices.length; pixel++) {
+            int value = indices[pixel];
+            if (value < 0 || value >= paletteSize || value > mask) {
+                throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                        "pixel " + pixel + " index " + value + " out of palette range " + paletteSize);
+            }
+            int bitOffset = (pixel * bits) & 0x7;
+            int shift = 8 - bits - bitOffset;
+            packed[(pixel * bits) >>> 3] |= (byte) (value << shift);
+        }
+        return packed;
+    }
+
     /** 校验索引矩阵长度，并检查每个索引是否落在调色板范围内。 */
     public static void validateIndexMatrix(byte[] packed, int pixelCount, int paletteSize) {
         int expected = expectedIndexBytes(pixelCount, paletteSize);
@@ -87,21 +107,15 @@ public final class PaletteImageCodec {
     public static int[] unpack(byte[] packed, int pixelCount, int paletteSize) {
         int bits = indexBits(paletteSize);
         int[] indices = new int[pixelCount];
-        long bitPosition = 0L;
         for (int pixel = 0; pixel < pixelCount; pixel++) {
-            int value = 0;
-            for (int offset = 0; offset < bits; offset++) {
-                long position = bitPosition + offset;
-                int byteIndex = (int) (position >>> 3);
-                int bitInByte = (int) (position & 0x7);
-                if (byteIndex >= packed.length) {
-                    throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
-                            "index matrix truncated at pixel " + pixel);
-                }
-                int bit = (packed[byteIndex] >>> bitInByte) & 0x1;
-                value |= bit << offset;
+            int bitPosition = pixel * bits;
+            int byteIndex = bitPosition >>> 3;
+            if (byteIndex >= packed.length) {
+                throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                        "index matrix truncated at pixel " + pixel);
             }
-            bitPosition += bits;
+            int shift = 8 - bits - (bitPosition & 0x7);
+            int value = ((packed[byteIndex] & 0xFF) >>> shift) & ((1 << bits) - 1);
             if (value >= paletteSize) {
                 throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
                         "pixel " + pixel + " index " + value + " out of palette range " + paletteSize);

@@ -58,7 +58,13 @@ public class SchemaNegotiationEventSink implements V2Contexts.EventSink {
             case V2Names.DEVICE_HELLO -> onHello(context);
             case V2Names.DEVICE_SCHEMA_BEGIN -> onBegin(context);
             case V2Names.DEVICE_SCHEMA_END -> onEnd(context);
-            case V2Names.DEVICE_READY -> bootstrap.onDeviceReady(context.deviceId());
+            case V2Names.DEVICE_READY -> {
+                if ("lcd085.v3".equals(text(context.body(), "protocol_version"))) {
+                    bootstrap.onDeviceReady(context.deviceId());
+                } else {
+                    capabilities.markFailed(context.deviceId(), "device.ready 协议版本不是 lcd085.v3");
+                }
+            }
             default -> log.debug("忽略未知协商事件: {}", context.name());
         }
     }
@@ -66,9 +72,13 @@ public class SchemaNegotiationEventSink implements V2Contexts.EventSink {
     private void onHello(V2Contexts.EventContext context) {
         String deviceId = context.deviceId();
         JsonNode body = context.body();
-        String protocolVersion = text(body, "protocol_version", "protocolVersion");
-        String commandHash = text(body, "command_schema_hash", "commandSchemaHash");
-        String uiHash = text(body, "ui_schema_hash", "uiSchemaHash");
+        String protocolVersion = text(body, "protocol_version");
+        if (!"lcd085.v3".equals(protocolVersion)) {
+            capabilities.markFailed(deviceId, "device.hello 协议版本不是 lcd085.v3");
+            return;
+        }
+        String commandHash = text(body, "command_schema_hash");
+        String uiHash = text(body, "ui_schema_hash");
         if (commandHash == null || uiHash == null) {
             capabilities.markFailed(deviceId, "device.hello 缺少 command_schema_hash 或 ui_schema_hash");
             return;

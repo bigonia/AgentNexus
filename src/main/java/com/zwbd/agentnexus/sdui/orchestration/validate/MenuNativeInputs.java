@@ -1,6 +1,6 @@
 package com.zwbd.agentnexus.sdui.orchestration.validate;
 
-import com.zwbd.agentnexus.sdui.v2.capability.CapabilitySchemaV2;
+import com.zwbd.agentnexus.sdui.capability.contract.DeviceCapabilities;
 
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -54,7 +54,7 @@ public final class MenuNativeInputs {
      *
      * @param ui 设备声明的 UI 能力；为 {@code null} 或没有声明 {@code menu_native_input} 时退回终端约定
      */
-    public static Set<String> keysOf(CapabilitySchemaV2.UiSpec ui) {
+    public static Set<String> keysOf(DeviceCapabilities.Ui ui) {
         if (ui == null || ui.menuNativeInput() == null || ui.menuNativeInput().isEmpty()) {
             return CONTRACT_KEYS;
         }

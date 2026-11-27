@@ -50,7 +50,7 @@ public final class ProtocolErrors {
     public static final String FRAME_TOO_LARGE = "frame_too_large";
 
     /** 音频互斥：正在录音时请求播放，或正在播放时请求录音。 */
-    public static final String AUDIO_BUSY = "audio_busy";
+    public static final String AUDIO_BUSY = "busy";
 
     /** 没有活动的音频或显示生命周期。 */
     public static final String NO_ACTIVE_STREAM = "no_active_stream";
@@ -66,4 +66,18 @@ public final class ProtocolErrors {
 
     /** 设备主动上报的异常结束原因：播放等待新数据超时。 */
     public static final String REASON_PLAYBACK_TIMEOUT = "playback_timeout";
+
+    // SD resource protocol errors from the negotiated terminal command schema.
+    public static final String INVALID_REQUEST = "invalid_request";
+    public static final String BUSY = "busy";
+    public static final String STORAGE_UNAVAILABLE = "storage_unavailable";
+    public static final String STORAGE_IO_FAILED = "storage_io_failed";
+    public static final String NOT_FOUND = "not_found";
+    public static final String HASH_MISMATCH = "hash_mismatch";
+    public static final String INVALID_RESOURCE = "invalid_resource";
+    public static final String GENERATION_CHANGED = "generation_changed";
+    public static final String RESOURCE_IN_USE = "resource_in_use";
+    public static final String DISPLAY_FAILED = "display_failed";
+    public static final String PLAYBACK_FAILED = "playback_failed";
+    public static final String CANCELLED = "cancelled";
 }

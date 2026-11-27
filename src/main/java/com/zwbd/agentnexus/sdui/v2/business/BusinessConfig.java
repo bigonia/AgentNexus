@@ -8,9 +8,8 @@ import java.util.Map;
 /**
  * 设备的完整业务配置（规则组列表）。
  *
- * <p>终端接入指南 §5.1：规则**只能通过 {@code business.scenes.replace} 全量替换**，终端不提供读取、
- * patch、单组删除或独立激活命令。平台必须保存完整目标列表 —— 删除某组时在下一次全量列表中省略它，
- * 清空全部规则时发送 {@code {"scenes":[]}}。因此这里的 body 是完整快照而非增量。</p>
+ * <p>部署配置保存在平台，由平台合成为整机规则投影。终端不提供读取或 patch；通过
+ * {@code business.scenes.replace} 原子替换完整规则投影。</p>
  *
  * <p><b>{@code configVersion} 不进入 wire。</b>终端不回显版本号，也没有版本仲裁能力；它只是平台侧的
  * 本地漂移检测与日志关联抓手。把它塞进 body 会让终端按未声明字段处理，徒增 {@code invalid_config}
@@ -166,7 +165,7 @@ public record BusinessConfig(String deviceId, long configVersion, List<BusinessS
     }
 
     /**
-     * {@code business.scenes.replace} 的 body。不含 {@code deviceId}，也不含 {@code configVersion}。
+     * 无实例身份的场景 body。不含 {@code deviceId}，也不含 {@code configVersion}。
      *
      * <p>终端需要"校验并暂存新配置 → 暂停分发 → 等待当前序列结束 → 原子替换"（01§6.2），
      * 因此 body 是完整快照而非增量。</p>

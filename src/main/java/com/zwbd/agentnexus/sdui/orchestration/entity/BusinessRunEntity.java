@@ -1,5 +1,6 @@
 package com.zwbd.agentnexus.sdui.orchestration.entity;
 
+import com.zwbd.agentnexus.sdui.orchestration.run.StepSummary;
 import com.zwbd.agentnexus.common.web.JsonMapConverter;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
@@ -51,9 +52,6 @@ public class BusinessRunEntity {
     @Column(name = "deployment_id", length = 64)
     private String deploymentId;
 
-    @Column(nullable = false)
-    private Integer businessVersion;
-
     /** 触发所属的那台设备（{@code local} 槽位绑定的真机）。 */
     @Column(name = "device_id", nullable = false, length = 64)
     private String deviceId;
@@ -64,7 +62,7 @@ public class BusinessRunEntity {
 
     /**
      * 触发来源描述：设备交互点（{@code button.pwr.long_press}）、外部方法名（{@code say}）、
-     * 或首个环节的隐含触发（{@code implicit@deploy}）。
+     * 或显式初始化触发（{@code initialization}）。
      */
     @Column(name = "trigger_source", length = 128)
     private String triggerSource;
@@ -81,6 +79,20 @@ public class BusinessRunEntity {
     @Column(name = "stopped_at_index")
     private Integer stoppedAtIndex;
 
+    /** Platform-step position and age of a suspended recording continuation, null outside suspension. */
+    @Column(name = "continuation_position")
+    private Integer continuationPosition;
+
+    @Column(name = "continuation_created_at_ms")
+    private Long continuationCreatedAtMillis;
+
+    @Column(name = "continuation_kind", length = 32)
+    private String continuationKind;
+
+    @Convert(converter = JsonMapConverter.class)
+    @Column(name = "continuation_values", columnDefinition = "text")
+    private Map<String, Object> continuationValues = new LinkedHashMap<>();
+
     @Column(name = "stopped_at_action", length = 128)
     private String stoppedAtAction;
 
@@ -88,9 +100,9 @@ public class BusinessRunEntity {
     private String error;
 
     /** 步骤摘要：{@code [{index, action, target, status, detail}]}，只为回答"停在哪一步"。 */
-    @Convert(converter = JsonMapConverter.class)
+    @Convert(converter = StepSummariesJsonConverter.class)
     @Column(nullable = false, columnDefinition = "text")
-    private Map<String, Object> stepSummaries = new LinkedHashMap<>();
+    private Map<String, StepSummary> stepSummaries = new LinkedHashMap<>();
 
     @CreationTimestamp
     private LocalDateTime startedAt;

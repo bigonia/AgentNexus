@@ -14,8 +14,8 @@ import java.util.Set;
  * 终端 Schema → 平台能力目录的投影。
  *
  * <p>能力目录的**唯一事实是终端上报的两份 Schema**（[业务构建] R2）：平台目录只能是它的投影，
- * 不能反向要求终端。本类承担那次投影，让 {@code sdui/workflow}、{@code sdui/ui}、
- * 调试域等既有消费者继续读 {@link CapabilitySchemaV2}，而不必各自解析终端原始 JSON。</p>
+ * 不能反向要求终端。本类承担那次投影，让编排、运行时与调试域统一读取
+ * {@link CapabilitySchemaV2}，而不必各自解析终端原始 JSON。</p>
  *
  * <p>投影中的"常量"来自终端接入指南，不是平台假设：屏幕恒为 128×128 且无触摸（§6）、
  * 音频恒为 {@code pcm_s16le / 22050 / mono}（§7）。{@code board} 不在终端 Schema 里，
@@ -29,6 +29,7 @@ final class TerminalSchemaProjection {
     private static final int SCREEN_WIDTH = 128;
     private static final int SCREEN_HEIGHT = 128;
     private static final int AUDIO_SAMPLE_RATE = 22050;
+    private static final int MAX_EXPANDED_TRIGGERS = 256;
 
     private TerminalSchemaProjection() {}
 
@@ -36,25 +37,102 @@ final class TerminalSchemaProjection {
         if (commandSchema == null || !commandSchema.isObject()) {
             return null;
         }
+        if (!"lcd085.v3".equals(text(commandSchema, "protocol_version"))
+                || !commandSchema.path("commands").isArray()
+                || !commandSchema.path("triggers").isArray()
+                || !commandSchema.path("binding").isObject()
+                || !commandSchema.path("events").isArray()) {
+            return null;
+        }
         return new CapabilitySchemaV2(
                 text(commandSchema, "protocol_version"),
-                text(commandSchema, "schema_version"),
+                firstText(commandSchema, "command_schema_version", uiSchema, "ui_schema_version"),
                 board,
                 triggersOf(commandSchema),
                 actionsOf(commandSchema),
-                surfaceOf(commandSchema, uiSchema));
+                surfaceOf(commandSchema, uiSchema), eventsOf(commandSchema));
     }
 
     private static List<CapabilitySchemaV2.TriggerSpec> triggersOf(JsonNode commandSchema) {
-        List<CapabilitySchemaV2.TriggerSpec> result = new ArrayList<>();
+        Set<String> ids = new LinkedHashSet<>();
         for (JsonNode trigger : array(commandSchema, "triggers")) {
-            if (!trigger.isTextual()) {
-                continue;
+            String declaration = declaredName(trigger);
+            if (declaration != null) {
+                for (String expanded : expandTriggerPattern(declaration)) {
+                    String id = normalizeTriggerId(expanded);
+                    if (!id.isBlank()) ids.add(id);
+                }
             }
-            String id = normalizeTriggerId(trigger.asText());
-            result.add(new CapabilitySchemaV2.TriggerSpec(id, sourceOf(id), true, maxResponsesOf(id)));
         }
-        return result;
+        return ids.stream()
+                .map(id -> new CapabilitySchemaV2.TriggerSpec(id, sourceOf(id), true, maxResponsesOf(id)))
+                .toList();
+    }
+
+    /** Expands the terminal's compact brace alternatives, e.g. {@code button.{pwr|plus}.{down|up}}. */
+    private static List<String> expandTriggerPattern(String pattern) {
+        if (pattern == null || pattern.isBlank()) {
+            return List.of();
+        }
+        Set<String> expanded = new LinkedHashSet<>();
+        for (String alternative : splitAlternatives(pattern)) {
+            expandBraces(alternative, expanded, 0);
+        }
+        return List.copyOf(expanded);
+    }
+
+    private static void expandBraces(String pattern, Set<String> output, int depth) {
+        if (output.size() >= MAX_EXPANDED_TRIGGERS || depth > 8) {
+            return;
+        }
+        int open = pattern.indexOf('{');
+        if (open < 0) {
+            if (pattern.indexOf('}') < 0 && !pattern.isBlank()) {
+                output.add(pattern.trim());
+            }
+            return;
+        }
+        int close = pattern.indexOf('}', open + 1);
+        if (close < 0) {
+            return;
+        }
+        String prefix = pattern.substring(0, open);
+        String suffix = pattern.substring(close + 1);
+        List<String> choices = splitAlternatives(pattern.substring(open + 1, close));
+        if (choices.size() < 2) {
+            return;
+        }
+        for (String choice : choices) {
+            expandBraces(prefix + choice + suffix, output, depth + 1);
+            if (output.size() >= MAX_EXPANDED_TRIGGERS) {
+                return;
+            }
+        }
+    }
+
+    private static List<String> splitAlternatives(String expression) {
+        List<String> parts = new ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < expression.length(); i++) {
+            char current = expression.charAt(i);
+            if (current == '{') {
+                depth++;
+            } else if (current == '}') {
+                depth--;
+                if (depth < 0) {
+                    return List.of();
+                }
+            } else if (current == '|' && depth == 0) {
+                parts.add(expression.substring(start, i).trim());
+                start = i + 1;
+            }
+        }
+        if (depth != 0) {
+            return List.of();
+        }
+        parts.add(expression.substring(start).trim());
+        return parts.stream().filter(part -> !part.isEmpty()).toList();
     }
 
     /**
@@ -91,20 +169,48 @@ final class TerminalSchemaProjection {
     }
 
     private static List<CapabilitySchemaV2.ActionSpec> actionsOf(JsonNode commandSchema) {
-        List<CapabilitySchemaV2.ActionSpec> result = new ArrayList<>();
-        // responses：终端本地响应序列里可执行的动作 → usableIn=binding
-        for (JsonNode name : array(commandSchema, "responses")) {
-            if (name.isTextual()) {
-                result.add(new CapabilitySchemaV2.ActionSpec(name.asText(), List.of(), List.of("binding")));
+        List<CapabilitySchemaV2.ActionSpec> commands = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (JsonNode command : array(commandSchema, "commands")) {
+            String name = declaredName(command);
+            if (name == null || !seen.add(name) || !command.path("invocable_from").isArray()) {
+                throw new IllegalArgumentException("invalid v3 command declaration: " + name);
+            }
+            List<String> sources = new ArrayList<>();
+            command.path("invocable_from").forEach(source -> {
+                String value = source.asText();
+                if (!"request".equals(value) && !"binding".equals(value)) {
+                    throw new IllegalArgumentException("invalid invocable_from: " + value);
+                }
+                if (!sources.contains(value)) sources.add(value);
+            });
+            if (!sources.contains("request")) {
+                throw new IllegalArgumentException("v3 command must be requestable: " + name);
+            }
+            commands.add(new CapabilitySchemaV2.ActionSpec(name, List.of(), List.copyOf(sources)));
+        }
+        return List.copyOf(commands);
+    }
+
+    private static List<String> eventsOf(JsonNode commandSchema) {
+        List<String> events = new ArrayList<>();
+        for (String field : List.of("events", "sd_events")) {
+            for (JsonNode event : array(commandSchema, field)) {
+                String name = declaredName(event);
+                if (name != null && !events.contains(name)) events.add(name);
             }
         }
-        // requests：平台可下发的请求 → usableIn=request
-        for (JsonNode name : array(commandSchema, "requests")) {
-            if (name.isTextual()) {
-                result.add(new CapabilitySchemaV2.ActionSpec(name.asText(), List.of(), List.of("request")));
-            }
+        return List.copyOf(events);
+    }
+
+    private static String declaredName(JsonNode value) {
+        if (value == null) {
+            return null;
         }
-        return result;
+        if (value.isTextual()) {
+            return value.asText();
+        }
+        return value.isObject() ? text(value, "name") : null;
     }
 
     private static CapabilitySchemaV2.Surface surfaceOf(JsonNode commandSchema, JsonNode uiSchema) {
@@ -113,10 +219,10 @@ final class TerminalSchemaProjection {
         return new CapabilitySchemaV2.Surface(
                 new CapabilitySchemaV2.ScreenSpec(SCREEN_WIDTH, SCREEN_HEIGHT, false),
                 uiOf(uiSchema),
-                new CapabilitySchemaV2.ImageSpec(maxFrameBytes(commandSurface, uiSurface),
-                        maxPaletteColors(commandSurface)),
+                new CapabilitySchemaV2.ImageSpec(uiSchema == null ? null : integer(uiSchema.get("encoded_image"), "max_file_bytes")),
                 new CapabilitySchemaV2.CanvasSpec(resolutions(commandSurface, uiSurface),
-                        intList(commandSurface, "bits_per_index"), null),
+                        firstNonEmpty(intList(commandSurface, "bits_per_index"),
+                                intList(uiSurface, "bits_per_index")), null),
                 new CapabilitySchemaV2.AudioSpec(List.of("pcm_s16le"), AUDIO_SAMPLE_RATE, null));
     }
 
@@ -126,9 +232,15 @@ final class TerminalSchemaProjection {
         }
         Set<String> sectionTypes = new LinkedHashSet<>();
         for (JsonNode template : array(uiSchema, "templates")) {
-            if (template.isTextual()) {
-                sectionTypes.add(template.asText());
+            String type = templateType(template);
+            if (type != null) {
+                sectionTypes.add(type);
             }
+        }
+        // Keep failed declarations visible for editing; runtime status controls actual invocation.
+        for (JsonNode section : array(uiSchema, "custom_sections")) {
+            String type = templateType(section);
+            if (type != null && type.startsWith("custom.")) sectionTypes.add(type);
         }
         Set<String> viewModes = new LinkedHashSet<>();
         JsonNode primaryView = uiSchema.get("primary_view");
@@ -151,32 +263,32 @@ final class TerminalSchemaProjection {
      * （现象是部署失败，终端只回一个笼统的 {@code ui_rule_conflict}）。</p>
      */
     private static Map<String, String> menuNativeInputOf(JsonNode uiSchema) {
-        JsonNode declared = uiSchema.get("menu_native_input");
-        if (declared == null || !declared.isObject()) {
-            return Map.of();
-        }
         Map<String, String> result = new LinkedHashMap<>();
-        declared.fields().forEachRemaining(field -> {
-            if (field.getValue().isTextual()) {
-                result.put(field.getKey(), field.getValue().asText());
+        for (JsonNode template : array(uiSchema, "templates")) {
+            if (!"menu_section".equals(templateType(template))) {
+                continue;
             }
-        });
+            JsonNode declared = template.get("native_input");
+            if (declared != null && declared.isObject()) {
+                declared.fields().forEachRemaining(field -> {
+                    if (field.getValue().isTextual()) {
+                        result.put(field.getKey(), field.getValue().asText());
+                    }
+                });
+            }
+        }
         return result;
     }
 
-    private static Integer maxFrameBytes(JsonNode commandSurface, JsonNode uiSurface) {
-        Integer value = integer(commandSurface, "max_frame_bytes");
-        return value != null ? value : integer(uiSurface, "max_frame_bytes");
+    private static String templateType(JsonNode template) {
+        if (template != null && template.isTextual()) {
+            return template.asText();
+        }
+        return template != null && template.isObject() ? text(template, "type") : null;
     }
 
-    private static Integer maxPaletteColors(JsonNode surface) {
-        int max = 0;
-        for (JsonNode size : array(surface, "palette_sizes")) {
-            if (size.isInt()) {
-                max = Math.max(max, size.asInt());
-            }
-        }
-        return max > 0 ? max : null;
+    private static List<Integer> firstNonEmpty(List<Integer> first, List<Integer> second) {
+        return first.isEmpty() ? second : first;
     }
 
     private static List<String> resolutions(JsonNode commandSurface, JsonNode uiSurface) {
@@ -210,8 +322,16 @@ final class TerminalSchemaProjection {
     }
 
     private static String text(JsonNode node, String field) {
+        if (node == null) {
+            return null;
+        }
         JsonNode value = node.get(field);
         return value == null || value.isNull() ? null : value.asText();
+    }
+
+    private static String firstText(JsonNode primary, String primaryField, JsonNode fallback, String fallbackField) {
+        String value = text(primary, primaryField);
+        return value == null ? text(fallback, fallbackField) : value;
     }
 
     private static Integer integer(JsonNode node, String field) {

@@ -194,14 +194,6 @@
             <div id="syncInfo" class="muted">未加载</div>
         </div>
         <div class="panel">
-            <h2>实时流</h2>
-            <div class="toolbar" style="margin-bottom:8px">
-                <button id="connectStreams" class="secondary">连接</button>
-                <button id="disconnectStreams" class="secondary">断开</button>
-            </div>
-            <div id="streamState" class="muted">未连接</div>
-        </div>
-        <div class="panel">
             <h2>说明</h2>
             <div class="muted">
                 调试请求与工作流走同一条出站路径与同一套状态机，差别只在"谁决定动作"。
@@ -215,7 +207,8 @@
             <button class="tab active" data-tab="caps">能力</button>
             <button class="tab" data-tab="request">请求下发</button>
             <button class="tab" data-tab="view">主视图</button>
-            <button class="tab" data-tab="stream">实时流</button>
+            <button class="tab" data-tab="audio">音频测试</button>
+            <button class="tab" data-tab="diagnostics">连接诊断</button>
         </div>
 
         <div data-panel="caps">
@@ -295,21 +288,21 @@
                     <div class="kv" style="margin-bottom:12px">
                         <div class="field" style="margin:0"><label for="viewWidth">width</label><input id="viewWidth" type="number" min="1" value="32"></div>
                         <div class="field" style="margin:0"><label for="viewHeight">height</label><input id="viewHeight" type="number" min="1" value="32"></div>
-                        <div class="field" style="margin:0"><label for="viewPaletteSize">paletteSize</label><input id="viewPaletteSize" type="number" min="1" value="16"></div>
-                        <div class="field" style="margin:0" id="viewExpectedBytesField"><label for="viewExpectedBytes">expectedBytes</label><input id="viewExpectedBytes" type="number" min="1" value="1024"></div>
-                        <div class="field" style="margin:0" id="viewMaxFpsField"><label for="viewMaxFps">maxFps</label><input id="viewMaxFps" type="number" min="1" value="10"></div>
+                        <div class="field" style="margin:0" id="viewMaxFpsField"><label for="viewMaxFps">Canvas maxFps（平台节流）</label><input id="viewMaxFps" type="number" min="1" value="10"></div>
                     </div>
                     <div class="field">
-                        <label for="viewPalette">paletteRgb565（逗号分隔的整数，如 65535,0,2047）</label>
+                        <label for="viewPalette">palette（RGB565 逗号分隔整数，如 65535,0,2047；数量为 2/4/16）</label>
                         <input id="viewPalette" placeholder="65535,0,2047">
                     </div>
                     <div class="field">
-                        <label for="viewPayload">payloadBase64（索引矩阵；留空则只开会话，不推帧）</label>
-                        <textarea id="viewPayload" rows="4" placeholder="留空表示只下发 begin / open"></textarea>
+                        <label for="viewFrameFile">Packed index frame（.bin 原始字节；Image/Canvas 帧使用终端协议格式）</label>
+                        <input id="viewFrameFile" type="file" accept=".bin,application/octet-stream">
                     </div>
                 </div>
                 <div class="toolbar">
-                    <button id="sendView" class="primary">下发主视图</button>
+                    <button id="sendView" class="primary">开始 / 切换视图</button>
+                    <button id="sendViewFrame" class="secondary">发送二进制帧</button>
+                    <button id="completeView" class="secondary">结束图片 / 关闭 Canvas</button>
                 </div>
             </div>
             <div class="panel">
@@ -326,20 +319,45 @@
             </div>
         </div>
 
-        <div data-panel="stream" class="hidden">
+        <div data-panel="audio" class="hidden">
             <div class="panel">
-                <h2>请求结果流 requests/stream</h2>
-                <div class="toolbar" style="margin-bottom:10px">
-                    <button id="clearRequestLog" class="secondary">清空</button>
+                <h2>音频播放测试</h2>
+                <div class="muted" style="margin-bottom:12px">仅用于终端能力联调：文本由平台本地 TTS 合成后下发；提示音是简单的测试音调，不关联任何业务场景。</div>
+                <div class="field">
+                    <label for="audioText">TTS 测试文本</label>
+                    <textarea id="audioText" rows="3" maxlength="500" placeholder="输入要播放的测试文本">你好，这是一条终端音频播放测试。</textarea>
+                    <div class="toolbar" style="justify-content:space-between">
+                        <span class="muted">最多 500 个字符；按 Ctrl/⌘ + Enter 播放</span>
+                        <span id="audioTextCount" class="muted">0 / 500</span>
+                    </div>
                 </div>
-                <div class="log" id="requestLog"><div class="muted">未连接</div></div>
+                <div class="toolbar" style="margin-bottom:12px">
+                    <button id="playTts" class="primary">合成并播放</button>
+                    <button class="secondary tone-test" data-tone="short">短提示音</button>
+                    <button class="secondary tone-test" data-tone="double">双提示音</button>
+                    <button class="secondary tone-test" data-tone="low">低音提示</button>
+                </div>
+                <div id="audioTestStatus" class="muted" style="margin-bottom:10px">选择在线设备后可开始测试。</div>
+                <pre id="audioTestResult">尚未播放</pre>
+            </div>
+        </div>
+
+        <div data-panel="diagnostics" class="hidden">
+            <div class="panel">
+                <h2>本设备传输诊断</h2>
+                <div class="muted">拒绝与丢帧计数按当前连接统计；断开后清零。全局累计仍记录在平台进程内。</div>
+                <div class="toolbar" style="margin-bottom:10px">
+                    <button id="refreshDiagnostics" class="secondary">读取计数</button>
+                </div>
+                <pre id="transportDiagnostics">尚未读取</pre>
             </div>
             <div class="panel">
-                <h2>终端事件流 events/stream</h2>
-                <div class="toolbar" style="margin-bottom:10px">
-                    <button id="clearEventLog" class="secondary">清空</button>
+                <h2>本设备音频会话</h2>
+                <div class="muted">仅统计当前连接：显示音频流方向、状态、收发字节及终止原因；断线或新连接接管后清零。</div>
+                <div class="toolbar" style="margin:10px 0">
+                    <button id="refreshAudioDiagnostics" class="secondary">读取音频状态</button>
                 </div>
-                <div class="log" id="eventLog"><div class="muted">未连接</div></div>
+                <pre id="audioDiagnostics">尚未读取</pre>
             </div>
         </div>
     </section>
@@ -351,8 +369,7 @@ const state = {
     actions: [],
     triggers: [],
     requestable: [],
-    selected: null,
-    streams: {requests: null, events: null}
+    selected: null
 };
 
 const $ = id => document.getElementById(id);
@@ -531,15 +548,10 @@ async function loadRequests() {
     try {
         const data = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/requests`);
         state.requestable = (data && data.requests) || [];
-        const bindingOnly = (data && data.bindingOnly) || [];
         $('requestPicks').innerHTML = state.requestable.length
             ? state.requestable.map(a =>
-                `<button class="pick" data-name="${escapeHtml(a.name)}"><code>${escapeHtml(a.name)}</code></button>`).join('')
-            : '<div class="muted">该设备当前没有可下达的动作（Schema 未声明 usableIn=request）。</div>';
-        if (bindingOnly.length) {
-            $('requestPicks').innerHTML += '<div class="muted" style="margin-top:10px">仅本地响应（平台发不出请求）：<br>' +
-                bindingOnly.map(a => `<span class="tag bind">${escapeHtml(a.name)}</span>`).join(' ') + '</div>';
-        }
+                `<button class="pick" data-name="${escapeHtml(a.name)}"><code>${escapeHtml(a.label)}</code></button>`).join('')
+            : '<div class="muted">该设备当前没有可用调试操作。</div>';
         document.querySelectorAll('.pick').forEach(btn => btn.addEventListener('click', () => selectRequest(btn.dataset.name)));
     } catch (e) {
         $('requestPicks').innerHTML = `<div class="muted">${escapeHtml(e.message)}</div>`;
@@ -575,7 +587,7 @@ function renderParamForm() {
             control = `<select id="${id}" data-param="${escapeHtml(p.name)}" data-type="boolean">` +
                 '<option value=""></option><option value="true">true</option><option value="false">false</option></select>';
         } else {
-            const attrs = p.type === 'int' ? 'type="number"' : '';
+            const attrs = ['int', 'integer'].includes(p.type) ? 'type="number"' : '';
             const min = p.min != null ? ` min="${escapeHtml(p.min)}"` : '';
             const max = p.max != null ? ` max="${escapeHtml(p.max)}"` : '';
             control = `<input id="${id}" data-param="${escapeHtml(p.name)}" data-type="${escapeHtml(p.type)}" ${attrs}${min}${max} ${p.required ? 'required' : ''}>`;
@@ -590,7 +602,7 @@ function collectParams() {
         const raw = el.value;
         if (raw === '') return;
         const name = el.dataset.param;
-        if (el.dataset.type === 'int') {
+        if (['int', 'integer'].includes(el.dataset.type)) {
             params[name] = Number.parseInt(raw, 10);
         } else if (el.dataset.type === 'boolean') {
             params[name] = raw === 'true';
@@ -603,6 +615,7 @@ function collectParams() {
 
 async function sendRequest() {
     if (!state.selected) return;
+    if (state.selected.dangerous && !confirm(`确认执行 ${state.selected.label}？`)) return;
     try {
         const result = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/request`, {
             method: 'POST',
@@ -628,6 +641,71 @@ async function loadHistory() {
     }
 }
 
+async function loadTransportDiagnostics() {
+    if (!deviceId()) return;
+    try {
+        const data = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/transport/diagnostics`);
+        $('transportDiagnostics').textContent = JSON.stringify(data, null, 2);
+    } catch (e) {
+        $('transportDiagnostics').textContent = JSON.stringify({error: e.message}, null, 2);
+    }
+}
+
+async function loadAudioDiagnostics() {
+    if (!deviceId()) return;
+    try {
+        const data = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/audio/state`);
+        $('audioDiagnostics').textContent = JSON.stringify(data, null, 2);
+    } catch (e) {
+        $('audioDiagnostics').textContent = JSON.stringify({error: e.message}, null, 2);
+    }
+}
+
+async function playTts() {
+    if (!deviceId()) return;
+    const button = $('playTts');
+    setAudioBusy(true, '正在合成语音并向终端发送…');
+    try {
+        const result = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/audio/tts`, {
+            method: 'POST', body: JSON.stringify({text: $('audioText').value})
+        });
+        $('audioTestResult').textContent = JSON.stringify(result, null, 2);
+        $('audioTestStatus').textContent = result.ok ? 'TTS 合成并下发完成。' : (result.error || '播放失败。');
+    } catch (e) {
+        $('audioTestResult').textContent = JSON.stringify({error: e.message}, null, 2);
+        $('audioTestStatus').textContent = '请求失败：' + e.message;
+    } finally {
+        setAudioBusy(false);
+        await loadAudioDiagnostics();
+    }
+}
+
+async function playTone(name) {
+    if (!deviceId()) return;
+    setAudioBusy(true, '正在生成并播放提示音…');
+    try {
+        const result = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/audio/tone/${name}`, {method: 'POST'});
+        $('audioTestResult').textContent = JSON.stringify(result, null, 2);
+        $('audioTestStatus').textContent = result.ok ? '提示音下发完成。' : (result.error || '播放失败。');
+    } catch (e) {
+        $('audioTestResult').textContent = JSON.stringify({error: e.message}, null, 2);
+        $('audioTestStatus').textContent = '请求失败：' + e.message;
+    } finally {
+        setAudioBusy(false);
+        await loadAudioDiagnostics();
+    }
+}
+
+function setAudioBusy(busy, status) {
+    $('playTts').disabled = busy || !deviceId();
+    document.querySelectorAll('.tone-test').forEach(button => button.disabled = busy || !deviceId());
+    if (status) $('audioTestStatus').textContent = status;
+}
+
+function updateAudioTextCount() {
+    $('audioTextCount').textContent = `${$('audioText').value.length} / 500`;
+}
+
 function formatJournal(entry) {
     const status = entry.ok ? 'ok' : 'fail';
     const error = entry.error ? ` ${entry.error}` : '';
@@ -641,7 +719,6 @@ function syncViewFields() {
     const mode = $('viewMode').value;
     $('viewSectionFields').classList.toggle('hidden', mode !== 'section');
     $('viewBinaryFields').classList.toggle('hidden', mode === 'section');
-    $('viewExpectedBytesField').classList.toggle('hidden', mode !== 'image');
     $('viewMaxFpsField').classList.toggle('hidden', mode !== 'canvas');
 }
 
@@ -659,23 +736,13 @@ function buildViewBody() {
     const body = {
         mode,
         width: Number.parseInt($('viewWidth').value, 10),
-        height: Number.parseInt($('viewHeight').value, 10),
-        paletteSize: Number.parseInt($('viewPaletteSize').value, 10)
+        height: Number.parseInt($('viewHeight').value, 10)
     };
-    if (mode === 'image') {
-        body.expectedBytes = Number.parseInt($('viewExpectedBytes').value, 10);
-    } else {
-        body.maxFps = Number.parseInt($('viewMaxFps').value, 10);
-    }
+    if (mode === 'canvas') body.maxFps = Number.parseInt($('viewMaxFps').value, 10);
     const palette = $('viewPalette').value.trim();
-    if (palette) {
-        body.paletteRgb565 = palette.split(',').map(s => Number.parseInt(s.trim(), 10));
-    }
-    const payload = $('viewPayload').value.trim();
-    if (payload) {
-        body.payloadBase64 = payload;
-    }
-    ['width', 'height', 'paletteSize'].forEach(k => {
+    if (!palette) throw new Error('palette 必填');
+    body.palette = palette.split(',').map(s => Number.parseInt(s.trim(), 10));
+    ['width', 'height'].forEach(k => {
         if (!Number.isFinite(body[k]) || body[k] <= 0) throw new Error(k + ' 必须是正整数');
     });
     return body;
@@ -686,6 +753,32 @@ async function sendView() {
         const result = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/view`, {
             method: 'POST',
             body: JSON.stringify(buildViewBody())
+        });
+        $('viewResult').textContent = JSON.stringify(result, null, 2);
+    } catch (e) {
+        $('viewResult').textContent = JSON.stringify({error: e.message}, null, 2);
+    }
+}
+
+async function sendViewFrame() {
+    try {
+        const file = $('viewFrameFile').files[0];
+        if (!file) throw new Error('请选择 packed frame .bin 文件');
+        const result = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/view/frame`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/octet-stream'},
+            body: file
+        });
+        $('viewResult').textContent = JSON.stringify(result, null, 2);
+    } catch (e) {
+        $('viewResult').textContent = JSON.stringify({error: e.message}, null, 2);
+    }
+}
+
+async function completeView() {
+    try {
+        const result = await api(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/view/complete`, {
+            method: 'POST'
         });
         $('viewResult').textContent = JSON.stringify(result, null, 2);
     } catch (e) {
@@ -711,61 +804,17 @@ async function clearViewState() {
     }
 }
 
-// ── 实时流 ──────────────────────────────────────────────────────────────
-
-function appendLog(id, name, data) {
-    const box = $(id);
-    if (box.querySelector('.muted')) box.innerHTML = '';
-    const row = document.createElement('div');
-    row.textContent = `[${new Date().toLocaleTimeString()}] ${name} ${data}`;
-    box.prepend(row);
-}
-
-function connectStreams() {
-    if (!deviceId()) return;
-    disconnectStreams();
-    const onError = () => {
-        $('streamState').innerHTML = '<span class="pill bad">连接中断</span>';
-    };
-    const requests = new EventSource(apiUrl(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/requests/stream`));
-    ['open', 'request'].forEach(name =>
-        requests.addEventListener(name, e => { if (e.data) appendLog('requestLog', name, e.data); }));
-    requests.onerror = onError;
-
-    const events = new EventSource(apiUrl(`/api/v1/sdui/debug/${encodeURIComponent(deviceId())}/events/stream`));
-    ['open', 'platform.interaction', 'business.cleared', 'device.connection'].forEach(name =>
-        events.addEventListener(name, e => { if (e.data) appendLog('eventLog', name, e.data); }));
-    events.onerror = onError;
-
-    state.streams = {requests, events};
-    $('streamState').innerHTML =
-        `<span class="pill ok">已连接 ${escapeHtml(deviceId())}</span><div class="muted" style="margin-top:6px">requests / events</div>`;
-}
-
-function disconnectStreams() {
-    const {requests, events} = state.streams;
-    if (requests) { requests.onerror = null; requests.close(); }
-    if (events) { events.onerror = null; events.close(); }
-    state.streams = {requests: null, events: null};
-    $('streamState').textContent = '未连接';
-}
-
-// ── 装配 ────────────────────────────────────────────────────────────────
-
-function showTab(name) {
-    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-    document.querySelectorAll('[data-panel]').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== name));
-}
+// ── 页面初始化与事件绑定 ──────────────────────────────────────────────────────────────
 
 async function refreshDeviceScoped() {
     state.selected = null;
     $('paramForm').innerHTML = '<div class="muted">请先选择一个请求</div>';
     $('sendRequest').disabled = true;
-    disconnectStreams();
     await loadCapabilities();
     await loadRequests();
     await loadHistory();
     await readViewState();
+    await loadAudioDiagnostics();
 }
 
 document.querySelectorAll('.tab').forEach(btn =>
@@ -778,15 +827,26 @@ $('loadCaps').addEventListener('click', refreshDeviceScoped);
 $('device').addEventListener('change', refreshDeviceScoped);
 $('sendRequest').addEventListener('click', sendRequest);
 $('sendView').addEventListener('click', sendView);
+$('playTts').addEventListener('click', playTts);
+document.querySelectorAll('.tone-test').forEach(button =>
+    button.addEventListener('click', () => playTone(button.dataset.tone)));
+$('audioText').addEventListener('input', updateAudioTextCount);
+$('audioText').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        playTts();
+    }
+});
+$('sendViewFrame').addEventListener('click', sendViewFrame);
+$('completeView').addEventListener('click', completeView);
 $('viewMode').addEventListener('change', syncViewFields);
 $('readViewState').addEventListener('click', readViewState);
 $('clearViewState').addEventListener('click', clearViewState);
-$('connectStreams').addEventListener('click', connectStreams);
-$('disconnectStreams').addEventListener('click', disconnectStreams);
-$('clearRequestLog').addEventListener('click', () => $('requestLog').innerHTML = '<div class="muted">已清空</div>');
-$('clearEventLog').addEventListener('click', () => $('eventLog').innerHTML = '<div class="muted">已清空</div>');
+$('refreshDiagnostics').addEventListener('click', loadTransportDiagnostics);
+$('refreshAudioDiagnostics').addEventListener('click', loadAudioDiagnostics);
 
 syncViewFields();
+updateAudioTextCount();
 loadDevices().then(refreshDeviceScoped);
 </script>
 </body>

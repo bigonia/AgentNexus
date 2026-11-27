@@ -9,13 +9,12 @@ import com.zwbd.agentnexus.sdui.orchestration.model.FlowStep;
 import com.zwbd.agentnexus.sdui.orchestration.model.UiResource;
 import com.zwbd.agentnexus.sdui.orchestration.model.ValueArgument;
 import com.zwbd.agentnexus.sdui.orchestration.model.ValueReference;
-import com.zwbd.agentnexus.sdui.orchestration.store.BusinessDefinitionStore;
+import com.zwbd.agentnexus.sdui.orchestration.contract.BusinessDefinitionStore;
 import com.zwbd.agentnexus.sdui.orchestration.validate.BusinessConfigChecker;
 import com.zwbd.agentnexus.sdui.orchestration.validate.PlatformActionContracts;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -43,10 +42,13 @@ public class BusinessEditorService {
 
     private final BusinessDefinitionStore store;
     private final BusinessConfigChecker checker;
+    private final BusinessEditorPayloadParser payloadParser;
 
-    public BusinessEditorService(BusinessDefinitionStore store, BusinessConfigChecker checker) {
+    public BusinessEditorService(BusinessDefinitionStore store, BusinessConfigChecker checker,
+                                 BusinessEditorPayloadParser payloadParser) {
         this.store = store;
         this.checker = checker;
+        this.payloadParser = payloadParser;
     }
 
     /**
@@ -64,17 +66,12 @@ public class BusinessEditorService {
             return error == null;
         }
 
-        public Map<String, Object> toMap() {
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("ok", ok());
+        public BusinessEditorResponse projection() {
             if (!ok()) {
-                map.put("error", error);
-                return map;
+                return new BusinessEditorResponse.Rejected(error);
             }
-            map.put("businessId", definition.id());
-            map.put("version", version);
-            map.put("validation", validation == null ? null : validation.toMap());
-            return map;
+            return new BusinessEditorResponse.Saved(definition.id(), version,
+                    validation == null ? null : validation.projection());
         }
     }
 
@@ -85,10 +82,7 @@ public class BusinessEditorService {
 
     // ── 环节 ────────────────────────────────────────────────────────────────
 
-    /**
-     * 新增一个环节。首个环节（没有 entry）由平台部署时激活，因此允许建一个无 entry 的环节，
-     * 但业务里只能有一个无 entry 环节（由校验的 {@code initial_flow_duplicated} 把关）。
-     */
+    /** 新增环节；允许保存未配置入口的草稿，校验时提示补全显式触发器。 */
     public EditResult addFlow(String businessId, Flow flow) {
         BusinessDefinition current = current(businessId);
         if (current == null) {
@@ -100,6 +94,11 @@ public class BusinessEditorService {
         List<Flow> flows = new ArrayList<>(current.flows());
         flows.add(flow);
         return saveAndCheck(current.withFlows(flows));
+    }
+
+    /** Decodes and applies a flow payload at the orchestration boundary. */
+    public EditResult addFlowPayload(String businessId, Map<String, Object> payload) {
+        return addFlow(businessId, payloadParser.flow(payload));
     }
 
     /** 删除一个环节。 */
@@ -148,6 +147,12 @@ public class BusinessEditorService {
         return saveAndCheck(current.withFlows(flows));
     }
 
+    /** Decodes and applies a step payload at the orchestration boundary. */
+    public EditResult addStepPayload(String businessId, String flowKey,
+                                     Map<String, Object> payload, Integer atIndex) {
+        return addStep(businessId, flowKey, payloadParser.step(payload), atIndex);
+    }
+
     /** 删除环节里的一步。 */
     public EditResult removeStep(String businessId, String flowKey, int stepIndex) {
         BusinessDefinition current = current(businessId);
@@ -171,17 +176,17 @@ public class BusinessEditorService {
     }
 
     /**
-     * 一键插入转换步骤（R13）：在某个位置前插一步 {@code ai.stt} / {@code ai.tts}，
-     * 把"类型不符"就地修掉。
+     * 一键插入并接线转换步骤（R13）：将指定错配引用送入转换器，再把产物接回目标入参。
      *
-     * <p>调用方给出：环节 key、要修的位置（该步的下标）、要插的转换动作名。产出的引用名
-     * 由平台自动生成（{@code <环节key>.<stepIndex>.converted}），入参引用留空由调用方在
-     * 下一步补——因为"从哪个值转"在插入时还不知道（也可能还没有这个值）。</p>
+     * <p>调用方给出错配的来源引用及目标参数/绑定；平台自动生成临时产物名并改写消费者，
+     * 因而一次编辑即可形成完整的数据通路。</p>
      *
      * <p>转换动作只认两个（{@link ValueType#convertible}）：{@code ai.stt}（audio → text）与
      * {@code ai.tts}（text → audio）。其它一律拒绝——R13 明确"只有 text ↔ audio 允许插入转换"。</p>
      */
-    public EditResult insertConverter(String businessId, String flowKey, int beforeStepIndex, String converter) {
+    public EditResult insertConverter(String businessId, String flowKey, int beforeStepIndex,
+                                      String converter, String sourceReference,
+                                      String targetKind, String targetName) {
         BusinessDefinition current = current(businessId);
         if (current == null) {
             return rejected("业务定义不存在: " + businessId);
@@ -190,19 +195,53 @@ public class BusinessEditorService {
         if (target == null) {
             return rejected("环节不存在: " + flowKey);
         }
-        if (beforeStepIndex < 0 || beforeStepIndex > target.steps().size()) {
+        if (beforeStepIndex < 0 || beforeStepIndex >= target.steps().size()) {
             return rejected("步骤下标越界: " + beforeStepIndex);
         }
         String action = converter == null ? null : converter.trim();
         if (!PlatformActionContracts.AI_STT.equals(action) && !PlatformActionContracts.AI_TTS.equals(action)) {
-            return rejected("只支持插入 ai.stt / ai.tts 转换（R13），收到: " + converter);
+            return rejected("只支持插入 ai.stt / ai.tts 转换（R13），收到: "
+                    + converter);
         }
-        // 转换步骤不选目标（平台自己执行），产出名自动生成、避免与已有产出撞名。
-        String outputName = uniqueName(target, flowKey + "." + beforeStepIndex + ".converted");
-        FlowStep converterStep = new FlowStep(null, action, Map.of(),
-                Map.of("value", ValueReference.of(outputName)), null, Map.of());
-
+        ValueReference source = ValueReference.parse(sourceReference);
+        if (source == null) {
+            return rejected("sourceReference 必须是 @引用");
+        }
+        targetKind = targetKind == null ? "" : targetKind.trim();
+        targetName = targetName == null ? "" : targetName.trim();
+        if (targetName.isBlank() || (!"with".equals(targetKind) && !"bind".equals(targetKind))) {
+            return rejected("targetKind 必须是 with 或 bind，且 targetName 不能为空");
+        }
         List<FlowStep> steps = new ArrayList<>(target.steps());
+        FlowStep consumer = steps.get(beforeStepIndex);
+        ValueReference mismatched;
+        if ("with".equals(targetKind)) {
+            ValueArgument old = consumer.with().get(targetName);
+            mismatched = old == null ? null : old.reference();
+        } else {
+            ValueArgument old = consumer.bind().get(targetName);
+            mismatched = old == null ? null : old.reference();
+        }
+        if (mismatched == null || !mismatched.equals(source)) {
+            return rejected("指定的目标字段未引用 sourceReference: " + targetKind + "." + targetName);
+        }
+        // 动作契约槽名必须与运行时 executor 一致，否则产物不会进入调用作用域。
+        String inputSlot = PlatformActionContracts.AI_STT.equals(action) ? "audio" : "text";
+        String outputSlot = PlatformActionContracts.AI_STT.equals(action) ? "text" : "audio";
+        String outputName = uniqueName(target, flowKey + "." + beforeStepIndex + ".converted");
+        FlowStep converterStep = new FlowStep(null, action,
+                Map.of(inputSlot, ValueArgument.Reference.of(source)),
+                Map.of(outputSlot, ValueReference.of(outputName)), null, Map.of());
+        ValueReference converted = ValueReference.of(outputName);
+        if ("with".equals(targetKind)) {
+            Map<String, ValueArgument> with = new java.util.LinkedHashMap<>(consumer.with());
+            with.put(targetName, ValueArgument.Reference.of(converted));
+            steps.set(beforeStepIndex, consumer.withParameters(with));
+        } else {
+            Map<String, ValueArgument> bind = new java.util.LinkedHashMap<>(consumer.bind());
+            bind.put(targetName, ValueArgument.Reference.of(converted));
+            steps.set(beforeStepIndex, consumer.withUi(consumer.ui(), bind));
+        }
         steps.add(beforeStepIndex, converterStep);
 
         List<Flow> flows = new ArrayList<>(current.flows());
@@ -227,6 +266,11 @@ public class BusinessEditorService {
         return saveAndCheck(current.withUis(uis));
     }
 
+    /** Decodes and applies a UI resource payload at the orchestration boundary. */
+    public EditResult addUiPayload(String businessId, Map<String, Object> payload) {
+        return addUi(businessId, payloadParser.ui(payload));
+    }
+
     /** 删除一个界面资源。被环节引用的界面不应删除——那会让引用悬空（由校验报出）。 */
     public EditResult removeUi(String businessId, String uiKey) {
         BusinessDefinition current = current(businessId);
@@ -242,33 +286,12 @@ public class BusinessEditorService {
         return saveAndCheck(current.withUis(uis));
     }
 
-    /**
-     * 把某个界面设为初始界面（R16：装上 = 显示第一个界面）。
-     *
-     * <p>初始界面是"配置里的第一个"，因此设为初始 = 把它挪到 {@code uis[]} 的第一位，
-     * 其余相对顺序不变。</p>
-     */
-    public EditResult setInitialUi(String businessId, String uiKey) {
-        BusinessDefinition current = current(businessId);
-        if (current == null) {
-            return rejected("业务定义不存在: " + businessId);
-        }
-        UiResource target = current.ui(uiKey).orElse(null);
-        if (target == null) {
-            return rejected("界面不存在: " + uiKey);
-        }
-        List<UiResource> uis = new ArrayList<>();
-        uis.add(target);
-        current.uis().stream().filter(ui -> !ui.key().equals(uiKey)).forEach(uis::add);
-        return saveAndCheck(current.withUis(uis));
-    }
-
     // ── 镜像 ────────────────────────────────────────────────────────────────
 
     /**
-     * 生成镜像配置（R23）：槽位互换的机械变换。
+     * 启用镜像：保留作者配置，部署时为对端实例化同一套本机行为。
      *
-     * <p>本机与对端的步骤目标、界面归属全部互换；单设备形态下镜像自动失效（R23），
+     * <p>不修改原草稿的步骤目标与界面归属；单设备形态下镜像自动失效，
      * 因此返回错误而不是产出无效镜像。</p>
      */
     public EditResult generateMirror(String businessId) {
@@ -279,34 +302,17 @@ public class BusinessEditorService {
         if (current.devices().isSingleDevice()) {
             return rejected("单设备形态下镜像自动失效（R23），没有可互换的对象");
         }
-        List<UiResource> uis = current.uis().stream()
-                .map(ui -> ui.withOwner(flip(ui.owner())))
-                .toList();
-        List<Flow> flows = current.flows().stream()
-                .map(flow -> Flow.of(flow.key(), flow.entry(), flow.steps().stream()
-                        .map(this::flipStep)
-                        .toList()))
-                .toList();
-        BusinessDefinition mirrored = new BusinessDefinition(
-                current.id(), current.name(), current.devices(), uis, flows, true);
-        return saveAndCheck(mirrored);
+        return saveAndCheck(current.withMirror(true));
     }
 
-    private FlowStep flipStep(FlowStep step) {
-        DeviceRole newTarget = step.target() == null ? null : flip(step.target());
-        return new FlowStep(newTarget, step.action(), step.with(), step.produces(), step.ui(), step.bind());
-    }
-
-    private static DeviceRole flip(DeviceRole role) {
-        return role == DeviceRole.LOCAL ? DeviceRole.TARGET : DeviceRole.LOCAL;
-    }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
 
     private EditResult saveAndCheck(BusinessDefinition definition) {
-        BusinessDefinitionStore.Stored stored = store.save(definition, "editor");
+        int expectedRevision = store.find(definition.id()).map(BusinessDefinitionStore.Stored::revision).orElse(0);
+        BusinessDefinitionStore.Stored stored = store.save(definition, "editor", expectedRevision);
         BusinessConfigChecker.Result validation = checker.check(stored.definition());
-        return new EditResult(stored.definition(), stored.version(), validation, null);
+        return new EditResult(stored.definition(), stored.revision(), validation, null);
     }
 
     private static EditResult rejected(String message) {
@@ -330,4 +336,5 @@ public class BusinessEditorService {
         }
         return candidate;
     }
+
 }

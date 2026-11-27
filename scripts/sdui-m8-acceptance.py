@@ -12,17 +12,19 @@ M8 的验收标准（《交付台账》§6.9）：
 
 链路：
 
-    平台就绪 → 模拟终端协商（在线）
+    平台就绪 → 模拟终端协商（在线）→ 从终端主视图领取认领码并绑定验收租户
       → 建定义 + 保存 → freeze（拿 deploymentId + credential）
       → deploy：在线设备逐台 status=ok（business.scenes.replace + 推初始界面）
       → 逐台状态查询：deviceStatuses[device]=ok
       → 关终端（离线）→ 重新 freeze + deploy → status=skipped（离线不下发）
       → 开终端（上线）→ 重新 deploy → status=ok（手动重试）
       → 凭证导出端点：返回 endpoint 模板 + 外部触发器名
+      → uninstall → business.reset ACK → stopped/uninstalled；重复 uninstall 幂等
 
 用法：
 
-    python3 scripts/sdui-m8-acceptance.py --base http://127.0.0.1:18080
+python3 scripts/sdui-m8-acceptance.py --base http://127.0.0.1:18080
+# == 18/18 项通过 ==
 
 平台需按《交付台账》§6.13 的方式起（端口必须显式钉住）。
 退出码 0 = 全部通过；1 = 有断言失败。
@@ -33,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -41,8 +44,9 @@ import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIMULATOR = os.path.join(REPO_ROOT, "docs", "sdui", "terminal", "lcd085_platform_simulator.py")
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-DEFAULT_TENANT = "default"
+DEFAULT_TENANT = "sdui-m8-acceptance"
 BUSINESS_ID = "biz_m8_acceptance"
 
 
@@ -78,7 +82,7 @@ def http(base: str, method: str, path: str, body: dict | None = None,
     if tenant:
         request.add_header("X-Space-Id", tenant)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
             return response.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as error:
@@ -129,11 +133,11 @@ def definition(business_id: str) -> dict:
         "devices": {"local": {}},
         "uis": [
             {"key": "local_main", "owner": "local", "template": "text_section",
-             "fields": {"title": "M8", "body": "待机"}},
+             "fields": {"title": "M8", "text": "待机"}},
         ],
         "flows": [
             {"key": "initial", "steps": [
-                {"target": "local", "action": "feedback.rgb.off"},
+                {"target": "local", "action": "system.volume.set", "with": {"value": 50}},
             ]},
             {"key": "blink",
              "entry": {"kind": "device", "ui": "local_main",
@@ -157,9 +161,32 @@ def _online(base: str, device: str) -> bool:
     return (payload.get("data") or {}).get("online") is True
 
 
+def _claim_code(log_path: str) -> str | None:
+    try:
+        with open(log_path, encoding="utf-8") as terminal_log:
+            lines = terminal_log.readlines()
+    except OSError:
+        return None
+    for line in lines:
+        if not line.startswith("← "):
+            continue
+        try:
+            message = json.loads(line[2:])
+        except json.JSONDecodeError:
+            continue
+        body = message.get("body") or {}
+        if body.get("sectionId") != "claim_code_screen":
+            continue
+        fields = body.get("fields") or {}
+        match = re.match(r"([A-Z0-9]{3})\s+([A-Z0-9]{3})", fields.get("text", ""))
+        if match:
+            return "".join(match.groups())
+    return None
+
+
 def freeze(base: str, device: str) -> tuple[int, dict]:
     return http(base, "POST",
-                f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}/freeze",
+                f"/api/v1/sdui/businesses/{BUSINESS_ID}/deployments",
                 {"localDeviceId": device})
 
 
@@ -176,18 +203,19 @@ def _device_result(devices, device_id: str) -> dict:
 def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float) -> None:
     print(f"== M8 对拍 device={device} tenant={DEFAULT_TENANT} base={base} ==", flush=True)
 
-    status, _ = http(base, "GET", "/api/v1/sdui/events/catalog")
+    status, _ = http(base, "GET", "/api/v1/sdui/catalog")
     if not check.add("平台就绪", status == 200, f"HTTP {status}"):
         return
 
     # ── 1. 建定义并保存 ────────────────────────────────────────────────────
     status, body = http(base, "PUT",
-                        f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}",
+                        f"/api/v1/sdui/businesses/{BUSINESS_ID}",
                         definition(BUSINESS_ID))
     if not check.add("1. 定义保存成功", status == 200 and body.get("code") == 20000,
                      f"HTTP {status} body={body}"):
         return
 
+    deployment_id2 = None
     terminal = Terminal(ws, device, "/tmp/sdui-m8-terminal.log")
     try:
         # ── 2. 模拟终端协商（在线）─────────────────────────────────────────
@@ -196,84 +224,132 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
                          f"online={_online(base, device)}"):
             return
 
-        # ── 3. 冻结（拿 deploymentId + credential）─────────────────────────
+        owned_status, owned_body = http(base, "GET", f"/api/v1/sdui/devices/{device}")
+        owned = (owned_body.get("data") or {}).get("registrationStatus") == "CLAIMED"
+        if owned_status == 200 and owned:
+            claimed = True
+        else:
+            code = wait_for(lambda: _claim_code(terminal.log_path), 5.0)
+            claim_status, claim_body = http(
+                base, "POST", f"/api/v1/sdui/devices/{device}/claim",
+                {"claimCode": code, "deviceName": "M8 acceptance simulator"}) if code else (0, {})
+            claimed = claim_status == 200 and claim_body.get("code") == 20000
+        if not check.add("3. 新设备通过屏幕认领码绑定到验收租户", claimed,
+                         f"detail={owned_body}; claimCodeReceived={bool(_claim_code(terminal.log_path))}"):
+            return
+
+        # ── 4. 冻结（拿 deploymentId + credential）─────────────────────────
         status, freeze_body = freeze(base, device)
         frozen = freeze_body.get("data") or {}
         deployment_id = frozen.get("deploymentId") or frozen.get("id")
         credential = frozen.get("credential")
-        check.add("3. 定义冻结成功（deploymentId + 对外凭据）",
+        check.add("4. 定义冻结成功（deploymentId + 对外凭据）",
                   status == 200 and bool(deployment_id) and bool(credential),
                   f"HTTP {status} body={freeze_body}")
         if not deployment_id:
             return
 
-        # ── 4. 部署下发：在线设备逐台 status=ok ────────────────────────────
+        # ── 5. 部署下发：在线设备逐台 status=ok ────────────────────────────
         status, deploy_body = http(base, "POST",
-                                   f"/api/v1/sdui/debug/deployments/{deployment_id}/deploy")
+                                   f"/api/v1/sdui/deployments/{deployment_id}/install")
         deploy = deploy_body.get("data") or {}
         device_result = _device_result(deploy.get("devices"), device)
-        check.add("4. 部署下发成功（在线设备 status=ok）",
+        check.add("5. 部署下发成功（在线设备 status=ok）",
                   status == 200 and device_result.get("status") == "ok",
                   f"HTTP {status} devices={deploy.get('devices')}")
-        check.add("5. 部署汇总：online=1, succeeded=1, failed=0",
+        check.add("6. 部署汇总：online=1, succeeded=1, failed=0",
                   deploy.get("online") == 1 and deploy.get("succeeded") == 1
                   and deploy.get("failed") == 0 and deploy.get("offline") == 0,
                   f"deploy={deploy}")
 
-        # ── 5. 逐台状态查询 ────────────────────────────────────────────────
+        # ── 6. 逐台状态查询 ────────────────────────────────────────────────
         status, status_body = http(base, "GET",
-                                   f"/api/v1/sdui/debug/deployments/{deployment_id}/status")
+                                   f"/api/v1/sdui/deployments/{deployment_id}")
         status_data = status_body.get("data") or {}
         device_statuses = status_data.get("deviceStatuses") or {}
         dev_status = device_statuses.get(device) or {}
-        check.add("6. 逐台状态查询：该设备状态=ok",
+        check.add("7. 逐台状态查询：该设备状态=ok",
                   status == 200 and dev_status.get("status") == "ok",
                   f"HTTP {status} deviceStatuses={device_statuses}")
 
-        # ── 6. 凭证导出端点 ────────────────────────────────────────────────
+        # ── 7. 凭证导出端点 ────────────────────────────────────────────────
         status, cred_body = http(base, "GET",
-                                 f"/api/v1/sdui/debug/deployments/{deployment_id}/credential")
+                                 f"/api/v1/sdui/deployments/{deployment_id}/credential")
         cred_data = cred_body.get("data") or {}
-        check.add("7. 凭证导出：返回 endpoint 模板 + 外部触发器名（say）",
+        check.add("8. 凭证导出：返回 endpoint 模板 + 外部触发器名（say）",
                   status == 200
                   and bool(cred_data.get("endpoint"))
                   and "say" in (cred_data.get("triggers") or []),
                   f"HTTP {status} data={cred_data}")
 
-        # ── 7. 离线不下发（M8.2）────────────────────────────────────────────
+        # ── 9. 离线不下发（M8.2）────────────────────────────────────────
         terminal.close()
         offline = wait_for(lambda: not _online(base, device), 10.0)
-        if check.add("8. 模拟终端已下线", offline is True,
+        if check.add("9. 模拟终端已下线", offline is True,
                      f"online={_online(base, device)}"):
             status, freeze_body2 = freeze(base, device)
             frozen2 = freeze_body2.get("data") or {}
             deployment_id2 = frozen2.get("deploymentId") or frozen2.get("id")
             if deployment_id2:
                 status, deploy_body2 = http(base, "POST",
-                                            f"/api/v1/sdui/debug/deployments/{deployment_id2}/deploy")
+                                            f"/api/v1/sdui/deployments/{deployment_id2}/install")
                 deploy2 = deploy_body2.get("data") or {}
                 device_result2 = _device_result(deploy2.get("devices"), device)
-                check.add("9. 设备离线时部署跳过（status=skipped，不下发）",
+                check.add("10. 设备离线时部署跳过（status=skipped，不下发）",
                           device_result2.get("status") == "skipped",
                           f"HTTP {status} devices={deploy2.get('devices')}")
-                check.add("10. 离线部署汇总：offline=1, succeeded=0",
+                check.add("11. 离线部署汇总：offline=1, succeeded=0",
                           deploy2.get("offline") == 1 and deploy2.get("succeeded") == 0,
                           f"deploy2={deploy2}")
 
-        # ── 8. 手动重试（上线后重新 deploy）────────────────────────────────
+        # ── 10. 手动重试（上线后重新 deploy）──────────────────────────────
         terminal = Terminal(ws, device, "/tmp/sdui-m8-terminal-retry.log")
         ready = wait_for(lambda: _online(base, device), handshake_timeout)
-        if check.add("11. 模拟终端重新上线", ready is True,
+        if check.add("12. 模拟终端重新上线", ready is True,
                      f"online={_online(base, device)}"):
             # 重新部署：对同一个 deployment（上线后补发）
             if deployment_id2:
                 status, retry_body = http(base, "POST",
-                                          f"/api/v1/sdui/debug/deployments/{deployment_id2}/deploy")
+                                          f"/api/v1/sdui/deployments/{deployment_id2}/install")
                 retry = retry_body.get("data") or {}
                 retry_result = _device_result(retry.get("devices"), device)
-                check.add("12. 上线后手动重试部署成功（status=ok）",
-                          retry_result.get("status") == "ok",
+                retry_ok = status == 200 and retry_result.get("status") == "ok"
+                check.add("13. 上线后手动重试部署成功（status=ok）",
+                          retry_ok,
                           f"HTTP {status} devices={retry.get('devices')}")
+                if retry_ok:
+                    status, uninstall_body = http(
+                        base, "POST", f"/api/v1/sdui/deployments/{deployment_id2}/uninstall")
+                    uninstall = uninstall_body.get("data") or {}
+                    uninstall_result = _device_result(uninstall.get("devices"), device)
+                    check.add("14. 在线设备卸载收到 reset ACK",
+                              status == 200 and uninstall.get("succeeded") == 1
+                              and uninstall.get("failed") == 0
+                              and uninstall_result.get("status") == "uninstalled",
+                              f"HTTP {status} uninstall={uninstall}")
+
+                    status, state_body = http(
+                        base, "GET", f"/api/v1/sdui/deployments/{deployment_id2}")
+                    state = state_body.get("data") or {}
+                    device_state = (state.get("deviceStatuses") or {}).get(device) or {}
+                    check.add("15. 卸载结果持久化为 stopped / uninstalled",
+                              status == 200 and state.get("status") == "stopped"
+                              and device_state.get("status") == "uninstalled",
+                              f"HTTP {status} state={state}")
+
+                    status, repeated_body = http(
+                        base, "POST", f"/api/v1/sdui/deployments/{deployment_id2}/uninstall")
+                    repeated = repeated_body.get("data") or {}
+                    repeated_result = _device_result(repeated.get("devices"), device)
+                    check.add("16. 重复卸载幂等跳过已确认设备",
+                              status == 200 and repeated.get("succeeded") == 1
+                              and repeated_result.get("status") == "uninstalled",
+                              f"HTTP {status} uninstall={repeated}")
+                    with open(terminal.log_path, encoding="utf-8") as terminal_log:
+                        terminal_output = terminal_log.read()
+                    check.add("17. 模拟终端实际收到 business.reset",
+                              '"name": "business.reset"' in terminal_output,
+                              f"terminalLog={terminal.log_path}")
 
     finally:
         terminal.close()
@@ -284,13 +360,15 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
 def main() -> int:
     parser = argparse.ArgumentParser(description="M8 部署与应用验收对拍")
     parser.add_argument("--base", default="http://127.0.0.1:18080")
-    parser.add_argument("--ws", default="ws://127.0.0.1:18080/ws/sdui/v2")
+    parser.add_argument("--ws", default=None,
+                        help="WebSocket URL (defaults to the host and port from --base)")
     parser.add_argument("--device", default="LCD085-SIM-001")
     parser.add_argument("--handshake-timeout", type=float, default=25.0)
     args = parser.parse_args()
 
     check = Check()
-    run(args.base, args.ws, args.device, check, args.handshake_timeout)
+    ws = args.ws or re.sub(r"^http", "ws", args.base.rstrip("/")) + "/ws/sdui/v2"
+    run(args.base, ws, args.device, check, args.handshake_timeout)
     return 1 if check.failed else 0
 
 

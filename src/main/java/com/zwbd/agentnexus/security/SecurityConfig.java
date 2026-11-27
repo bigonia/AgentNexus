@@ -34,17 +34,8 @@ public class SecurityConfig {
                 .password(passwordEncoder().encode("admin123")) // 密码必须加密
                 .roles("ADMIN", "editor")
                 .build();
-        UserDetails user = User.builder()
-                .username("editor")
-                .password(passwordEncoder().encode("editor123"))
-                .roles("editor")
-                .build();
-        UserDetails guest = User.builder()
-                .username("guest")
-                .password(passwordEncoder().encode("guest123"))
-                .roles("sdui_only")
-                .build();
-        return new InMemoryUserDetailsManager(admin, user,guest);
+        // Resource users are managed independently and cannot log into the platform yet.
+        return new InMemoryUserDetailsManager(admin);
     }
 
     // 2. 定义密码编码器
@@ -62,19 +53,33 @@ public class SecurityConfig {
     // 4. 配置安全过滤链
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtRequestFilter jwtRequestFilter) throws Exception {
-        http.csrf().disable()
+        http.csrf(csrf -> csrf.disable())
+                .cors(org.springframework.security.config.Customizer.withDefaults())
+                .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, exception) -> {
+                    response.setStatus(401);
+                    response.setContentType("application/json;charset=UTF-8");
+                    response.getWriter().write("{\"ok\":false,\"error\":\"authentication_required\"}");
+                }))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(
-                                "/",
-                                "/api/auth/login",
-                                "/v3/api-docs/**",
-                                "/swagger-ui/**",
-                                "/swagger-ui.html",
-                                "/api/**",
-                                "/ws/**",
-                                "/error"
-                        ).permitAll()
-                        .anyRequest().authenticated()
+                        .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
+                        .requestMatchers(org.springframework.web.cors.CorsUtils::isPreFlightRequest).permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/auth/login").permitAll()
+                        .requestMatchers(request -> "GET".equals(request.getMethod())
+                                && ("/".equals(request.getServletPath())
+                                    || "/ws/sdui/v2".equals(request.getServletPath()))
+                                && "websocket".equalsIgnoreCase(request.getHeader("Upgrade")))
+                        .permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.POST,
+                                "/api/v1/sdui/businesses/*/triggers/*",
+                                "/api/v1/sdui/apps/*/operations/*/invoke", "/api/v1/sdui/apps/*/runs/*/query",
+                                "/api/v1/sdui/processing/worker/claim", "/api/v1/sdui/processing/worker/renew", "/api/v1/sdui/processing/worker/complete").permitAll()
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v1/sdui/mcp/agent")
+                        .hasRole("AGENT_USER")
+                        .requestMatchers("/api/v1/sdui/agent", "/api/v1/sdui/agent/**",
+                                "/api/v1/sdui/agent-authoring/**", "/api/v1/sdui/agent-deployment/**")
+                        .hasAnyRole("ADMIN", "AGENT_USER")
+                        .anyRequest().hasRole("ADMIN")
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
 

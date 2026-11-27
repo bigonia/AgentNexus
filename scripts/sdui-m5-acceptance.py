@@ -39,10 +39,13 @@ import time
 import urllib.error
 import urllib.request
 
+from sdui_acceptance_common import ensure_device_claimed
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SIMULATOR = os.path.join(REPO_ROOT, "docs", "sdui", "terminal", "lcd085_platform_simulator.py")
 
-DEFAULT_TENANT = "default"
+DEFAULT_TENANT = "sdui-acceptance"
 BUSINESS_ID = "biz_m5_acceptance"
 
 
@@ -78,7 +81,7 @@ def http(base: str, method: str, path: str, body: dict | None = None,
     if tenant:
         request.add_header("X-Space-Id", tenant)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
             return response.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as error:
@@ -133,9 +136,10 @@ def definition(business_id: str) -> dict:
         "devices": {"local": {}, "target": {}},
         "uis": [
             {"key": "local_main", "owner": "local", "template": "text_section",
-             "fields": {"title": "M5", "body": "待机"}},
-            {"key": "peer_main", "owner": "target", "template": "metric_section",
-             "fields": {"title": "对端"}},
+             "fields": {"title": "M5", "text": "待机"}},
+            {"key": "peer_main", "owner": "target", "template": "metrics_section",
+             "fields": {"title": "对端", "items": [
+                 {"label": "A", "value": "1"}, {"label": "B", "value": "2"}]}},
         ],
         "flows": [
             {"key": "initial", "steps": [
@@ -176,13 +180,13 @@ def _online(base: str, device: str) -> bool:
 def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float) -> None:
     print(f"== M5 对拍 device={device} tenant={DEFAULT_TENANT} base={base} ==", flush=True)
 
-    status, _ = http(base, "GET", "/api/v1/sdui/events/catalog")
+    status, _ = http(base, "GET", "/api/v1/sdui/catalog")
     if not check.add("平台就绪", status == 200, f"HTTP {status}"):
         return
 
     # ── 1. 建定义并保存 ────────────────────────────────────────────────────
     status, body = http(base, "PUT",
-                        f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}",
+                        f"/api/v1/sdui/businesses/{BUSINESS_ID}",
                         definition(BUSINESS_ID))
     if not check.add("1. 定义保存成功", status == 200 and body.get("code") == 20000,
                      f"HTTP {status} body={body}"):
@@ -195,15 +199,20 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
         if not check.add("2. 模拟终端完成协商并 device.ready", ready is True,
                          f"online={_online(base, device)}"):
             return
+        claimed, claim_detail = ensure_device_claimed(
+            lambda method, path, body=None: http(base, method, path, body),
+            device, terminal.log_path, "M5 acceptance simulator")
+        if not check.add("2a. 模拟终端已属于验收租户", claimed, claim_detail):
+            return
 
         # ── 3. 编译本机 ─────────────────────────────────────────────────────
         status, body = http(base, "GET",
-                            f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}/compile",
+                            f"/api/v1/sdui/businesses/{BUSINESS_ID}/diagnostics/compile",
                             None)
         # 注意：compile 端点带 query deviceId/role，这里用 GET + query
         # （urllib 的 GET 不带 body，改用 query 传参）
         status, body = http(base, "GET",
-                            f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}/compile"
+                            f"/api/v1/sdui/businesses/{BUSINESS_ID}/diagnostics/compile"
                             f"?deviceId={device}&role=local")
         data = body.get("data") or {}
         check.add("3. 编译拿到能力 Schema（schemaSynced=true）",
@@ -221,7 +230,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
         blink_bindings = blink.get("bindings") or []
         check.add("5. blink 环节：交互点绑定、纯本地闭环（无 report）",
                   blink_bindings and blink_bindings[0].get("trigger") == "button.pwr.short_press"
-                  and blink_bindings[0].get("responses") == [{"name": "feedback.rgb.off"}],
+                  and blink_bindings[0].get("responses", [{}])[0].get("action") == "feedback.rgb.off",
                   f"blink={blink}")
 
         # record：stop 下沉 + platform.callback 截断 → stop + report
@@ -230,8 +239,8 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
         record_responses = record_bindings[0].get("responses") if record_bindings else []
         check.add("6. record 环节：audio.record.stop 下沉，截断后补 platform.interaction.report",
                   record_responses
-                  and record_responses[0].get("name") == "audio.record.stop"
-                  and record_responses[-1].get("name") == "platform.interaction.report",
+                  and record_responses[0].get("action") == "audio.record.stop"
+                  and record_responses[-1].get("action") == "interaction.report",
                   f"record responses={record_responses}")
 
         # platformSteps：record 的 ai.stt 留平台，reason 可读
@@ -259,9 +268,9 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
                         "with": {"r": "@refuse.v"}}]},
         ]
         http(base, "PUT",
-             f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_ref", ref_def)
+             f"/api/v1/sdui/businesses/{BUSINESS_ID}_ref", ref_def)
         _, ref_body = http(base, "GET",
-                           f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_ref/compile"
+                           f"/api/v1/sdui/businesses/{BUSINESS_ID}_ref/diagnostics/compile"
                            f"?deviceId={device}&role=local")
         ref_steps = (ref_body.get("data") or {}).get("platformSteps") or []
         ref_step = next((s for s in ref_steps if s.get("flowKey") == "refuse"), None)
@@ -279,9 +288,9 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
              "steps": [{"target": "local", "action": "audio.play"}]},
         ]
         http(base, "PUT",
-             f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_bad", bad)
+             f"/api/v1/sdui/businesses/{BUSINESS_ID}_bad", bad)
         _, bad_body = http(base, "GET",
-                           f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_bad/compile"
+                           f"/api/v1/sdui/businesses/{BUSINESS_ID}_bad/diagnostics/compile"
                            f"?deviceId={device}&role=local")
         bad_problems = (bad_body.get("data") or {}).get("problems") or []
         bad_code = next((p.get("code") for p in bad_problems), None)
@@ -304,9 +313,9 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
              "steps": [{"target": "local", "action": "feedback.rgb.off"}]},
         ]
         http(base, "PUT",
-             f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_single", single)
+             f"/api/v1/sdui/businesses/{BUSINESS_ID}_single", single)
         status, freeze_body = http(base, "POST",
-                                   f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_single/freeze",
+                                   f"/api/v1/sdui/businesses/{BUSINESS_ID}_single/deployments",
                                    {"localDeviceId": device})
         frozen = freeze_body.get("data") or {}
         check.add("12. 单设备定义能冻结（含编译产物固化）",

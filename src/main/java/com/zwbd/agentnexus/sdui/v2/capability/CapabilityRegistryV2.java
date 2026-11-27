@@ -69,11 +69,15 @@ public class CapabilityRegistryV2 {
     /** 跨重启的能力快照存放处（R25）。 */
     private final CapabilitySnapshotStore snapshots;
 
+    /** 设备 → 它声明过的那份 Schema 的关联（增量 1）：让留存下来的快照有入口装回设备身上。 */
+    private final DeviceCapabilityLinkStore links;
+
     /** 每台设备的协商进度与已绑定的两份 Schema。 */
     private final Map<String, Negotiation> negotiations = new ConcurrentHashMap<>();
 
-    public CapabilityRegistryV2(CapabilitySnapshotStore snapshots) {
+    public CapabilityRegistryV2(CapabilitySnapshotStore snapshots, DeviceCapabilityLinkStore links) {
         this.snapshots = snapshots;
+        this.links = links;
     }
 
     // ── 协商 ────────────────────────────────────────────────────────────────
@@ -151,9 +155,13 @@ public class CapabilityRegistryV2 {
             log.warn("Schema 缓存自证失败，已丢弃: device={}, kind={}, hash={}", deviceId, kind, hash);
             return false;
         }
+        if (kind == SchemaKind.COMMAND && !validV3Command(cached)) {
+            cache.remove(key);
+            return false;
+        }
         cache.put(key, cached);
-        assign(negotiation, cached);
-        log.info("Schema 缓存命中: device={}, kind={}, hash={}", deviceId, kind, abbreviate(hash));
+        assign(deviceId, negotiation, cached);
+        log.debug("Schema 缓存命中: device={}, kind={}, hash={}", deviceId, kind, abbreviate(hash));
         return true;
     }
 
@@ -173,15 +181,29 @@ public class CapabilityRegistryV2 {
             markFailed(deviceId, schema.kind() + " schema 与 hello 声明 hash 不一致");
             return;
         }
+        if (schema.kind() == SchemaKind.COMMAND && !validV3Command(schema)) {
+            markFailed(deviceId, "command schema 不是有效的 lcd085.v3 模型");
+            return;
+        }
         cache.put(new SchemaKey(schema.kind(), schema.hash()), schema);
         // 留存原始字节：重启后要靠它重算 SHA-256 自证（R25 / 指南 §3.1）
         snapshots.save(schema);
-        assign(negotiation, schema);
+        assign(deviceId, negotiation, schema);
+        log.info("设备能力 Schema 已校验并持久化: device={}, kind={}, hash={}, bytes={}",
+                deviceId, schema.kind(), abbreviate(schema.hash()), schema.raw().length);
     }
 
     public Readiness readinessOf(String deviceId) {
         Negotiation negotiation = negotiations.get(deviceId);
         return negotiation == null ? Readiness.HELLO_PENDING : negotiation.readiness;
+    }
+
+    private boolean validV3Command(TerminalSchema schema) {
+        try {
+            return TerminalSchemaProjection.project(schema.json(), null, null) != null;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     /** 平台已下发 {@code device.schemas.ready}，等终端确认。 */
@@ -193,18 +215,24 @@ public class CapabilityRegistryV2 {
     }
 
     /** 终端主动上报 {@code device.ready}：业务可用边界。 */
-    public void markReady(String deviceId) {
+    public boolean markReady(String deviceId) {
         Negotiation negotiation = negotiations.get(deviceId);
         if (negotiation == null) {
-            return;
+            return false;
         }
-        if (negotiation.commandSchema == null || negotiation.uiSchema == null) {
-            markFailed(deviceId, "device.ready 早于两份 Schema 就位");
-            return;
+        synchronized (negotiation) {
+            if (negotiation.readiness == Readiness.READY) {
+                return false;
+            }
+            if (negotiation.commandSchema == null || negotiation.uiSchema == null) {
+                markFailed(deviceId, "device.ready 早于两份 Schema 就位");
+                return false;
+            }
+            negotiation.readiness = Readiness.READY;
+            negotiation.failure = null;
         }
-        negotiation.readiness = Readiness.READY;
-        negotiation.failure = null;
         log.info("设备业务可用: device={}", deviceId);
+        return true;
     }
 
     public void markFailed(String deviceId, String reason) {
@@ -224,7 +252,70 @@ public class CapabilityRegistryV2 {
         }
         JsonNode command = negotiation.commandSchema.json();
         JsonNode ui = negotiation.uiSchema == null ? null : negotiation.uiSchema.json();
-        return Optional.ofNullable(TerminalSchemaProjection.project(command, ui, null));
+        return projectSafely(command, ui);
+    }
+
+    /**
+     * 设备**声明过**的能力：内存协商态优先，取不到时回落到留存的关联 + 快照。
+     *
+     * <h2>它和 {@link #schemaFor} 的区别，以及为什么不能合并</h2>
+     * <p>{@code schemaFor} 回答"**此刻**这台设备的能力"——下发门禁必须用它：设备没协商完就不许下发，
+     * 不能拿一份旧快照冒充"现在可用"（{@code sectionTypes} 的注释已写明这一点）。</p>
+     * <p>本方法回答的是编辑期的问题："这台设备**支持什么**"。业务模型 §10 要求设备离线时也能配置与预检，
+     * 所以这里读的是留存的关联（增量 1）。它**只给编辑期**（编译 / 诊断 / 动作清单）用，
+     * 不许拿它去放行下发。</p>
+     *
+     * <p>回退仍然要自证：留存快照必须能用原始字节重算出声明的 hash，否则宁可当"不知道"，
+     * 也不把可疑内容当成能力事实——"不知道"不假装成"没有"，更不假装成"有"。</p>
+     */
+    public Optional<CapabilitySchemaV2> knownSchemaFor(String deviceId) {
+        Optional<CapabilitySchemaV2> live = schemaFor(deviceId);
+        if (live.isPresent()) {
+            return live;
+        }
+        if (deviceId == null || deviceId.isBlank()) {
+            return Optional.empty();
+        }
+        Map<SchemaKind, String> stored = links.linksOf(deviceId);
+        TerminalSchema command = persistedSchema(deviceId, SchemaKind.COMMAND, stored.get(SchemaKind.COMMAND));
+        if (command == null) {
+            return Optional.empty();
+        }
+        TerminalSchema ui = persistedSchema(deviceId, SchemaKind.UI, stored.get(SchemaKind.UI));
+        return projectSafely(command.json(), ui == null ? null : ui.json());
+    }
+
+    private Optional<CapabilitySchemaV2> projectSafely(JsonNode command, JsonNode ui) {
+        try {
+            return Optional.ofNullable(TerminalSchemaProjection.project(command, ui, null));
+        } catch (IllegalArgumentException invalid) {
+            return Optional.empty();
+        }
+    }
+
+    /** 按留存的 hash 取回快照并自证；取不到或自证失败都返回 {@code null}（调用方据此当真"不知道"）。 */
+    private TerminalSchema persistedSchema(String deviceId, SchemaKind kind, String hash) {
+        if (hash == null || hash.isBlank()) {
+            return null;
+        }
+        TerminalSchema schema = snapshots.find(kind, hash).orElse(null);
+        if (schema == null) {
+            log.warn("设备关联的能力快照缺失: device={}, kind={}, hash={}", deviceId, kind, abbreviate(hash));
+            return null;
+        }
+        if (!schema.verifies(hash)) {
+            log.warn("设备关联的能力快照自证失败，已忽略: device={}, kind={}, hash={}",
+                    deviceId, kind, abbreviate(hash));
+            return null;
+        }
+        return schema;
+    }
+
+    /** Persist live schema associations once the device has an owner. */
+    public void persistClaimedSchemas(String deviceId) {
+        for (SchemaKind kind : SchemaKind.values()) {
+            rawSchemaFor(deviceId, kind).ifPresent(schema -> links.link(deviceId, kind, schema.hash()));
+        }
     }
 
     /** 终端上报的原始 Schema（写库、重算 hash、透传给调试台时使用）。 */
@@ -234,6 +325,14 @@ public class CapabilityRegistryV2 {
             return Optional.empty();
         }
         return Optional.ofNullable(kind == SchemaKind.COMMAND ? negotiation.commandSchema : negotiation.uiSchema);
+    }
+
+    /** Editing-only raw snapshot; persisted content is verified against its linked hash. */
+    public Optional<TerminalSchema> knownRawSchemaFor(String deviceId, SchemaKind kind) {
+        Optional<TerminalSchema> live = rawSchemaFor(deviceId, kind);
+        if (live.isPresent()) return live;
+        if (deviceId == null || deviceId.isBlank()) return Optional.empty();
+        return Optional.ofNullable(persistedSchema(deviceId, kind, links.linksOf(deviceId).get(kind)));
     }
 
     /** 设备在 hello 中声明的某一份 hash。 */
@@ -301,12 +400,19 @@ public class CapabilityRegistryV2 {
 
     // ── 内部 ────────────────────────────────────────────────────────────────
 
-    private static void assign(Negotiation negotiation, TerminalSchema schema) {
+    /**
+     * 把一份已校验的 Schema 绑到该设备的协商上下文，并记下"这台设备用的是这一份"。
+     *
+     * <p>关联必须落库：内存协商态在断连、接管或平台重启后就没了，而"设备离线时也要能配置、
+     * 能预检"要求这份对应关系活得更久（业务模型 §10）。</p>
+     */
+    private void assign(String deviceId, Negotiation negotiation, TerminalSchema schema) {
         if (schema.kind() == SchemaKind.COMMAND) {
             negotiation.commandSchema = schema;
         } else {
             negotiation.uiSchema = schema;
         }
+        links.link(deviceId, schema.kind(), schema.hash());
     }
 
     private static String declaredHashOf(Negotiation negotiation, SchemaKind kind) {

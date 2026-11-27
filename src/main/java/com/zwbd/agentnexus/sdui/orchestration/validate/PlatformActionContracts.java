@@ -26,7 +26,8 @@ import java.util.Optional;
  * {@code BusinessConfigChecker} 据此跳过类型判定——宁可不报，也不假报。</p>
  *
  * <h2>为什么不直接实现 {@link ActionContractSource}</h2>
- * <p>M7 落地后，能力目录的权威出口是 {@code ActionCatalogService}（终端 Schema 投影 + 本表）。
+ * <p>M7 落地后，能力目录的权威出口是 {@code orchestration.catalog.ActionCatalogService}
+ * （终端 Schema 投影 + 本表）。
  * 本表退化为**数据源**，不再作为 {@code ActionContractSource} 的 bean 暴露——否则 Spring 会看到
  * 两个 {@code ActionContractSource} 实现（本表 + 目录服务）而注入失败。{@code parameter}/{@code output}
  * 两个方法保留为普通方法（去掉 {@code @Override}），由 {@code ActionCatalogService} 委托调用。</p>

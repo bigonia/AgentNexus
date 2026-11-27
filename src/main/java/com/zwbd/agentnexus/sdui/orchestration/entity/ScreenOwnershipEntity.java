@@ -28,9 +28,6 @@ public class ScreenOwnershipEntity {
     @Column(name = "deployment_id", nullable = false, length = 64)
     private String deploymentId;
 
-    @Column(name = "business_version", nullable = false)
-    private int businessVersion;
-
     @Column(name = "flow_key", nullable = false, length = 128)
     private String flowKey;
 

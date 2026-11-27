@@ -8,9 +8,9 @@ import java.time.Instant;
  * <p>01_INTERACTION_MODEL.md §4：终端触发 {@code platform.interaction.report(token)} 时只上报
  * {@code device_id + token}；"平台根据设备和 token 恢复业务上下文、维护业务状态并决定后续操作"。</p>
  *
- * <p>{@code triggerId} 与 {@code contextRef} 都是平台在生成 token 时写入的，终端不感知，
- * 因此这里可以安全地承载业务语义。</p>
+ * <p>触发源与部署身份均由平台从 token 注册表还原，终端只提交设备 ID 与 token。</p>
  */
-public record BusinessInteraction(String deviceId, String token, String triggerId, String contextRef,
+public record BusinessInteraction(String deviceId, String token, String triggerId,
+                                  String deploymentId, String flowKey,
                                   Instant receivedAt) {
 }

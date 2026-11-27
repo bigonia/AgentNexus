@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 public class DeviceTaskExecutor {
 
     private final ExecutorService[] stripes;
+    private final ThreadLocal<String> currentDevice = new ThreadLocal<>();
 
     public DeviceTaskExecutor(V2ProtocolProperties properties) {
         int stripeCount = Math.max(1, properties.getDeviceTaskStripes());
@@ -73,12 +74,13 @@ public class DeviceTaskExecutor {
         ExecutorService stripe = stripes[stripeOf(deviceId)];
         try {
             stripe.execute(() -> {
+                currentDevice.set(deviceId);
                 try {
                     action.run();
                 } catch (RuntimeException e) {
                     // 跑道线程必须活下来：一个设备的任务抛异常不该让同跑道的其他设备停摆
                     log.error("设备任务执行异常: device={}, task={}", deviceId, task, e);
-                }
+                } finally { currentDevice.remove(); }
             });
             return true;
         } catch (RejectedExecutionException e) {
@@ -86,6 +88,23 @@ public class DeviceTaskExecutor {
                     deviceId, task, stripes.length);
             return false;
         }
+    }
+
+    /** Submit a short admission/configuration task; callers may await outside the device lane. */
+    public <T> java.util.concurrent.CompletableFuture<T> submit(String deviceId, String task,
+            java.util.function.Supplier<T> action) {
+        var result = new java.util.concurrent.CompletableFuture<T>();
+        if (java.util.Objects.equals(deviceId, currentDevice.get()) && deviceId != null) {
+            try { result.complete(action.get()); }
+            catch (Throwable error) { result.completeExceptionally(error); }
+            return result;
+        }
+        boolean accepted = execute(deviceId, task, () -> {
+            try { result.complete(action.get()); }
+            catch (Throwable error) { result.completeExceptionally(error); }
+        });
+        if (!accepted) result.completeExceptionally(new RejectedExecutionException("device_queue_full"));
+        return result;
     }
 
     /** 同设备恒定落在同一条跑道上——顺序保证就靠这一点。 */

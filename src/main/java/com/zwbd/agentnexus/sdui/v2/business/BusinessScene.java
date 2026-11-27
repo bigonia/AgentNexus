@@ -75,7 +75,7 @@ public record BusinessScene(String id, String name, List<TriggerBinding> binding
      * 从**部署记录**里固化的形态还原。
      *
      * <p>注意它不是 {@link #toWire()} 的逆：部署记录为了让"设备当时收到的是什么"可以逐字核对与
-     * 恢复，在 wire 之上多存了 {@code triggerId} / {@code source} / {@code contextRef}（见
+     * 恢复，在 wire 之上多存了 {@code triggerId} / {@code source}（见
      * 编译期的运行时元数据），因为这些是平台侧的语义，
      * 丢了就再也拼不回绑定与上下文的对应关系。</p>
      */

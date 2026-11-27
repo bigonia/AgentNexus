@@ -68,7 +68,7 @@ public final class V2TestSupport {
     }
 
     public static DeviceHandshake handshake(String deviceId, String commandHash, String uiHash) {
-        return new DeviceHandshake(deviceId, "lcd085.v2", commandHash, uiHash);
+        return new DeviceHandshake(deviceId, "lcd085.v3", commandHash, uiHash);
     }
 
     // ── 能力协商 ────────────────────────────────────────────────────────────
@@ -81,7 +81,7 @@ public final class V2TestSupport {
      * 会漏掉"hash 不匹配"和"ready 早于 schema"这两类真实故障。</p>
      */
     public static void bootstrapCapability(CapabilityRegistryV2 registry, String deviceId) {
-        registry.onHello(deviceId, "lcd085.v2",
+        registry.onHello(deviceId, "lcd085.v3",
                 SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
         registry.bind(deviceId, terminalSchema(SchemaKind.COMMAND, SimulatedLcd085Device.COMMAND_SCHEMA_JSON));
         registry.bind(deviceId, terminalSchema(SchemaKind.UI, SimulatedLcd085Device.UI_SCHEMA_JSON));

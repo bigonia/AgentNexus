@@ -1,0 +1,11 @@
+{
+  "city": "SUQIAN",
+  "temperature": 15,
+  "condition": "晴",
+  "low": 7,
+  "high": 18,
+  "humidity": 64,
+  "wind": 3.8,
+  "updated": "17:00",
+  "is_day": false
+}

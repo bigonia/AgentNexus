@@ -42,9 +42,10 @@ import urllib.error
 import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SIMULATOR = os.path.join(REPO_ROOT, "docs", "sdui", "terminal", "lcd085_platform_simulator.py")
 
-DEFAULT_TENANT = "default"
+DEFAULT_TENANT = "sdui-acceptance"
 GOOD_ID = "biz_m4_acceptance"
 BAD_ID = "biz_m4_bad"
 SLOTS_ID = "biz_m4_slots"
@@ -86,7 +87,7 @@ def http(base: str, method: str, path: str, body: dict | None = None,
     if tenant:
         request.add_header("X-Space-Id", tenant)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
             return response.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as error:
@@ -128,6 +129,29 @@ class Terminal:
         self.handle.close()
 
 
+def _claim_code(log_path: str) -> str | None:
+    try:
+        with open(log_path, encoding="utf-8") as terminal_log:
+            lines = terminal_log.readlines()
+    except OSError:
+        return None
+    for line in lines:
+        if not line.startswith("← "):
+            continue
+        try:
+            message = json.loads(line[2:])
+        except json.JSONDecodeError:
+            continue
+        body = message.get("body") or {}
+        if body.get("sectionId") != "claim_code_screen":
+            continue
+        text = ((body.get("fields") or {}).get("text") or "")
+        match = re.match(r"([A-Z0-9]{3})\s+([A-Z0-9]{3})", text)
+        if match:
+            return "".join(match.groups())
+    return None
+
+
 def _online(base: str, device: str) -> bool:
     _, payload = http(base, "GET", f"/api/v1/sdui/capabilities/{device}/sync")
     return (payload.get("data") or {}).get("online") is True
@@ -139,7 +163,7 @@ def good_definition() -> dict:
     · `initial` —— 首环节（无 entry，平台部署时激活）；`ui.show` 落在本机 → 占一格 scene
     · `press`   —— 设备触发器挂在 main 上（text_section 不是菜单，按键不冲突）
     · `say`     —— 外部触发器给一个 `value:text`；`@say.value` 被两处引用：
-                   一次作为 ai.tts 的入参（类型正好匹配），一次绑到 body 字段（string）。
+                   一次作为 ai.tts 的入参（类型正好匹配），一次绑到 text 字段（string）。
                    刻意不写 produces：好定义必须零 warning，"产出了没人用"才好单独观测。
     """
     return {
@@ -148,7 +172,7 @@ def good_definition() -> dict:
         "devices": {"local": {}},
         "uis": [
             {"key": "main", "template": "text_section",
-             "fields": {"title": "M4", "body": "待机"}},
+             "fields": {"title": "M4", "text": "待机"}},
         ],
         "flows": [
             {"key": "initial", "steps": [
@@ -163,7 +187,7 @@ def good_definition() -> dict:
              "steps": [
                  {"action": "ai.tts", "with": {"text": "@say.value"}},
                  {"target": "local", "action": "ui.show", "ui": "main",
-                  "bind": {"body": "@say.value"}},
+                  "bind": {"text": "@say.value"}},
              ]},
         ],
         "mirror": False,
@@ -180,12 +204,12 @@ def bad_definition() -> dict:
       3 cross_own —— 产出 @shared.text（给环节 2 制造跨环节引用的事实）
       4 dup       —— 两步都产出 @dup.audio                            → reference_duplicated
       5 types     —— 类型错误三连 + 字段错误两连：
-                     · bind.body ← @types.count（number → text，不许转换）
+                   · bind.text ← @types.count（number → text，不许转换）
                      · bind.nope（模板里没有的字段）                    → ui_field_unknown
                      · ai.stt.with.audio ← @types.words（text → audio，可插 ai.tts）
-                     · bind.body ← @made.audio（audio → text，可插 ai.stt）
+                   · bind.text ← @made.audio（audio → text，可插 ai.stt）
                      · entry.values.garbage 类型名写错                 → reference_type_unknown
-      6 hard_bind —— metric_section 的 metrics 字段不可参数化          → ui_field_not_parameterizable
+      6 hard_bind —— metrics_section.items 接受 series 引用
       7 menu_nav  —— menu_section 上绑了 button.plus.short_press     → menu_native_conflict
                      （终端约定：菜单拿走 plus/pwr 两键，绑了规则整次视图下发被拒）
     """
@@ -195,9 +219,10 @@ def bad_definition() -> dict:
         "devices": {"local": {}},
         "uis": [
             {"key": "main", "template": "text_section",
-             "fields": {"title": "M4", "body": "坏定义"}},
+             "fields": {"title": "M4", "text": "坏定义"}},
             {"key": "menu", "template": "menu_section", "fields": {}},
-            {"key": "metrics", "template": "metric_section", "fields": {}},
+            {"key": "metrics", "template": "metrics_section", "fields": {
+                "items": [{"label": "A", "value": "1"}, {"label": "B", "value": "2"}]}},
         ],
         "flows": [
             {"key": "ghost",
@@ -231,18 +256,18 @@ def bad_definition() -> dict:
                                   "garbage": "voiceprint"}},
              "steps": [
                  {"target": "local", "action": "ui.show", "ui": "main",
-                  "bind": {"body": "@types.count", "nope": "@types.words"}},
+                  "bind": {"text": "@types.count", "nope": "@types.words"}},
                  {"action": "ai.stt", "with": {"audio": "@types.words"}},
                  {"action": "ai.tts", "with": {"text": "hi"},
                   "produces": {"audio": "@made.audio"}},
                  {"target": "local", "action": "ui.show", "ui": "main",
-                  "bind": {"body": "@made.audio"}},
+                  "bind": {"text": "@made.audio"}},
              ]},
             {"key": "hard_bind",
              "entry": {"kind": "external", "name": "hard_bind", "values": {"m": "series"}},
              "steps": [
                  {"target": "local", "action": "ui.show", "ui": "metrics",
-                  "bind": {"metrics": "@hard_bind.m"}},
+                 "bind": {"items": "@hard_bind.m"}},
              ]},
             {"key": "menu_nav",
              "entry": {"kind": "device", "ui": "menu",
@@ -267,7 +292,7 @@ def slots_definition() -> dict:
         "devices": {"local": {}},
         "uis": [
             {"key": "home", "template": "text_section",
-             "fields": {"title": "家", "body": "本机"}},
+             "fields": {"title": "家", "text": "本机"}},
             {"key": "peer_screen", "owner": "target", "template": "text_section",
              "fields": {"title": "对端"}},
         ],
@@ -285,7 +310,7 @@ def slots_definition() -> dict:
 
 def validate(base: str, business_id: str, query: str = "") -> tuple[int, dict]:
     status, body = http(base, "GET",
-                        f"/api/v1/sdui/debug/business-definitions/{business_id}/validate{query}")
+                        f"/api/v1/sdui/businesses/{business_id}/diagnostics/validate{query}")
     return status, (body.get("data") or {})
 
 
@@ -304,12 +329,12 @@ def at(problems: list[dict], code: str, location: str) -> dict | None:
 def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float) -> None:
     print(f"== M4 对拍 device={device} tenant={DEFAULT_TENANT} base={base} ==", flush=True)
 
-    status, _ = http(base, "GET", "/api/v1/sdui/events/catalog")
+    status, _ = http(base, "GET", "/api/v1/sdui/catalog")
     if not check.add("平台就绪", status == 200, f"HTTP {status}"):
         return
 
     # ── 1. 好定义：全绿 + facts ────────────────────────────────────────────
-    status, body = http(base, "PUT", f"/api/v1/sdui/debug/business-definitions/{GOOD_ID}",
+    status, body = http(base, "PUT", f"/api/v1/sdui/businesses/{GOOD_ID}",
                         good_definition())
     if not check.add("1. 好定义（三个环节）保存成功",
                      status == 200 and body.get("code") == 20000, f"HTTP {status} body={body}"):
@@ -353,7 +378,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
               f"quota={quota}")
 
     # ── 2. 坏定义：五类错误逐条定位 ──────────────────────────────────────────
-    status, body = http(base, "PUT", f"/api/v1/sdui/debug/business-definitions/{BAD_ID}",
+    status, body = http(base, "PUT", f"/api/v1/sdui/businesses/{BAD_ID}",
                         bad_definition())
     check.add("7. 坏定义保存成功（保存不拦——校验是部署前的门禁，不是编辑器的枷锁）",
               status == 200 and body.get("code") == 20000, f"HTTP {status} body={body}")
@@ -393,7 +418,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
               and "text" in str(problem.get("expected")),
               f"problem={problem}")
 
-    problem = at(problems, "type_mismatch", "flows[5].steps[0].bind.body")
+    problem = at(problems, "type_mismatch", "flows[5].steps[0].bind.text")
     check.add("14. number 绑到 text 字段 → type_mismatch 且**没有** converter"
               "（只有 text ↔ audio 允许转换，R13）",
               problem is not None and problem.get("expected") == "text"
@@ -406,7 +431,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
               and problem.get("actual") == "text" and problem.get("converter") == "ai.tts",
               f"problem={problem}")
 
-    problem = at(problems, "type_mismatch", "flows[5].steps[3].bind.body")
+    problem = at(problems, "type_mismatch", "flows[5].steps[3].bind.text")
     check.add("16. audio 绑到 text 字段 → converter=ai.stt（反方向也能一键插）",
               problem is not None and problem.get("expected") == "text"
               and problem.get("actual") == "audio" and problem.get("converter") == "ai.stt",
@@ -414,14 +439,13 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
 
     problem = at(problems, "ui_field_unknown", "flows[5].steps[0].bind.nope")
     check.add("17. 字段不在模板里 → ui_field_unknown，期望列出真实可选字段",
-              problem is not None and "body" in str(problem.get("expected"))
+              problem is not None and "text" in str(problem.get("expected"))
               and "nope" in str(problem.get("actual")),
               f"problem={problem}")
 
-    problem = at(problems, "ui_field_not_parameterizable",
-                 "flows[6].steps[0].bind.metrics")
-    check.add("18. 不可参数化的字段（metric_section.metrics）→ 只能写字面值",
-              problem is not None and "metrics" in str(problem.get("actual")),
+    problem = at(problems, "type_mismatch", "flows[6].steps[0].bind.items")
+    check.add("18. metrics_section.items 接受 series 引用，符合模板的动态数组契约",
+              problem is None,
               f"problem={problem}")
 
     problem = at(problems, "menu_native_conflict", "flows[7].entry.interaction")
@@ -462,7 +486,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
               coverage, f"locations={sorted(locations)}")
 
     # ── 3. 槽位与对端条件式 ─────────────────────────────────────────────────
-    http(base, "PUT", f"/api/v1/sdui/debug/business-definitions/{SLOTS_ID}",
+    http(base, "PUT", f"/api/v1/sdui/businesses/{SLOTS_ID}",
          slots_definition())
     _, slots = validate(base, SLOTS_ID)
     slot_problems = slots.get("problems") or []
@@ -481,7 +505,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
               mirror is not None and mirror.get("severity") == "warning",
               f"problem={mirror}")
 
-    http(base, "PUT", f"/api/v1/sdui/debug/business-definitions/{TUNUSED_ID}", {
+    http(base, "PUT", f"/api/v1/sdui/businesses/{TUNUSED_ID}", {
         "id": TUNUSED_ID, "name": "声明了对端没用", "mirror": False,
         "devices": {"local": {}, "target": {}},
         "uis": [], "flows": [
@@ -495,7 +519,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
               warn is not None and warn.get("severity") == "warning",
               f"problem={warn}")
 
-    http(base, "PUT", f"/api/v1/sdui/debug/business-definitions/{NOLOCAL_ID}", {
+    http(base, "PUT", f"/api/v1/sdui/businesses/{NOLOCAL_ID}", {
         "id": NOLOCAL_ID, "name": "没声明本机", "mirror": False,
         "devices": {},
         "uis": [], "flows": [
@@ -512,7 +536,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
 
     # ── 4. 门禁：坏定义冻结被拒，好定义冻结成功 ────────────────────────────
     status, body = http(base, "POST",
-                        f"/api/v1/sdui/debug/business-definitions/{BAD_ID}/freeze",
+                        f"/api/v1/sdui/businesses/{BAD_ID}/deployments",
                         {"localDeviceId": device})
     detail = str(body.get("message") or "") + str(body.get("data") or "")
     check.add("28. 坏定义无法冻结 → config_invalid，问题清单随响应给出"
@@ -527,8 +551,19 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
         if not check.add("29. 模拟终端完成协商并在线", ready is True,
                          f"online={_online(base, device)}"):
             return
+        owned_status, owned_body = http(base, "GET", f"/api/v1/sdui/devices/{device}")
+        if owned_status == 200 and (owned_body.get("data") or {}).get("registrationStatus") == "CLAIMED":
+            claim_status, claim_body, code = 200, {"code": 20000}, "already-claimed"
+        else:
+            code = wait_for(lambda: _claim_code(terminal.log_path), 5.0)
+            claim_status, claim_body = http(
+                base, "POST", f"/api/v1/sdui/devices/{device}/claim",
+                {"claimCode": code, "deviceName": "M4 acceptance simulator"}) if code else (0, {})
+        check.add("29a. 新设备通过认领码绑定到验收租户",
+                  claim_status == 200 and claim_body.get("code") == 20000,
+                  f"HTTP {claim_status} claimCodeReceived={bool(code)} body={claim_body}")
         status, body = http(base, "POST",
-                            f"/api/v1/sdui/debug/business-definitions/{GOOD_ID}/freeze",
+                            f"/api/v1/sdui/businesses/{GOOD_ID}/deployments",
                             {"localDeviceId": device})
         frozen = body.get("data") or {}
         check.add("30. 好定义冻结成功（门禁不误伤：deploymentId + 凭据 + 首环节激活）",
@@ -546,7 +581,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="M4 配置期校验验收对拍")
     parser.add_argument("--base", default="http://127.0.0.1:18080")
     parser.add_argument("--ws", default=None)
-    parser.add_argument("--device", default="LCD085-SIM-M4")
+    parser.add_argument("--device", default="LCD085-SIM-001")
     parser.add_argument("--handshake-timeout", type=float, default=30.0)
     args = parser.parse_args()
 

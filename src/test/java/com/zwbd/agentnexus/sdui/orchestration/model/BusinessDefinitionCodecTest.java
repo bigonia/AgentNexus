@@ -29,6 +29,7 @@ class BusinessDefinitionCodecTest {
             {
               "id": "biz_walkie",
               "name": "对讲机",
+              "description": "与配对设备进行语音对讲",
               "devices": { "local": {}, "target": {} },
               "uis": [
                 { "key": "local_main", "owner": "local", "template": "text_section",
@@ -59,7 +60,8 @@ class BusinessDefinitionCodecTest {
                       "with": { "r": 0, "g": 96, "b": 255, "brightness": 35 } }
                   ] },
                 { "key": "peer.say",
-                  "entry": { "kind": "external", "name": "say", "values": { "value": "text" } },
+                  "entry": { "kind": "external", "name": "say", "values": { "value": "text" },
+                             "valueDescriptions": { "value": "显示给对端的内容" } },
                   "steps": [
                     { "target": "target", "action": "ui.show", "ui": "peer_main",
                       "bind": { "value": "@peer.say.value" } }
@@ -68,6 +70,21 @@ class BusinessDefinitionCodecTest {
               "mirror": true
             }
             """;
+
+    @Test
+    void uiBindingsRoundTripLiteralTextAndReferences() throws Exception {
+        Map<String, Object> config = MAPPER.readValue(WALKIE_TALKIE_JSON, Map.class);
+        BusinessDefinition definition = BusinessDefinitionCodec.fromMap(config);
+        FlowStep show = new FlowStep(DeviceRole.LOCAL, "ui.show", Map.of(), Map.of(), "local_main",
+                Map.of("title", ValueArgument.of("新的标题"),
+                        "text", ValueArgument.of("新的正文\n第二行"),
+                        "value", ValueArgument.of("@capture.text")));
+        Flow flow = Flow.of("show", FlowEntry.external("show", Map.of()), List.of(show));
+        BusinessDefinition updated = BusinessDefinition.of(definition.id(), definition.name(), "",
+                DeviceSlots.LOCAL_ONLY, definition.uis(), List.of(flow), false);
+        BusinessDefinition decoded = BusinessDefinitionCodec.fromMap(BusinessDefinitionCodec.toMap(updated));
+        assertEquals(show.bind(), decoded.flows().get(0).steps().get(0).bind());
+    }
 
     @Test
     void canonicalConfigSurvivesRoundTripLosslessly() throws Exception {
@@ -91,8 +108,8 @@ class BusinessDefinitionCodecTest {
         assertTrue(definition.devices().declaresTarget());
         assertFalse(definition.devices().isSingleDevice());
 
-        // 界面是资源，第一个即初始界面
-        assertEquals("local_main", definition.initialUi().orElseThrow().key());
+        // 没有初始化环节时，页面列表不会隐式指定初始界面。
+        assertTrue(definition.initialUi().isEmpty());
 
         // 环节① 纯终端、环节② 含续接、环节③ 外部调用
         assertEquals(3, definition.flows().size());
@@ -104,8 +121,8 @@ class BusinessDefinitionCodecTest {
         // §14 这一份里三个环节**都有触发器**（都靠按键或外部调用进入）；
         // "首个环节没有 entry、由平台部署时激活"（R21）是模型的另一种合法形态，
         // 由 initialFlowIsTheOneWithoutEntry 单独覆盖
-        assertTrue(definition.flows().stream().noneMatch(Flow::isInitial));
-        assertTrue(definition.initialFlow().isEmpty());
+        assertTrue(definition.flows().stream().noneMatch(Flow::isInitialization));
+        assertTrue(definition.initializationFlow().isEmpty());
 
         // 外部触发器：名称 + 交给环节的值
         Flow peerSay = definition.flow("peer.say").orElseThrow();
@@ -154,7 +171,7 @@ class BusinessDefinitionCodecTest {
         FlowStep show = definition.flow("record.done").orElseThrow().steps().get(4);
         assertTrue(show.isUiShow());
         assertEquals("peer_main", show.ui());
-        assertEquals(Map.of("value", ValueReference.of("capture.text")), show.bind());
+        assertEquals(Map.of("value", ValueArgument.of("@capture.text")), show.bind());
     }
 
     @Test
@@ -169,24 +186,24 @@ class BusinessDefinitionCodecTest {
 
     @Test
     void initialFlowIsTheOneWithoutEntry() {
-        BusinessDefinition definition = new BusinessDefinition("biz", "业务",
+        BusinessDefinition definition = new BusinessDefinition("biz", "业务", "说明",
                 DeviceSlots.LOCAL_AND_TARGET,
                 List.of(new UiResource("main", DeviceRole.LOCAL, "text_section", Map.of())),
-                List.of(Flow.of("first", FlowEntry.implicit(), List.of()),
+                List.of(Flow.of("first", FlowEntry.initialization(), List.of()),
                         Flow.of("second", FlowEntry.device("main", "button.pwr.short_press"), List.of())),
                 true);
 
-        assertEquals("first", definition.initialFlow().orElseThrow().key());
+        assertEquals("first", definition.initializationFlow().orElseThrow().key());
         assertTrue(definition.usesTarget());
         assertTrue(definition.mirrorEffective());
     }
 
     @Test
     void singleDeviceConfigDisablesMirror() {
-        BusinessDefinition definition = new BusinessDefinition("biz", "业务",
+        BusinessDefinition definition = new BusinessDefinition("biz", "业务", "",
                 DeviceSlots.LOCAL_ONLY,
                 List.of(new UiResource("main", DeviceRole.LOCAL, "text_section", Map.of())),
-                List.of(Flow.of("first", FlowEntry.implicit(),
+                List.of(Flow.of("first", FlowEntry.initialization(),
                         List.of(FlowStep.deviceStep(DeviceRole.LOCAL, "audio.record.start")))),
                 true);
 
@@ -247,5 +264,84 @@ class BusinessDefinitionCodecTest {
         assertFalse(definition.devices().declaresLocal(),
                 "模型如实表达'本机缺失'，由 M4 报错，而不是在解码期替用户补上");
         assertTrue(definition.usesTarget());
+    }
+
+    @Test
+    void malformedContainerTypesFailInsteadOfBecomingEmptyConfiguration() {
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(Map.of("devices", "local")));
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(Map.of("uis", Map.of())));
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(Map.of("flows", "not-an-array")));
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(Map.of("id", 42)));
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(Map.of("mirror", "true")));
+    }
+
+    @Test
+    void producesRequiresReferencesWhileUiBindingsAcceptLiteralText() {
+        Map<String, Object> invalidProduces = Map.of("id", "biz", "flows", List.of(Map.of(
+                "key", "f", "steps", List.of(Map.of("action", "audio.record.stop",
+                        "produces", Map.of("audio", "capture.audio"))))));
+        Map<String, Object> invalidBind = Map.of("id", "biz", "flows", List.of(Map.of(
+                "key", "f", "steps", List.of(Map.of("action", "ui.show",
+                        "bind", Map.of("value", "capture.text"))))));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(invalidProduces));
+        assertEquals(ValueArgument.of("capture.text"),
+                BusinessDefinitionCodec.fromMap(invalidBind).flows().get(0).steps().get(0).bind().get("value"));
+    }
+
+    @Test
+    void missingOrUnknownTriggerKindFailsInsteadOfBecomingDeviceTrigger() {
+        Map<String, Object> missingKind = Map.of("id", "biz", "flows", List.of(Map.of(
+                "key", "f", "entry", Map.of("ui", "main", "interaction", "button.pwr"),
+                "steps", List.of())));
+        Map<String, Object> unknownKind = Map.of("id", "biz", "flows", List.of(Map.of(
+                "key", "f", "entry", Map.of("kind", "platform_source"),
+                "steps", List.of())));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(missingKind));
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(unknownKind));
+    }
+
+    @Test
+    void deviceSlotDeclarationRejectsUnknownSlotsAndUnmodeledSlotData() {
+        assertThrows(IllegalArgumentException.class, () -> BusinessDefinitionCodec.fromMap(Map.of(
+                "id", "biz", "devices", Map.of("targte", Map.of()))));
+        assertThrows(IllegalArgumentException.class, () -> BusinessDefinitionCodec.fromMap(Map.of(
+                "id", "biz", "devices", Map.of("local", Map.of("id", "device-1")))));
+        assertThrows(IllegalArgumentException.class, () -> BusinessDefinitionCodec.fromMap(Map.of(
+                "id", "biz", "devices", Map.of("target", "device-1"))));
+    }
+
+    @Test
+    void unknownUiOwnerAndStepTargetFailInsteadOfDefaultingToLocal() {
+        Map<String, Object> unknownOwner = Map.of("id", "biz", "uis", List.of(Map.of(
+                "key", "main", "owner", "locla", "template", "text_section", "fields", Map.of())));
+        Map<String, Object> unknownTarget = Map.of("id", "biz", "flows", List.of(Map.of(
+                "key", "f", "steps", List.of(Map.of("target", "remtoe", "action", "audio.play")))));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(unknownOwner));
+        assertThrows(IllegalArgumentException.class,
+                () -> BusinessDefinitionCodec.fromMap(unknownTarget));
+    }
+
+    @Test
+    void valueTypeParsingIsIndependentOfHostLocale() {
+        java.util.Locale original = java.util.Locale.getDefault();
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+            assertEquals(ValueType.IMAGE, ValueType.fromId("IMAGE"));
+            assertEquals(ValueType.AUDIO, ValueType.fromId("AUDIO"));
+        } finally {
+            java.util.Locale.setDefault(original);
+        }
     }
 }

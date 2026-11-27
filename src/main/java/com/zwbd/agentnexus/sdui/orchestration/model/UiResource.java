@@ -1,6 +1,7 @@
 package com.zwbd.agentnexus.sdui.orchestration.model;
 
-import java.util.LinkedHashMap;
+import com.zwbd.agentnexus.sdui.orchestration.json.JsonValues;
+
 import java.util.Map;
 
 /**
@@ -29,13 +30,10 @@ public record UiResource(String key,
         }
         key = key.trim();
         owner = owner == null ? DeviceRole.LOCAL : owner;
-        fields = fields == null ? Map.of() : ModelCollections.immutable(fields);
+        fields = JsonValues.immutableObject(fields);
     }
 
-    /**
-     * 界面的**初始界面**判定不在这里：第一个配置的界面就是初始界面，不需要单独标记（业务模型 §4）。
-     * 顺序由 {@link BusinessDefinition#uis()} 的次序表达。
-     */
+    /** 页面归属；资源列表位置不决定初始化展示。 */
     public boolean ownedBy(DeviceRole role) {
         return owner == role;
     }

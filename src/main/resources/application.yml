@@ -1,5 +1,9 @@
 server:
   port: 8080 # 应用运行的端口
+  error:
+    include-stacktrace: never
+    include-exception: false
+    include-message: never
 
 spring:
   application:
@@ -24,7 +28,7 @@ spring:
     # 自定义AI配置
     qwen:
       base-url: https://dashscope.aliyuncs.com/compatible-mode
-      api-key: sk-f3f3225b59f5441898aeca5124bae3f5
+      api-key: ${QWEN_API_KEY:}
       chat:
         model: qwen-flash
         temperature: 0.7
@@ -32,14 +36,16 @@ spring:
         model: text-embedding-v4
     deepseek:
       base-url: https://api.deepseek.com
-      api-key: sk-b1b3e65d5d984b839bf53dd5021363b7
+      api-key: ${DEEPSEEK_API_KEY:}
       chat:
         model: deepseek-chat
         temperature: 0.7
     # MCP配置
     mcp:
       client:
-        enabled: true
+        # MCP is optional for the base application; enable it only in a platform profile
+        # that provides a valid stdio command (for example application-macos.yml).
+        enabled: false
         type: sync
         toolcallback:
           enabled: false
@@ -68,9 +74,9 @@ spring:
 
     openai:
       base-url: https://dashscope.aliyuncs.com/compatible-mode
-      #      api-key: sk-d358b79a019c46d18fc84c1042db3042 -ds
+      # api-key: ${OPENAI_API_KEY:}
       #      qw
-      api-key: sk-f3f3225b59f5441898aeca5124bae3f5
+      api-key: ${OPENAI_API_KEY:${QWEN_API_KEY:}}
       chat:
         options:
           #          model: deepseek-chat
@@ -79,10 +85,11 @@ spring:
       embedding:
         options:
           model: text-embedding-v4
-    vectors tore:
+    vectorstore:
       pgvector:
-        # 在 DDL 脚本中创建的表名
+        # 由 Flyway 创建；不要让 Spring AI 在启动期自行执行 DDL。
         table-name: document_chunks
+        initialize-schema: false
         # 在 DDL 脚本中创建的索引类型
         index-type: HNSW
         # 向量相似度计算方式，必须与 DDL 中创建索引时使用的 ops class 一致
@@ -97,19 +104,28 @@ spring:
       memory:
         repository:
           jdbc:
-            initialize-schema: always
+            initialize-schema: never
 
   sql:
     init:
-      mode: always
+      mode: never
   jpa:
+    open-in-view: false
     properties:
       hibernate:
         tenant_identifier_resolver: com.zwbd.agentnexus.common.UserIdResolver
         jdbc:
           batch_size: 500
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
+  flyway:
+    # Development startup keeps the canonical schema in sync before Hibernate validates it.
+    # This is additive bootstrap only; legacy data cutover remains a separate manual operation.
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 0
+    clean-disabled: true
+    validate-on-migrate: true
 
 
 
@@ -119,12 +135,10 @@ spring:
 # -------------------------------------------------------------------
 logging:
   level:
-    # 设置 Spring AI 相关日志级别为 DEBUG，方便调试
-    org.springframework.ai: DEBUG
-    # 设置数据库相关日志级别，方便查看执行的 SQL
-    org.springframework.jdbc.core: DEBUG
-    # 设置项目包的日志级别为 DEBUG，启用调试日志
-    com.zwbd.agentnexus: DEBUG
+    # 默认保留业务结果与异常；细节日志可按需对具体类单独开启 DEBUG。
+    org.springframework.ai: INFO
+    org.springframework.jdbc.core: INFO
+    com.zwbd.agentnexus: INFO
 #    root: debug
 # org.springframework.ai.chat.client.DefaultChatClient: TRACE
 
@@ -138,7 +152,8 @@ management:
 
 # JWT 配置
 jwt:
-  secret: "ThisIsMyVeryLongAndSecureSecretKeyForTestingPurposesOnly123"
+  # Local development key only. Production deployments must override this value.
+  secret: agentnexus-local-development-only-signing-key-not-for-production-2026
   expiration: 86400 # Token有效期（秒），这里是24小时
 
 # -------------------------------------------------------------------
@@ -154,13 +169,29 @@ drawthings:
   default-cfg-scale: 7.0
 
 sdui:
+  agent-access:
+    public-base-url: ${SDUI_AGENT_PUBLIC_BASE_URL:https://sdui.wavelets.cn}
+  resources:
+    root: ${SDUI_RESOURCES_ROOT:upload-dir/sdui-resources}
+    block-ack-timeout-ms: 5000
+    state-timeout-ms: 30000
+    reconcile-interval-ms: 60000
+    audio-status-poll-ms: 5000
+    max-recovery-attempts: 5
+    lease-ms: 60000
   command:
     timeout-scan-ms: 3000
   telemetry:
     retention-days: 7
     retention-cron: "0 15 3 * * *"
-  tts:
+  business-runs:
+    retention-days: 30
+    retention-cron: "0 20 3 * * *"
+  audio:
     ffmpeg-path: ffmpeg
+    toggle-recording-max-duration-ms: 120000
+    toggle-recording-timeout-scan-ms: 1000
+    recording-continuation-max-age-ms: 1800000
   stt:
     whisper-path: whisper
     whisper-model: base
@@ -170,8 +201,10 @@ sdui:
   # 规则组相关上限已按终端接入指南 §5.1 的实际声明取值（8 / 16 / 4 / 31 bytes / 95 bytes）。
   v2:
     request-timeout-ms: 10000
+    business-reset-timeout-ms: 30000
     request-timeout-scan-ms: 1000
     max-binary-frame-bytes: 8192
+    max-message-bytes: 9216
     max-control-queue: 256
     max-scenes: 8
     max-bindings-per-scene: 16
@@ -179,5 +212,9 @@ sdui:
     max-scene-id-bytes: 31
     max-token-length: 95
     audio-receive-timeout-ms: 15000
+    max-uplink-audio-bytes: 2097152
+    external-trigger-queue-depth: 32
+    external-trigger-continuation-timeout-seconds: 120
+    external-trigger-late-report-grace-ms: 120000
+    external-trigger-expiration-scan-ms: 1000
     audio-timeout-scan-ms: 2000
-    canvas-pending-frame-depth: 1

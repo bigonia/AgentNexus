@@ -24,6 +24,73 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${PORT:-18080}"
 PROFILE="${PROFILE:-macos}"
 CONSOLE_LOG="${CONSOLE_LOG:-$REPO_ROOT/logs/platform-console.log}"
+APP_MAIN_CLASS="com.zwbd.agentnexus.DbCrawlerV4Application"
+
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "${#PORT}" -gt 5 ]; then
+  echo "无效 PORT（要求 1–65535 的数字）: $PORT" >&2
+  exit 2
+fi
+PORT="$((10#$PORT))"
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  echo "无效 PORT（要求 1–65535 的数字）: $PORT" >&2
+  exit 2
+fi
+
+listeners_on_port() {
+  lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null || true
+}
+
+is_agentnexus_listener() {
+  local pid="$1"
+  local command
+  command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  [[ "$command" == *"$APP_MAIN_CLASS"* ]]
+}
+
+stop_agentnexus_listeners() {
+  local pids pid remaining
+  pids="$(listeners_on_port)"
+  [ -z "$pids" ] && return 0
+
+  for pid in $pids; do
+    if ! is_agentnexus_listener "$pid"; then
+      echo "拒绝重启：端口 $PORT 的监听进程无法确认为 AgentNexus（pid=$pid）" >&2
+      ps -p "$pid" -o command= >&2 || true
+      return 2
+    fi
+  done
+
+  echo "停止 AgentNexus 监听进程: $pids"
+  for pid in $pids; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for _ in $(seq 1 20); do
+    [ -z "$(listeners_on_port)" ] && return 0
+    sleep 0.5
+  done
+
+  remaining="$(listeners_on_port)"
+  for pid in $remaining; do
+    if ! is_agentnexus_listener "$pid"; then
+      echo "拒绝强制结束端口 $PORT 上无法确认归属的监听进程（pid=$pid）" >&2
+      ps -p "$pid" -o command= >&2 || true
+      return 2
+    fi
+  done
+  if [ -n "$remaining" ]; then
+    echo "AgentNexus 未响应 TERM，强制结束: $remaining"
+    for pid in $remaining; do
+      kill -9 "$pid" 2>/dev/null || true
+    done
+    sleep 1
+  fi
+
+  remaining="$(listeners_on_port)"
+  if [ -n "$remaining" ]; then
+    echo "端口 $PORT 仍被占用，取消启动新实例: $remaining" >&2
+    return 1
+  fi
+}
 
 cd "$REPO_ROOT" || exit 1
 
@@ -33,37 +100,27 @@ if [ -d target/maven-status ]; then
   mv target/maven-status "target/maven-status.bak.$(date +%s)" 2>/dev/null || true
 fi
 
-# 停掉占用该端口的实例。先 TERM 再确认，避免新旧两个实例同时监听（实测会导致
-# 一半请求打到旧进程，对拍结果随机漂移）。
-PIDS="$(lsof -ti:"$PORT" 2>/dev/null || true)"
-if [ -n "$PIDS" ]; then
-  echo "停止占用 $PORT 的进程: $PIDS"
-  # shellcheck disable=SC2086
-  kill $PIDS 2>/dev/null || true
-  for _ in $(seq 1 20); do
-    [ -z "$(lsof -ti:"$PORT" 2>/dev/null || true)" ] && break
-    sleep 0.5
-  done
-  REMAIN="$(lsof -ti:"$PORT" 2>/dev/null || true)"
-  if [ -n "$REMAIN" ]; then
-    echo "仍在监听，强制结束: $REMAIN"
-    # shellcheck disable=SC2086
-    kill -9 $REMAIN 2>/dev/null || true
-    sleep 1
-  fi
-fi
+# 只停止可验证属于 AgentNexus 的监听 socket；不按端口盲杀其他应用。
+stop_agentnexus_listeners || exit $?
 
 mkdir -p "$REPO_ROOT/logs"
 : > "$CONSOLE_LOG"
 
 echo "启动平台: port=$PORT profile=$PROFILE 控制台日志=$CONSOLE_LOG"
-# MAVEN_HOME= 是必需的：Git Bash 导出的 MAVEN_HOME 带反斜杠路径，会让 mvnw 报错。
-MAVEN_HOME= nohup ./mvnw spring-boot:run \
-  -Dspring-boot.run.profiles="$PROFILE" \
-  -Dspring-boot.run.arguments="--server.port=$PORT --spring.ai.mcp.client.enabled=false" \
-  -DskipTests >> "$CONSOLE_LOG" 2>&1 &
-
-APP_PID=$!
-disown "$APP_PID" 2>/dev/null || true
-echo "已拉起 mvnw 进程 pid=$APP_PID"
+# 使用新 session 启动，避免验收脚本/工具 shell 结束时连带终止 Spring 进程。
+# Python 的 start_new_session 在 macOS 与 Linux 均可用，不依赖 macOS 缺省未安装的 setsid。
+python3 -c 'import os, subprocess, sys
+root, log_path, port, profile = sys.argv[1:]
+env = os.environ.copy()
+env["MAVEN_HOME"] = ""
+args = [os.path.join(root, "mvnw"), "spring-boot:run",
+        f"-Dspring-boot.run.profiles={profile}",
+        f"-Dspring-boot.run.arguments=--server.port={port} --spring.ai.mcp.client.enabled=false",
+        "-DskipTests"]
+log = open(log_path, "ab", buffering=0)
+process = subprocess.Popen(args, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                           stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                           close_fds=True)
+print(f"已拉起脱离调用会话的 mvnw 进程 pid={process.pid}")' \
+  "$REPO_ROOT" "$CONSOLE_LOG" "$PORT" "$PROFILE"
 exit 0

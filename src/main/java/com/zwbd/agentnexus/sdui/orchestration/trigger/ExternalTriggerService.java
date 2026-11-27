@@ -1,11 +1,16 @@
 package com.zwbd.agentnexus.sdui.orchestration.trigger;
 
-import com.zwbd.agentnexus.sdui.orchestration.store.BusinessDeploymentStore;
-import com.zwbd.agentnexus.sdui.orchestration.store.BusinessRunStore;
-import com.zwbd.agentnexus.sdui.v2.business.InteractionToken;
-import com.zwbd.agentnexus.sdui.v2.business.InteractionTokenService;
-import com.zwbd.agentnexus.sdui.v2.display.ScreenOwnershipStore;
+import com.zwbd.agentnexus.sdui.orchestration.deploy.DeploymentSnapshot;
+import com.zwbd.agentnexus.sdui.orchestration.deploy.DeviceDeploymentSelection;
+import com.zwbd.agentnexus.sdui.orchestration.contract.BusinessDeploymentStore;
+import com.zwbd.agentnexus.sdui.orchestration.contract.BusinessRunStore;
+import com.zwbd.agentnexus.sdui.orchestration.contract.ExternalTriggerRuntimePort;
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionTokenPort;
+import com.zwbd.agentnexus.sdui.orchestration.contract.ScreenOwnership;
+import com.zwbd.agentnexus.sdui.orchestration.contract.ScreenOwnership.Ownership;
+import com.zwbd.agentnexus.sdui.orchestration.plan.FrozenScenePlan;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -37,19 +42,22 @@ import java.util.Optional;
 @Service
 public class ExternalTriggerService {
 
-    private final InteractionTokenService tokenService;
+    private final InteractionTokenPort tokenService;
     private final BusinessDeploymentStore deployments;
     private final BusinessRunStore runs;
-    private final ScreenOwnershipStore screenOwnership;
+    private final ScreenOwnership screenOwnership;
+    private final ExternalTriggerRuntimePort externalRuntime;
 
-    public ExternalTriggerService(InteractionTokenService tokenService,
+    public ExternalTriggerService(InteractionTokenPort tokenService,
                                   BusinessDeploymentStore deployments,
                                   BusinessRunStore runs,
-                                  ScreenOwnershipStore screenOwnership) {
+                                  ScreenOwnership screenOwnership,
+                                  ExternalTriggerRuntimePort externalRuntime) {
         this.tokenService = tokenService;
         this.deployments = deployments;
         this.runs = runs;
         this.screenOwnership = screenOwnership;
+        this.externalRuntime = externalRuntime;
     }
 
     /**
@@ -69,12 +77,12 @@ public class ExternalTriggerService {
         if (triggerName == null || triggerName.isBlank()) {
             return reject(TriggerOutcome.Codes.UNKNOWN_TRIGGER, 404, "没有指定触发器名称", List.of());
         }
-        Optional<InteractionToken> resolved = tokenService.resolveExternal(credential);
+        Optional<InteractionTokenPort.TokenContext> resolved = tokenService.resolveExternal(credential);
         if (resolved.isEmpty()) {
             return reject(TriggerOutcome.Codes.UNKNOWN_CREDENTIAL, 401,
                     "凭据无效（不存在、已撤销，或不是对外凭据）", List.of());
         }
-        InteractionToken token = resolved.get();
+        InteractionTokenPort.TokenContext token = resolved.get();
         String deploymentId = token.deploymentId();
         if (deploymentId == null || deploymentId.isBlank()) {
             // 对外凭据在签发时必然绑定部署（D3）。缺了它就是这张行被改坏了，不能猜一个部署。
@@ -83,12 +91,12 @@ public class ExternalTriggerService {
         }
 
         // 作用域：这一查询按调用方租户过滤，查不到即"不属于调用方 / 未装上 / 已卸下"
-        Optional<BusinessDeploymentStore.Deployment> found = deployments.find(deploymentId);
+        Optional<DeploymentSnapshot> found = deployments.find(deploymentId);
         if (found.isEmpty() || !found.get().isActive()) {
             return reject(TriggerOutcome.Codes.NO_ACTIVE_DEPLOYMENT, 404,
                     "当前作用域下找不到仍然生效的部署：" + deploymentId, List.of());
         }
-        BusinessDeploymentStore.Deployment deployment = found.get();
+        DeploymentSnapshot deployment = found.get();
         if (businessId != null && !businessId.isBlank() && !businessId.equals(deployment.businessId())) {
             return reject(TriggerOutcome.Codes.BUSINESS_MISMATCH, 404,
                     "凭据属于业务 " + deployment.businessId() + "，不是 " + businessId, List.of());
@@ -100,12 +108,17 @@ public class ExternalTriggerService {
                     "凭据所属设备不在这次部署的绑定里：" + deviceId, List.of());
         }
 
-        Optional<Map<String, Object>> plan = deployment.planOf(deviceId);
+        if (!DeviceDeploymentSelection.hasAppliedConfig(deployment, deviceId)) {
+            return reject(TriggerOutcome.Codes.INSTANCE_NOT_APPLIED, 409,
+                    "此设备尚未确认安装该业务实例，或实例正在卸载", List.of());
+        }
+
+        Optional<FrozenScenePlan> plan = deployment.planOf(deviceId);
         if (plan.isEmpty()) {
             return reject(TriggerOutcome.Codes.NO_FROZEN_PLAN, 409,
                     "部署记录里没有这台设备的冻结计划：" + deviceId, List.of());
         }
-        TriggerCatalog catalog = TriggerPlanCodec.fromDevicePlan(deployment.businessId(), plan.get());
+        TriggerCatalog catalog = plan.get().triggers();
 
         Optional<TriggerEntry> entry = catalog.external(triggerName.trim());
         if (entry.isEmpty()) {
@@ -127,26 +140,76 @@ public class ExternalTriggerService {
             BusinessRunStore.Run run = existing.get();
             log.info("重复投递被去重: device={}, trigger={}, invocation={}, run={}",
                     deviceId, source, invocationId, run.id());
-            return new TriggerOutcome.Accepted(new TriggerOutcome.Invocation(
-                    run.invocationId(), run.id(), run.businessId(), run.deploymentId(), run.businessVersion(),
-                    run.deviceId(), run.flowKey(), run.triggerSource(), idempotencyKey, true, run.startedAt()));
+            return new TriggerOutcome.Accepted(invocation(run, idempotencyKey, true));
         }
 
-        // 值只在本次交互内有效（业务模型 §3），因此**不进**执行记录——那张表是"停在哪一步"的答案，
-        // 不是回放日志（R18）。它随 Invocation 返回给执行侧使用。
-        BusinessRunStore.Run run = runs.begin(deployment.businessId(), deploymentId,
-                deployment.businessVersion(), deviceId, entry.get().flowKey(), source, invocationId);
-        screenOwnership.assign(deviceId, new ScreenOwnershipStore.Ownership(
-                deployment.businessId(), deploymentId, deployment.businessVersion(), entry.get().flowKey(),
-                source, run.startedAt()));
-        log.info("外部触发已受理: business={}, trigger={}, device={}, flow={}, invocation={}",
-                deployment.businessId(), source, deviceId, entry.get().flowKey(), invocationId);
-        return new TriggerOutcome.Accepted(new TriggerOutcome.Invocation(
-                run.invocationId(), run.id(), run.businessId(), run.deploymentId(), run.businessVersion(),
-                run.deviceId(), run.flowKey(), run.triggerSource(), idempotencyKey, false, run.startedAt()));
+        // 值只在本次交互内有效（业务模型 §3），不进入已完成运行的历史快照。
+        // 若外部触发需要等待设备首报，则 BusinessRunStore 只在活动续接期间暂存它们，
+        // 以支持平台重启恢复；报告认领或运行终结时立即清除。
+        BusinessRunStore.Run run;
+        try {
+            run = runs.begin(deployment.businessId(), deploymentId,
+                    deviceId, entry.get().flowKey(), source, invocationId);
+        } catch (DataIntegrityViolationException concurrentDuplicate) {
+            // The unique (device_id, invocation_id) index arbitrates concurrent first deliveries.
+            // The losing request must observe the winner as an idempotent replay, not return 500.
+            Optional<BusinessRunStore.Run> created = runs.findByInvocationId(deviceId, invocationId);
+            if (created.isEmpty()) {
+                throw concurrentDuplicate;
+            }
+            BusinessRunStore.Run concurrentWinner = created.get();
+            log.info("并发幂等请求复用执行记录: business={}, deployment={}, device={}, trigger={}, invocation={}, run={}, status={}",
+                    businessId, deploymentId, deviceId, source, invocationId, concurrentWinner.id(),
+                    concurrentWinner.status());
+            return new TriggerOutcome.Accepted(invocation(concurrentWinner, idempotencyKey, true));
+        }
+
+        boolean hasPlatformSteps = plan.get().platformSteps().stream()
+                .anyMatch(step -> entry.get().flowKey().equals(step.flowKey()));
+        ExternalTriggerRuntimePort.Result execution;
+        try {
+            execution = externalRuntime.trigger(deployment, deviceId, entry.get().flowKey(),
+                    run.id(), invocationId, validation.values());
+        } catch (RuntimeException e) {
+            String reason = e.getMessage() == null || e.getMessage().isBlank()
+                    ? e.getClass().getSimpleName() : e.getMessage();
+            execution = new ExternalTriggerRuntimePort.Result(false, reason);
+        }
+        if (!execution.accepted()) {
+            String error = execution.error() == null || execution.error().isBlank()
+                    ? "external_trigger_failed" : execution.error();
+            runs.complete(run.id(), deviceId, BusinessRunStore.STATUS_FAILED,
+                    0, "business.trigger", error, List.of());
+        } else {
+            if (!hasPlatformSteps) {
+                runs.complete(run.id(), deviceId, BusinessRunStore.STATUS_PASSED,
+                        null, null, null, List.of());
+            } else {
+                BusinessRunStore.Run continued = runs.findByInvocationId(deviceId, invocationId).orElse(run);
+                // A successful terminal trigger with platform steps is accepted even if the HTTP
+                // caller's wait window ended first. Keep the run truthful as running until the
+                // report-driven continuation writes its actual terminal result.
+                run = continued;
+            }
+        }
+        BusinessRunStore.Run finished = runs.findByInvocationId(deviceId, invocationId).orElse(run);
+        log.info("外部触发处理完成: business={}, deployment={}, trigger={}, device={}, flow={}, invocation={}, run={}, status={}, terminal={}, stoppedAt={}, error={}",
+                deployment.businessId(), deploymentId, source, deviceId,
+                entry.get().flowKey(), invocationId, finished.id(), finished.status(), finished.isTerminal(),
+                finished.stoppedAtIndex(), finished.error());
+        return new TriggerOutcome.Accepted(invocation(finished, idempotencyKey, false));
     }
 
-    private static TriggerOutcome reject(String code, int status, String message, List<String> details) {
+    private static TriggerOutcome.Invocation invocation(BusinessRunStore.Run run, String idempotencyKey,
+                                                        boolean duplicate) {
+        return new TriggerOutcome.Invocation(run.invocationId(), run.id(), run.businessId(), run.deploymentId(),
+                 run.deviceId(), run.flowKey(), run.triggerSource(), idempotencyKey,
+                duplicate, run.startedAt(), run.status(), run.isTerminal(), run.stoppedAtIndex(), run.stoppedAtAction(),
+                run.error(), run.stepSummaries());
+    }
+
+    private TriggerOutcome reject(String code, int status, String message, List<String> details) {
+        log.warn("外部触发被拒绝: code={}, httpStatus={}", code, status);
         return new TriggerOutcome.Rejected(code, status, message, details);
     }
 }

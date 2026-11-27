@@ -7,6 +7,7 @@ import org.springframework.web.socket.WebSocketSession;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 一个设备的当前有效连接。
@@ -23,6 +24,8 @@ public class DeviceConnection {
     private final long generation;
     private final WebSocketSession session;
     private final Instant connectedAt;
+    /** Fair outbound gate: synchronous control sends queued ahead of best-effort Canvas frames. */
+    private final ReentrantLock outboundLock = new ReentrantLock(true);
 
     private DeviceHandshake handshake;
 
@@ -68,5 +71,9 @@ public class DeviceConnection {
 
     public String sessionId() {
         return session != null ? session.getId() : null;
+    }
+
+    public ReentrantLock outboundLock() {
+        return outboundLock;
     }
 }

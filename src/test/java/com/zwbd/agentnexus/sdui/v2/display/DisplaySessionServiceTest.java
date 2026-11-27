@@ -25,15 +25,7 @@ class DisplaySessionServiceTest {
         assertFalse(sessions.hasActiveView("dev-1"));
     }
 
-    @Test
-    @DisplayName("三种主视图互斥，新视图完整替换旧视图")
-    void viewsAreMutuallyExclusive() {
-        assertEquals(DisplaySessionService.ViewMode.NONE, sessions.beginSection("dev-1"));
-        assertEquals(DisplaySessionService.ViewMode.SECTION, sessions.beginImage("dev-1", 128, 128, 16, 8192L));
-        assertEquals(DisplaySessionService.ViewMode.IMAGE, sessions.openCanvas("dev-1", 32, 32, 16, 10));
-        assertEquals(DisplaySessionService.ViewMode.CANVAS, sessions.beginSection("dev-1"));
-        assertEquals(DisplaySessionService.ViewMode.SECTION, sessions.modeOf("dev-1"));
-    }
+
 
     @Test
     @DisplayName("切换主视图会清除上一会话的参数")
@@ -45,34 +37,24 @@ class DisplaySessionServiceTest {
         assertTrue(sessions.canvasSpec("dev-1").isEmpty(), "切到 Section 后不应残留 Canvas 会话");
     }
 
-    @Test
-    @DisplayName("图片数据在活动会话内累加，恰好到达期望长度算完整")
-    void tracksImageProgress() {
-        sessions.beginImage("dev-1", 128, 128, 16, 10L);
 
-        assertEquals(4L, sessions.onImageChunk("dev-1", new byte[4]));
-        assertEquals(10L, sessions.onImageChunk("dev-1", new byte[6]));
-        assertTrue(sessions.completeImage("dev-1"));
-        assertEquals(DisplaySessionService.ViewMode.NONE, sessions.modeOf("dev-1"));
-    }
+
+
+
+
+
+
 
     @Test
-    @DisplayName("图片数据不足时结束返回不完整，且状态被清空")
-    void incompleteImage() {
-        sessions.beginImage("dev-1", 128, 128, 16, 10L);
-        sessions.onImageChunk("dev-1", new byte[3]);
-
-        assertFalse(sessions.completeImage("dev-1"));
-        assertEquals(DisplaySessionService.ViewMode.NONE, sessions.modeOf("dev-1"));
-    }
-
-    @Test
-    @DisplayName("非图片会话期间收到图片数据返回 -1 且不影响计数")
-    void imageChunkWithoutSession() {
-        assertEquals(-1L, sessions.onImageChunk("dev-1", new byte[8]));
-
+    void remembersDisplayedImageAsAnIndependentFileSnapshot() {
+        byte[] file = {1, 2, 3};
+        sessions.rememberImage("dev-1", new DisplaySessionService.ImageSnapshot(
+                new DisplaySessionService.ImageSpec(240, 240, "png", file.length), file));
+        file[0] = 9;
+        assertEquals(1, sessions.imageSnapshot("dev-1").orElseThrow().frame()[0]);
+        assertEquals(DisplaySessionService.ViewMode.IMAGE, sessions.modeOf("dev-1"));
         sessions.beginSection("dev-1");
-        assertEquals(-1L, sessions.onImageChunk("dev-1", new byte[8]));
+        assertTrue(sessions.imageSnapshot("dev-1").isEmpty());
     }
 
     @Test
@@ -86,6 +68,24 @@ class DisplaySessionServiceTest {
         var state = sessions.snapshot("dev-1");
         assertEquals(2L, state.canvasFramesReceived());
         assertEquals(0L, state.canvasFramesRejected());
+    }
+
+    @Test
+    @DisplayName("Canvas 快照只保留最新帧并复制数据")
+    void snapshotsLatestCanvasFrame() {
+        int[] palette = new int[16];
+        byte[] first = canvasFrame(32, 32, 16);
+        byte[] latest = canvasFrame(32, 32, 16);
+        latest[0] = 7;
+        sessions.openCanvas("dev-1", 32, 32, 16, 10);
+        sessions.setCanvasPalette("dev-1", palette);
+        sessions.onCanvasFrame("dev-1", first);
+        sessions.rememberCanvasFrame("dev-1", first);
+        sessions.onCanvasFrame("dev-1", latest);
+        sessions.rememberCanvasFrame("dev-1", latest);
+        latest[0] = 0;
+
+        assertEquals(7, sessions.canvasSnapshot("dev-1").orElseThrow().frame()[0]);
     }
 
     @Test

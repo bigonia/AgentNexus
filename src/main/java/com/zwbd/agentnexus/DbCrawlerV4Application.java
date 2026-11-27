@@ -79,7 +79,7 @@ public class  DbCrawlerV4Application {
         log.info("  Database Driver: {}", datasourceDriver);
 
         // JPA configuration
-        String ddlAuto = env.getProperty("spring.jpa.hibernate.ddl-auto", "update");
+        String ddlAuto = env.getProperty("spring.jpa.hibernate.ddl-auto", "validate");
         String showSql = env.getProperty("spring.jpa.show-sql", "false");
         log.info("  JPA DDL Auto: {}", ddlAuto);
         log.info("  JPA Show SQL: {}", showSql);

@@ -35,6 +35,16 @@ public class BusinessCleanupCoordinator {
     }
 
     @EventListener
+    public void onBusinessResetRequested(BusinessResetRequestedEvent event) {
+        displayCommandService.pauseCanvasForBusinessReset(event.deviceId());
+    }
+
+    @EventListener
+    public void onBusinessResetFailed(BusinessResetFailedEvent event) {
+        displayCommandService.resumeCanvasAfterFailedBusinessReset(event.deviceId());
+    }
+
+    @EventListener
     public void onBusinessCleared(BusinessClearedEvent event) {
         String deviceId = event.deviceId();
         displayCommandService.clear(deviceId);

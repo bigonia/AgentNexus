@@ -2,7 +2,7 @@ package com.zwbd.agentnexus.sdui.v2.transport.sink;
 
 import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
-import com.zwbd.agentnexus.sdui.v2.session.DeviceTenantContext;
+import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
 import com.zwbd.agentnexus.sdui.v2.transport.DeviceTaskExecutor;
 import com.zwbd.agentnexus.sdui.v2.transport.V2Contexts;
 import lombok.extern.slf4j.Slf4j;
@@ -36,11 +36,27 @@ import java.util.List;
 public class PlatformInteractionEventSink implements V2Contexts.EventSink {
 
     private final BusinessConfigService businessConfigService;
-    private final DeviceTenantContext deviceTenant;
+    private final DeviceTenantScope deviceTenant;
     private final DeviceTaskExecutor deviceTasks;
+    private com.zwbd.agentnexus.sdui.scene.TerminalSceneService scenes;
+    private com.zwbd.agentnexus.sdui.workflow.WorkflowV2Runtime workflows;
+    private com.zwbd.agentnexus.sdui.workflow.WorkflowInteractionRuntime interactions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setInteractions(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.workflow.WorkflowInteractionRuntime interactions) {
+        this.interactions = interactions;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setWorkflows(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.workflow.WorkflowV2Runtime workflows) {
+        this.workflows = workflows;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setScenes(com.zwbd.agentnexus.sdui.scene.TerminalSceneService scenes) { this.scenes = scenes; }
 
     public PlatformInteractionEventSink(BusinessConfigService businessConfigService,
-                                        DeviceTenantContext deviceTenant,
+                                        DeviceTenantScope deviceTenant,
                                         DeviceTaskExecutor deviceTasks) {
         this.businessConfigService = businessConfigService;
         this.deviceTenant = deviceTenant;
@@ -59,9 +75,15 @@ public class PlatformInteractionEventSink implements V2Contexts.EventSink {
             log.warn("业务交互上报缺少 token，已丢弃: device={}", context.deviceId());
             return;
         }
+        log.debug("终端业务事件已接收: device={}, generation={}, event={}", context.deviceId(), context.generation(), context.name());
         boolean accepted = deviceTasks.execute(context.deviceId(), V2Names.PLATFORM_INTERACTION,
                 () -> deviceTenant.runWith(context.deviceId(),
-                        () -> businessConfigService.handleInteractionReport(context.deviceId(), token)));
+                        () -> {
+                            if (interactions != null && interactions.handleReport(context.deviceId(), token)) return;
+                            if (workflows != null && workflows.handleReport(context.deviceId(), token)) return;
+                            if (scenes == null || !scenes.handleReport(context.deviceId(), token))
+                                businessConfigService.handleInteractionReport(context.deviceId(), token);
+                        }));
         if (!accepted) {
             log.warn("业务交互上报未被受理（队列已满），本次续接未发生: device={}", context.deviceId());
         }

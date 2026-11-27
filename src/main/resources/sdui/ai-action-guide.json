@@ -1,0 +1,49 @@
+{
+  "version": "1",
+  "actions": {
+    "audio.record": {
+      "meaning": "在目标设备采集音频，结束后产出音频和识别文本资源。",
+      "whenToUse": "设备交互可再次触发结束采集；首次和外部触发环节使用定时采集。资源仅供本环节后续步骤引用。"
+    },
+    "audio.play": {
+      "meaning": "在目标设备播放文本合成语音、音频资源或内置提示音。",
+      "whenToUse": "选择文字、音频或提示音中的一种输入；文字和音频可以引用同环节前面步骤的资源。"
+    },
+    "image.show": {
+      "meaning": "在目标设备显示一张图片。",
+      "whenToUse": "已有 PNG/JPEG 图片值，需要把它转换为终端索引帧并显示时使用。"
+    },
+    "canvas.play": {
+      "meaning": "在目标设备播放一段图片帧动画。",
+      "whenToUse": "已有按顺序排列的图片帧值，需要在画布中按指定帧率播放时使用。"
+    },
+    "ai.stt": {
+      "meaning": "将音频转写为文本。",
+      "whenToUse": "后续步骤需要读取语音内容，或需要把识别文本显示给用户时使用。"
+    },
+    "ai.tts": {
+      "meaning": "将文本合成为音频。",
+      "whenToUse": "需要设备通过扬声器播报文本时使用。"
+    },
+    "display.section.set": {
+      "meaning": "设置设备屏幕分区内容。",
+      "whenToUse": "需要更新文字、状态或结构化界面时使用；内容结构须符合设备声明的界面能力。"
+    },
+    "feedback.rgb.set": {
+      "meaning": "设置设备 RGB 指示灯的颜色、亮度及模式。",
+      "whenToUse": "mode 可选 solid/blink/breathe/rainbow/chase，默认 solid；使用新增模式前必须完成最新 Schema hash 握手。"
+    },
+    "feedback.rgb.off": {
+      "meaning": "关闭设备 RGB 指示灯。",
+      "whenToUse": "灯光提示结束或业务需要恢复无灯状态时使用。"
+    },
+    "system.volume.set": {
+      "meaning": "设置设备播放音量。",
+      "whenToUse": "需要调整后续音频播放音量时使用；取值范围以设备能力为准。"
+    },
+    "system.brightness.set": {
+      "meaning": "设置设备屏幕亮度。",
+      "whenToUse": "需要调整屏幕可读性或降低显示亮度时使用；取值范围以设备能力为准。"
+    }
+  }
+}

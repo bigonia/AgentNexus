@@ -23,10 +23,9 @@ import java.util.Map;
  * @param source     Trigger 来源
  * @param token      仅 {@link TriggerSource#PLATFORM} 需要，平台生成
  * @param responses  有序响应序列
- * @param contextRef 平台侧上下文引用；终端不感知，{@code null} 表示无业务上下文
  */
 public record TriggerBinding(String triggerId, TriggerSource source, String token,
-                             List<ResponseStep> responses, String contextRef) {
+                             List<ResponseStep> responses) {
 
     /** 终端接入指南 §5.1：{@code platform.interaction.report} 的 token 长度为 1～95 bytes。 */
     public static final int REPORT_TOKEN_MAX_BYTES = 95;
@@ -35,23 +34,8 @@ public record TriggerBinding(String triggerId, TriggerSource source, String toke
         responses = responses == null ? List.of() : List.copyOf(responses);
     }
 
-    /**
-     * 不带平台上下文引用的绑定。
-     *
-     * <p>01§4 说平台"根据设备和 token 恢复业务上下文"。token 注册表里记录的
-     * {@code contextRef} 就是恢复用的抓手：工作流部署时写入 {@code wf:<workflowId>:<triggerNodeId>}，
-     * 交互上报回流后不必再去反查"哪次部署用了这个 triggerId"。不参与业务流程的绑定留空。</p>
-     */
-    public TriggerBinding(String triggerId, TriggerSource source, String token, List<ResponseStep> responses) {
-        this(triggerId, source, token, responses, null);
-    }
-
     public boolean isPlatformTrigger() {
         return source == TriggerSource.PLATFORM;
-    }
-
-    public boolean hasContext() {
-        return contextRef != null && !contextRef.isBlank();
     }
 
     /**
@@ -77,33 +61,32 @@ public record TriggerBinding(String triggerId, TriggerSource source, String toke
     /**
      * 供终端使用的 wire 形式。
      *
-     * <p>刻意不含 {@code contextRef}：它是平台内部用来恢复业务上下文的引用，终端只保存并回传 token，
-     * 不感知也不应携带业务语义（01§4）。也不含 {@code source}：来源已由 trigger 名表达。</p>
+     * <p>平台恢复业务身份使用 token 注册表中的类型化部署字段，不把业务语义写入 wire。
+     * {@code source} 也不在 wire 上独立出现：来源已由 trigger 名表达。</p>
      */
     public Map<String, Object> toWire() {
         Map<String, Object> wire = new LinkedHashMap<>();
         wire.put("trigger", wireTrigger());
-        wire.put("responses", responses.stream().map(ResponseStep::toWire).toList());
+        wire.put("steps", responses.stream().map(ResponseStep::toWire).toList());
         return wire;
     }
 
-    /** 部署快照保留平台侧逻辑 id 与上下文，重启恢复时不从 wire 名猜测。 */
+    /** 部署快照保留平台侧逻辑 id，重启恢复时不从 wire 名猜测。 */
     public Map<String, Object> toPersisted() {
         Map<String, Object> persisted = new LinkedHashMap<>();
         persisted.put("triggerId", triggerId);
         persisted.put("wireTrigger", wireTrigger());
         persisted.put("source", source == null ? null : source.wire());
-        persisted.put("contextRef", contextRef);
-        persisted.put("responses", responses.stream().map(ResponseStep::toWire).toList());
+        persisted.put("steps", responses.stream().map(ResponseStep::toWire).toList());
         return persisted;
     }
 
     public TriggerBinding withToken(String newToken) {
-        return new TriggerBinding(triggerId, source, newToken, responses, contextRef);
+        return new TriggerBinding(triggerId, source, newToken, responses);
     }
 
     public TriggerBinding withResponses(List<ResponseStep> newResponses) {
-        return new TriggerBinding(triggerId, source, token, newResponses, contextRef);
+        return new TriggerBinding(triggerId, source, token, newResponses);
     }
 
     /**
@@ -138,7 +121,7 @@ public record TriggerBinding(String triggerId, TriggerSource source, String toke
         String resolvedToken = wire == null ? null : TriggerSource.tokenOf(wire);
 
         List<ResponseStep> steps = new ArrayList<>();
-        if (persisted.get("responses") instanceof List<?> list) {
+        if (persisted.get("steps") instanceof List<?> list) {
             for (Object item : list) {
                 ResponseStep step = item instanceof Map<?, ?> raw
                         ? ResponseStep.fromWire((Map<String, Object>) raw) : null;
@@ -147,8 +130,6 @@ public record TriggerBinding(String triggerId, TriggerSource source, String toke
                 }
             }
         }
-        Object rawContext = persisted.get("contextRef");
-        return new TriggerBinding(logicalId, resolvedSource, resolvedToken, steps,
-                rawContext instanceof String text && !text.isBlank() ? text : null);
+        return new TriggerBinding(logicalId, resolvedSource, resolvedToken, steps);
     }
 }

@@ -1,5 +1,7 @@
 package com.zwbd.agentnexus.sdui.v2.business;
 
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionToken;
+
 import com.zwbd.agentnexus.sdui.v2.V2ProtocolProperties;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityRegistryV2;
 import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolErrors;
@@ -26,7 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <pre>
  * business.reset    清理业务运行状态，不清理连接 / 能力缓存 / 系统命令期望值
- * business.scenes.replace 全量原子替换声明式配置，不隐含 reset，不停止已运行的持续动作
+ * business.scenes.replace 原子安装或更新一个部署实例，不影响同设备其他实例
  * business.trigger  按 token 触发绑定，只接收一次最终结果
  * </pre>
  *
@@ -41,10 +43,11 @@ import java.util.concurrent.atomic.AtomicLong;
 public class BusinessConfigService {
 
     /** 设备当前生效的业务状态。 */
-    public record ActiveBusinessState(BusinessConfig config, Instant appliedAt) {}
+    public record ActiveBusinessState(BusinessConfig config, Instant appliedAt, boolean confirmedByDevice,
+                                     String instanceId) {}
 
     /** 准备阶段结果：已注入 token 与版本号的配置，以及本次新签发的 token。 */
-    public record Prepared(BusinessConfig config, List<String> issuedTokens) {}
+    public record Prepared(BusinessConfig config, List<String> issuedTokens, String deploymentId) {}
 
     private final CapabilityRegistryV2 capabilities;
     private final BusinessConfigValidator validator;
@@ -53,8 +56,16 @@ public class BusinessConfigService {
     private final V2ProtocolProperties properties;
     private final ApplicationEventPublisher eventPublisher;
     private final ActiveBusinessSource restoredConfigs;
+    private com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry sceneRegistry;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSceneRegistry(com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry sceneRegistry) {
+        this.sceneRegistry = sceneRegistry;
+    }
 
     private final Map<String, ActiveBusinessState> activeByDevice = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, ActiveBusinessState>> activeInstancesByDevice = new ConcurrentHashMap<>();
+    private final Map<String, List<String>> instanceInstallOrderByDevice = new ConcurrentHashMap<>();
     private final AtomicLong versionSequence = new AtomicLong();
 
     public BusinessConfigService(CapabilityRegistryV2 capabilities,
@@ -128,34 +139,32 @@ public class BusinessConfigService {
                     : (flowKey != null ? flowKey : scene.name());
             List<TriggerBinding> bindings = new ArrayList<>(scene.bindings().size());
             for (TriggerBinding binding : scene.bindings()) {
-                bindings.add(prepareBinding(deviceId, scene.id(), binding, issued, deploymentId, sceneFlowKey));
+                if (deploymentId != null && binding.source() == TriggerSource.PHYSICAL) {
+                    // Physical input only reports an entry; local effects start after platform admission.
+                    bindings.add(prepareBinding(deviceId, new TriggerBinding(binding.triggerId(),
+                            TriggerSource.PHYSICAL, null, List.of(new ResponseStep(
+                                    V2Names.ACTION_PLATFORM_REPORT, Map.of("_route", true)))),
+                            issued, deploymentId, sceneFlowKey));
+                    bindings.add(prepareBinding(deviceId, new TriggerBinding(binding.triggerId(),
+                            TriggerSource.PLATFORM, null, binding.responses()), issued, deploymentId, sceneFlowKey));
+                } else {
+                    bindings.add(prepareBinding(deviceId, binding, issued, deploymentId, sceneFlowKey));
+                }
             }
             scenes.add(scene.withBindings(bindings));
         }
 
-        return new Prepared(draft.withScenes(scenes).withVersion(version), issued);
+        return new Prepared(draft.withScenes(scenes).withVersion(version), issued, deploymentId);
     }
 
-    private TriggerBinding prepareBinding(String deviceId, String sceneId, TriggerBinding binding,
-                                          List<String> issued) {
-        return prepareBinding(deviceId, sceneId, binding, issued, null, null);
-    }
-
-    private TriggerBinding prepareBinding(String deviceId, String sceneId, TriggerBinding binding,
+    private TriggerBinding prepareBinding(String deviceId, TriggerBinding binding,
                                           List<String> issued, String deploymentId, String flowKey) {
         TriggerSource source = binding.source() != null
                 ? binding.source()
                 : TriggerSource.infer(binding.triggerId());
-        // 业务侧给定了上下文引用就用它（工作流部署写入 wf:<workflowId>:<triggerNodeId>），
-        // 否则退化成只标识绑定的形式，供非工作流场景关联日志。带上规则组是因为
-        // 云端 triggerId 是常量 "platform.trigger"，只靠它无法区分同一设备的多个绑定。
-        String contextRef = binding.hasContext()
-                ? binding.contextRef()
-                : "binding:" + sceneId + "/" + binding.triggerId();
-
         String triggerToken = binding.token();
         if (source == TriggerSource.PLATFORM && (triggerToken == null || triggerToken.isBlank())) {
-            triggerToken = tokenService.issueTriggerToken(deviceId, binding.triggerId(), contextRef);
+            triggerToken = tokenService.issueTriggerToken(deviceId, binding.triggerId(), deploymentId);
             issued.add(triggerToken);
         }
 
@@ -166,17 +175,19 @@ public class BusinessConfigService {
                 continue;
             }
             Map<String, Object> params = new LinkedHashMap<>(step.params());
+            Object monitor = params.remove("_monitor");
+            boolean route = Boolean.TRUE.equals(params.remove("_route"));
             Object existing = params.get("token");
             if (existing == null || String.valueOf(existing).isBlank()) {
                 String reportToken = tokenService.issue(InteractionToken.Domain.REPORT, deviceId,
-                        binding.triggerId(), contextRef, deploymentId, flowKey);
+                        binding.triggerId() + (route ? "#route" : monitor == null ? "" : "#local-" + monitor), deploymentId, flowKey);
                 params.put("token", reportToken);
                 issued.add(reportToken);
             }
             steps.add(step.withParams(params));
         }
 
-        return new TriggerBinding(binding.triggerId(), source, triggerToken, steps, binding.contextRef());
+        return new TriggerBinding(binding.triggerId(), source, triggerToken, steps);
     }
 
     // ── 下发 ────────────────────────────────────────────────────────────────
@@ -212,6 +223,11 @@ public class BusinessConfigService {
      * 不承载"已通过校验"这个事实。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> applyPrepared(String deviceId, Prepared prepared) {
+        return applyPrepared(deviceId, prepared, java.util.Set.of());
+    }
+
+    public CompletableFuture<PlatformRequestService.Outcome> applyPrepared(String deviceId, Prepared prepared,
+            java.util.Set<String> replacedDeployments) {
         try {
             capabilities.requireBusinessAllowed(deviceId);
         } catch (RuntimeException e) {
@@ -232,28 +248,44 @@ public class BusinessConfigService {
         }
 
         BusinessConfig config = prepared.config();
-        return requests.send(deviceId, V2Names.BUSINESS_SCENES_REPLACE, config.toWireBody())
+        String instanceId = prepared.deploymentId() == null ? "debug" : prepared.deploymentId();
+        if (prepared.deploymentId() != null) activeStateOrRestore(deviceId);
+        Map<String, ActiveBusinessState> candidate = new LinkedHashMap<>(
+                activeInstancesByDevice.getOrDefault(deviceId, Map.of()));
+        replacedDeployments.forEach(candidate::remove);
+        candidate.put(instanceId, new ActiveBusinessState(config, Instant.now(), true, instanceId));
+        List<String> candidateOrder = new ArrayList<>(instanceInstallOrderByDevice.getOrDefault(deviceId, List.of()));
+        int replacementIndex = -1;
+        for (int index = 0; index < candidateOrder.size(); index++)
+            if (replacedDeployments.contains(candidateOrder.get(index))) replacementIndex = index;
+        candidateOrder.removeIf(replacedDeployments::contains);
+        if (!candidateOrder.contains(instanceId)) candidateOrder.add(
+                replacementIndex < 0 ? candidateOrder.size() : Math.min(replacementIndex, candidateOrder.size()), instanceId);
+        return sendProjection(deviceId, candidate, candidateOrder)
                 .thenApply(outcome -> {
                     if (outcome.ok()) {
-                        tokenService.retainOnly(deviceId, prepared.issuedTokens());
-                        activeByDevice.put(deviceId, new ActiveBusinessState(config, Instant.now()));
+                        replacedDeployments.forEach(id -> deactivateForUninstall(deviceId, id));
+                        tokenService.retainOnly(deviceId, terminalTokens(candidate));
+                        ActiveBusinessState state = new ActiveBusinessState(config, Instant.now(), true, instanceId);
+                        Map<String, ActiveBusinessState> instances = activeInstancesByDevice.computeIfAbsent(
+                                deviceId, ignored -> new ConcurrentHashMap<>());
+                        instances.put(instanceId, state);
+                        List<String> order = instanceInstallOrderByDevice.computeIfAbsent(deviceId,
+                                ignored -> new java.util.concurrent.CopyOnWriteArrayList<>());
+                        synchronized (order) {
+                            order.clear();
+                            order.addAll(candidateOrder);
+                        }
+                        activeByDevice.put(deviceId, instances.get(candidateOrder.get(candidateOrder.size() - 1)));
                         log.info("业务配置已生效: device={}, version={}, scenes={}, bindings={}, issuedTokens={}",
                                 deviceId, config.configVersion(), config.scenes().size(),
                                 config.bindingCount(), prepared.issuedTokens().size());
-                        // 指南 §5.1：每次全量替换都会取消当前激活组，平台必须通过下一次主视图下发
-                        // 重新选择 scene_id。这里只广播"规则已换"，重推由掌握当前视图的一侧执行。
-                        eventPublisher.publishEvent(new BusinessScenesAppliedEvent(
-                                deviceId, config.configVersion(), sceneIdsOf(config)));
                     } else {
                         tokenService.revokeAll(prepared.issuedTokens());
                         log.warn("业务配置下发失败，本地状态未改变: device={}, error={}", deviceId, outcome.error());
                     }
                     return outcome;
                 });
-    }
-
-    private static List<String> sceneIdsOf(BusinessConfig config) {
-        return config.scenes().stream().map(BusinessScene::id).toList();
     }
 
     /**
@@ -263,24 +295,166 @@ public class BusinessConfigService {
      * 系统基础状态。因此这里只撤销本设备业务 token 并移除业务配置。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> reset(String deviceId) {
-        return requests.send(deviceId, V2Names.BUSINESS_RESET, Map.of())
-                .thenApply(outcome -> {
-                    if (outcome.ok()) {
-                        List<String> revoked = tokenService.revokeAllOfDevice(deviceId);
-                        activeByDevice.remove(deviceId);
-                        eventPublisher.publishEvent(new BusinessClearedEvent(
-                                deviceId, BusinessClearedEvent.Reason.RESET_REQUESTED));
-                        log.info("业务已清理并进入无活动业务状态: device={}, revokedTokens={}",
-                                deviceId, revoked.size());
-                    } else {
-                        log.warn("业务清理失败，保留本地状态: device={}, error={}", deviceId, outcome.error());
-                    }
-                    return outcome;
-                });
+        return reset(deviceId, false);
+    }
+
+    /** Deployment credentials belong to deployments, not to the terminal configuration being reset. */
+    public CompletableFuture<PlatformRequestService.Outcome> resetForUninstall(String deviceId) {
+        return reset(deviceId, true);
+    }
+
+    private CompletableFuture<PlatformRequestService.Outcome> reset(String deviceId, boolean preserveExternalCredentials) {
+        eventPublisher.publishEvent(new BusinessResetRequestedEvent(deviceId));
+        CompletableFuture<PlatformRequestService.Outcome> pending;
+        try {
+            pending = requests.send(deviceId, V2Names.BUSINESS_RESET, Map.of(),
+                    properties.getBusinessResetTimeoutMs());
+        } catch (RuntimeException error) {
+            eventPublisher.publishEvent(new BusinessResetFailedEvent(deviceId));
+            throw error;
+        }
+        return pending.whenComplete((outcome, error) -> {
+            if (error != null || outcome == null || !outcome.ok()) {
+                eventPublisher.publishEvent(new BusinessResetFailedEvent(deviceId));
+                if (error == null) {
+                    log.warn("业务清理失败，保留本地状态: device={}, error={}",
+                            deviceId, outcome == null ? "empty_reset_result" : outcome.error());
+                }
+                return;
+            }
+            List<String> revoked = preserveExternalCredentials
+                    ? tokenService.retainOnly(deviceId, List.of()) : tokenService.revokeAllOfDevice(deviceId);
+            activeByDevice.remove(deviceId);
+            activeInstancesByDevice.remove(deviceId);
+            instanceInstallOrderByDevice.remove(deviceId);
+            eventPublisher.publishEvent(new BusinessClearedEvent(
+                    deviceId, BusinessClearedEvent.Reason.RESET_REQUESTED));
+            log.info("业务已清理并进入无活动业务状态: device={}, revokedTokens={}",
+                    deviceId, revoked.size());
+        });
+    }
+
+    /** Stop restoring a deployment immediately, even when its terminal is currently offline. */
+    public void deactivateForUninstall(String deviceId, String instanceId) {
+        Map<String, ActiveBusinessState> instances = activeInstancesByDevice.get(deviceId);
+        ActiveBusinessState removed = instances == null ? null : instances.remove(instanceId);
+        if (removed != null) tokenService.revokeAll(terminalTokens(Map.of(instanceId, removed)));
+        List<String> order = instanceInstallOrderByDevice.get(deviceId);
+        if (order != null) order.remove(instanceId);
+        ActiveBusinessState current = activeByDevice.get(deviceId);
+        if (current != null && current.instanceId().equals(instanceId)) {
+            List<String> remainingOrder = order == null ? List.of() : List.copyOf(order);
+            ActiveBusinessState next = instances == null ? null : remainingOrder.stream()
+                    .map(instances::get).filter(java.util.Objects::nonNull).reduce((left, right) -> right).orElse(null);
+            if (next == null) activeByDevice.remove(deviceId);
+            else activeByDevice.put(deviceId, next);
+        }
+        eventPublisher.publishEvent(new BusinessInstanceRemovedEvent(deviceId, instanceId));
+        if (instances == null || instances.isEmpty()) {
+            activeInstancesByDevice.remove(deviceId);
+            instanceInstallOrderByDevice.remove(deviceId);
+            eventPublisher.publishEvent(new BusinessClearedEvent(
+                    deviceId, BusinessClearedEvent.Reason.UNINSTALL_REQUESTED));
+        }
+    }
+
+    public CompletableFuture<PlatformRequestService.Outcome> uninstallInstance(String deviceId, String instanceId) {
+        activeStateOrRestore(deviceId);
+        Map<String, ActiveBusinessState> remaining = new LinkedHashMap<>(
+                activeInstancesByDevice.getOrDefault(deviceId, Map.of()));
+        remaining.remove(instanceId);
+        List<String> order = new ArrayList<>(instanceInstallOrderByDevice.getOrDefault(deviceId, List.of()));
+        order.remove(instanceId);
+        return sendProjection(deviceId, remaining, order).thenApply(outcome -> {
+            if (outcome.ok()) deactivateForUninstall(deviceId, instanceId);
+            return outcome;
+        });
+    }
+
+    public CompletableFuture<PlatformRequestService.Outcome> setInstanceOrder(
+            String deviceId, String primaryInstanceId, List<String> instanceOrder) {
+        activeStateOrRestore(deviceId);
+        Map<String, ActiveBusinessState> states = activeInstancesByDevice.getOrDefault(deviceId, Map.of());
+        if (instanceOrder == null || instanceOrder.stream().anyMatch(id -> id == null || id.isBlank())
+                || !states.keySet().equals(new java.util.LinkedHashSet<>(instanceOrder))
+                || new java.util.LinkedHashSet<>(instanceOrder).size() != instanceOrder.size()
+                || (!instanceOrder.isEmpty() && !instanceOrder.get(0).equals(primaryInstanceId))
+                || (instanceOrder.isEmpty() && primaryInstanceId != null)) {
+            return CompletableFuture.completedFuture(
+                    PlatformRequestService.Outcome.failure(ProtocolErrors.CONFIG_INVALID));
+        }
+        List<String> installOrder = new ArrayList<>(instanceOrder);
+        java.util.Collections.reverse(installOrder);
+        return sendProjection(deviceId, states, installOrder).thenApply(outcome -> {
+            if (outcome.ok()) {
+                instanceInstallOrderByDevice.put(deviceId, new java.util.concurrent.CopyOnWriteArrayList<>(installOrder));
+                if (primaryInstanceId == null) activeByDevice.remove(deviceId);
+                else activeByDevice.put(deviceId, states.get(primaryInstanceId));
+            }
+            return outcome;
+        });
+    }
+
+    private static List<String> terminalTokens(Map<String, ActiveBusinessState> states) {
+        List<String> tokens = new ArrayList<>();
+        states.values().forEach(state -> state.config().triggers().forEach(binding -> {
+            if (binding.token() != null) tokens.add(binding.token());
+            binding.responses().forEach(response -> {
+                if (V2Names.ACTION_PLATFORM_REPORT.equals(response.action())
+                        && response.params().get("token") instanceof String token) tokens.add(token);
+            });
+        }));
+        return tokens;
+    }
+
+    private CompletableFuture<PlatformRequestService.Outcome> sendProjection(String deviceId,
+            Map<String, ActiveBusinessState> states, List<String> installOrder) {
+        var schema = capabilities.schemaFor(deviceId).orElse(null);
+        if (schema == null || schema.action(V2Names.BUSINESS_SCENES_REPLACE) == null
+                || !schema.action(V2Names.BUSINESS_SCENES_REPLACE).usableInRequest()) {
+            return CompletableFuture.completedFuture(
+                    PlatformRequestService.Outcome.failure("unsupported_business_scenes_replace"));
+        }
+        BusinessConfig projection;
+        try {
+            projection = DeviceBusinessProjection.compose(deviceId, states, installOrder);
+            if (sceneRegistry != null) projection = sceneRegistry.project(deviceId, projection, states);
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("projection_invalid: " + e.getMessage()));
+        }
+        var validation = validator.validate(schema, projection);
+        if (!validation.ok()) return CompletableFuture.completedFuture(
+                PlatformRequestService.Outcome.failure("projection_invalid: " + validation.errorSummary()));
+        return requests.send(deviceId, V2Names.BUSINESS_SCENES_REPLACE, projection.toWireBody()).thenApply(outcome -> {
+            if (outcome.ok() && sceneRegistry != null) sceneRegistry.commitOwners(deviceId, states);
+            if (outcome.ok() && sceneRegistry != null && sceneRegistry.enabled(deviceId)) {
+                var foreground = sceneRegistry.foreground(deviceId);
+                if (foreground != null) foreground.confirmed = false;
+                eventPublisher.publishEvent(new com.zwbd.agentnexus.sdui.scene.TerminalProjectionAppliedEvent(deviceId));
+            }
+            return outcome;
+        });
+    }
+
+    public CompletableFuture<PlatformRequestService.Outcome> refreshProjection(String deviceId) {
+        activeStateOrRestore(deviceId);
+        return sendProjection(deviceId, new LinkedHashMap<>(activeInstancesByDevice.getOrDefault(deviceId, Map.of())),
+                List.copyOf(instanceInstallOrderByDevice.getOrDefault(deviceId, List.of())));
+    }
+
+    public Optional<ActiveBusinessState> stateForScene(String deviceId, String sceneId) {
+        activeStateOrRestore(deviceId);
+        return activeInstancesByDevice.getOrDefault(deviceId, Map.of()).values().stream()
+                .filter(state -> state.config().hasScene(sceneId)).findFirst();
+    }
+
+    public Optional<ActiveBusinessState> deploymentState(String deviceId, String deploymentId) {
+        activeStateOrRestore(deviceId);
+        return Optional.ofNullable(activeInstancesByDevice.getOrDefault(deviceId, Map.of()).get(deploymentId));
     }
 
     /**
-     * 业务切换：{@code business.reset → business.scenes.replace}。
+     * 显式全设备切换：{@code business.reset → business.scenes.replace}。
      *
      * <p>01§6.3：由平台控制，首期不提供把二者封装为事务的组合命令。若 reset 成功后在替换配置前
      * 断线或更新失败，"终端保持无活动业务状态，不恢复已经清理的旧业务"，平台重连后重新下发完整
@@ -302,14 +476,14 @@ public class BusinessConfigService {
      * 一次最终成功或错误结果"。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> trigger(String deviceId, String token) {
-        ActiveBusinessState state = activeStateOrRestore(deviceId);
-        if (state == null) {
-            return CompletableFuture.completedFuture(
-                    PlatformRequestService.Outcome.failure(ProtocolErrors.BUSINESS_NOT_ACTIVE));
-        }
-        if (tokenService.resolveTrigger(token).isEmpty() || state.config().findBindingByToken(token) == null) {
+        InteractionToken binding = tokenService.resolveTrigger(token).orElse(null);
+        if (binding == null || !deviceId.equals(binding.deviceId())) {
             return CompletableFuture.completedFuture(
                     PlatformRequestService.Outcome.failure(ProtocolErrors.BINDING_NOT_FOUND));
+        }
+        if (!confirmedForDeployment(deviceId, binding.deploymentId())) {
+            return CompletableFuture.completedFuture(
+                    PlatformRequestService.Outcome.failure(ProtocolErrors.BUSINESS_NOT_ACTIVE));
         }
         return requests.send(deviceId, V2Names.BUSINESS_TRIGGER, Map.of("token", token));
     }
@@ -319,8 +493,8 @@ public class BusinessConfigService {
     /**
      * 处理终端的业务交互上报。
      *
-     * <p>只信任平台自己签发的 token，不接受终端自造的 token；解析出的 {@code triggerId} 与
-     * {@code contextRef} 供业务层恢复上下文。</p>
+     * <p>只信任平台自己签发的 token，不接受终端自造的 token；解析出的触发源、部署 ID 与 flow key
+     * 供业务层恢复上下文。</p>
      *
      * @return 是否成功受理
      */
@@ -336,15 +510,16 @@ public class BusinessConfigService {
                     deviceId, ref.deviceId());
             return false;
         }
-        if (activeStateOrRestore(deviceId) == null) {
-            log.warn("当前无活动业务，业务上报已丢弃: device={}, triggerId={}", deviceId, ref.triggerId());
+        if (!confirmedForDeployment(deviceId, ref.deploymentId())) {
+            log.warn("部署未确认在设备生效，业务上报已丢弃: device={}, deployment={}, triggerId={}",
+                    deviceId, ref.deploymentId(), ref.triggerId());
             return false;
         }
-        BusinessInteraction interaction =
-                new BusinessInteraction(deviceId, token, ref.triggerId(), ref.contextRef(), Instant.now());
+        BusinessInteraction interaction = new BusinessInteraction(deviceId, token, ref.triggerId(),
+                ref.deploymentId(), ref.flowKey(), Instant.now());
         eventPublisher.publishEvent(interaction);
-        log.info("业务交互上报已受理: device={}, triggerId={}, contextRef={}",
-                deviceId, ref.triggerId(), ref.contextRef());
+        log.debug("业务交互上报已受理: device={}, triggerId={}, deploymentId={}, flowKey={}",
+                deviceId, ref.triggerId(), ref.deploymentId(), ref.flowKey());
         return true;
     }
 
@@ -354,11 +529,12 @@ public class BusinessConfigService {
      * 连接接管后幂等重发当前完整配置。
      *
      * <p>04§3：不使用 {@code boot_id}，网络重连与终端重启都重新发送完整配置。由于
-     * {@code business.scenes.replace} 不等于 {@code business.reset}，重新下发不会停止终端仍在运行的持续动作。</p>
+     * {@code business.scenes.replace} 不等于 {@code business.reset}，重连恢复不会停止其他实例运行的动作。</p>
      */
     public void resendIfActive(String deviceId) {
-        ActiveBusinessState state = activeStateOrRestore(deviceId);
-        if (state == null) {
+        activeStateOrRestore(deviceId);
+        Map<String, ActiveBusinessState> states = activeInstancesByDevice.get(deviceId);
+        if (states == null || states.isEmpty()) {
             log.debug("设备当前无生效业务配置，接管后无需重发: device={}", deviceId);
             return;
         }
@@ -366,22 +542,16 @@ public class BusinessConfigService {
             log.info("设备能力尚未同步，暂缓重发业务配置: device={}", deviceId);
             return;
         }
-        requests.send(deviceId, V2Names.BUSINESS_SCENES_REPLACE, state.config().toWireBody())
-                .thenAccept(outcome -> {
-                    if (!outcome.ok()) {
-                        log.warn("接管后业务配置重发失败: device={}, version={}, error={}",
-                                deviceId, state.config().configVersion(), outcome.error());
-                        return;
-                    }
-                    log.info("接管后业务配置重发成功: device={}, version={}",
-                            deviceId, state.config().configVersion());
-                    // 规则重发后必须重推视图：scenes.replace 会取消终端当前激活组（指南 §5.1），
-                    // 而规则组只能随视图下发原子生效（§5.2）。重连重投影（R17 / M9）要求"视图与规则组
-                    // 一起重新投影"——只重发规则会让设备"界面在、按键不响应"。这里广播与 applyPrepared
-                    // 同款事件，让 SceneActivationListener 重推当前主视图快照（异步，不阻塞消息线程）。
-                    eventPublisher.publishEvent(new BusinessScenesAppliedEvent(
-                            deviceId, state.config().configVersion(), sceneIdsOf(state.config())));
-                });
+        List<String> order = instanceInstallOrderByDevice.getOrDefault(deviceId, List.copyOf(states.keySet()));
+        sendProjection(deviceId, states, order).whenComplete((outcome, error) -> {
+            boolean ok = error == null && outcome != null && outcome.ok();
+            String reason = error != null ? error.getMessage() : outcome == null ? "empty_result" : outcome.error();
+            states.replaceAll((id, state) -> new ActiveBusinessState(state.config(), state.appliedAt(), ok, id));
+            ActiveBusinessState primary = activeByDevice.get(deviceId);
+            if (primary != null) activeByDevice.put(deviceId, states.get(primary.instanceId()));
+            states.keySet().forEach(id -> eventPublisher.publishEvent(
+                    new BusinessInstanceSyncEvent(deviceId, id, ok, reason)));
+        });
     }
 
     // ── 查询 ────────────────────────────────────────────────────────────────
@@ -405,25 +575,65 @@ public class BusinessConfigService {
         if (deviceId == null || restoredConfigs == null) {
             return null;
         }
-        BusinessConfig restored = restoredConfigs.activeConfigOf(deviceId).orElse(null);
-        if (restored == null) {
+        List<ActiveBusinessSource.ActiveInstance> restoredInstances = restoredConfigs.activeConfigsOf(deviceId);
+        if (restoredInstances.isEmpty()) {
             return null;
         }
-        if (restored.isEmpty() && restored.hasNoScenes()) {
-            // 固化内容为空：设备侧没有可执行规则，恢复它只会把"无活动业务"伪装成"有活动业务"
-            log.info("部署记录固化的业务配置为空，不恢复活动状态: device={}", deviceId);
-            return null;
+        ActiveBusinessState latest = null;
+        Map<String, ActiveBusinessState> restoredByInstance = activeInstancesByDevice
+                .computeIfAbsent(deviceId, ignored -> new ConcurrentHashMap<>());
+        List<String> installOrder = instanceInstallOrderByDevice.computeIfAbsent(deviceId,
+                ignored -> new java.util.concurrent.CopyOnWriteArrayList<>());
+        for (ActiveBusinessSource.ActiveInstance restoredInstance : restoredInstances) {
+            BusinessConfig restored = restoredInstance.config();
+            if (restored.isEmpty() && restored.hasNoScenes()) continue;
+            versionSequence.updateAndGet(current -> Math.max(current, restored.configVersion()));
+            ActiveBusinessState state = new ActiveBusinessState(restored, null, false, restoredInstance.instanceId());
+            restoredByInstance.put(restoredInstance.instanceId(), state);
+            if (!installOrder.contains(restoredInstance.instanceId())) installOrder.add(restoredInstance.instanceId());
+            latest = state;
         }
-        versionSequence.updateAndGet(current -> Math.max(current, restored.configVersion()));
-        ActiveBusinessState restoredState = new ActiveBusinessState(restored, Instant.now());
-        ActiveBusinessState existing = activeByDevice.putIfAbsent(deviceId, restoredState);
-        log.info("业务配置已从部署记录恢复: device={}, version={}, scenes={}, bindings={}",
-                deviceId, restored.configVersion(), restored.scenes().size(), restored.bindingCount());
-        return existing != null ? existing : restoredState;
+        if (latest == null) return null;
+        activeByDevice.putIfAbsent(deviceId, latest);
+        log.info("业务实例已从部署记录恢复: device={}, instances={}", deviceId, restoredByInstance.size());
+        return activeByDevice.get(deviceId);
+    }
+
+    private boolean confirmedForDeployment(String deviceId, String deploymentId) {
+        if (deploymentId == null || deploymentId.isBlank()) {
+            return activeStateOrRestore(deviceId) != null;
+        }
+        ActiveBusinessState state = activeInstancesByDevice
+                .getOrDefault(deviceId, Map.of()).get(deploymentId);
+        return state != null && state.confirmedByDevice();
     }
 
     public Optional<ActiveBusinessState> activeState(String deviceId) {
         return Optional.ofNullable(activeByDevice.get(deviceId));
+    }
+
+    /** Returns the effective config, restoring its frozen deployment snapshot when needed. */
+    public Optional<ActiveBusinessState> effectiveState(String deviceId) {
+        return Optional.ofNullable(activeStateOrRestore(deviceId));
+    }
+
+    /** Full terminal projection across all deployments, in the same order used for scenes.replace. */
+    public record EffectiveDeviceState(BusinessConfig config, String primaryInstanceId, int instanceCount,
+                                       Instant appliedAt, boolean confirmedByDevice) { }
+
+    public Optional<EffectiveDeviceState> effectiveDeviceState(String deviceId) {
+        ActiveBusinessState primary = activeStateOrRestore(deviceId);
+        if (primary == null) return Optional.empty();
+        Map<String, ActiveBusinessState> states = new LinkedHashMap<>(
+                activeInstancesByDevice.getOrDefault(deviceId, Map.of()));
+        List<String> order = List.copyOf(instanceInstallOrderByDevice.getOrDefault(deviceId, List.of()));
+        if (states.isEmpty()) return Optional.empty();
+        BusinessConfig projection = DeviceBusinessProjection.compose(deviceId, states, order);
+        Instant appliedAt = states.values().stream().map(ActiveBusinessState::appliedAt)
+                .filter(java.util.Objects::nonNull).max(Instant::compareTo).orElse(null);
+        boolean confirmed = states.values().stream().allMatch(ActiveBusinessState::confirmedByDevice);
+        return Optional.of(new EffectiveDeviceState(projection, primary.instanceId(), states.size(),
+                appliedAt, confirmed));
     }
 
     public boolean hasActiveBusiness(String deviceId) {
@@ -434,6 +644,8 @@ public class BusinessConfigService {
     public void forget(String deviceId) {
         tokenService.revokeAllOfDevice(deviceId);
         activeByDevice.remove(deviceId);
+        activeInstancesByDevice.remove(deviceId);
+        instanceInstallOrderByDevice.remove(deviceId);
         eventPublisher.publishEvent(new BusinessClearedEvent(
                 deviceId, BusinessClearedEvent.Reason.DEVICE_FORGOTTEN));
     }

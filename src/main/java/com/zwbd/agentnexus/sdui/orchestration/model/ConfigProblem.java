@@ -1,7 +1,6 @@
 package com.zwbd.agentnexus.sdui.orchestration.model;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonValue;
 
 /**
  * 一条配置校验问题：**位置 + 期望 + 实际 + 怎么改**（M4.5）。
@@ -39,7 +38,12 @@ public record ConfigProblem(Severity severity,
     /** 严重度。只有两个取值——"提示 / 警告 / 错误"三级会让"能不能部署"变成一个需要解释的问题。 */
     public enum Severity {
         ERROR,
-        WARNING
+        WARNING;
+
+        @JsonValue
+        public String wireValue() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
     }
 
     public ConfigProblem {
@@ -93,19 +97,6 @@ public record ConfigProblem(Severity severity,
         return text.toString();
     }
 
-    /** 机器可读形态。{@code null} 字段保留为 {@code null}，让调用方分得清"没有这一项"与"这一项是空"。 */
-    public Map<String, Object> toMap() {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("severity", severity.name().toLowerCase());
-        map.put("code", code);
-        map.put("location", location);
-        map.put("expected", expected);
-        map.put("actual", actual);
-        map.put("fix", fix);
-        map.put("converter", converter);
-        return map;
-    }
-
     /**
      * 机器码。**取值为稳定契约**：编辑器与验收脚本按它分支，文案可以随便改。
      *
@@ -152,6 +143,12 @@ public record ConfigProblem(Severity severity,
         /** 该字段不可参数化（{@code parameterizable: false}），只能写字面值。 */
         public static final String UI_FIELD_NOT_PARAMETERIZABLE = "ui_field_not_parameterizable";
 
+        /** 界面静态字段或合成后的字段值与模板声明不符。 */
+        public static final String UI_FIELD_INVALID = "ui_field_invalid";
+
+        /** 静态值与本步绑定合成后，模板要求的字段仍然缺失或为空。 */
+        public static final String UI_FIELD_REQUIRED = "ui_field_required";
+
         // ── 额度与菜单冲突（M4.3）──
 
         /** 整机 scene 额度超了（含同机其他业务已占用的部分）。 */
@@ -159,6 +156,8 @@ public record ConfigProblem(Severity severity,
 
         /** 菜单模板的原生按键又被绑了一条规则——终端会以 {@code ui_rule_conflict} 拒绝整次视图下发。 */
         public static final String MENU_NATIVE_CONFLICT = "menu_native_conflict";
+        public static final String MENU_BINDING_INVALID = "menu_binding_invalid";
+        public static final String MENU_ACTION_MISSING = "menu_action_missing";
 
         // ── 槽位与归属（M4.4）──
 
@@ -184,6 +183,7 @@ public record ConfigProblem(Severity severity,
 
         /** 动作不可下沉到终端本地响应序列（能力 Schema 未声明、或 usableIn 不含 binding）。 */
         public static final String ACTION_NOT_SINKABLE = "action_not_sinkable";
+        public static final String ACTION_PARAMETER_REQUIRED = "action_parameter_required";
 
         // ── 触发器目录 ──
 
@@ -193,13 +193,17 @@ public record ConfigProblem(Severity severity,
         public static final String TRIGGER_UI_UNKNOWN = "trigger_ui_unknown";
         public static final String TRIGGER_INTERACTION_MISSING = "trigger_interaction_missing";
         public static final String TRIGGER_NAME_MISSING = "trigger_name_missing";
-        public static final String INITIAL_FLOW_DUPLICATED = "initial_flow_duplicated";
+        public static final String INITIALIZATION_DUPLICATED = "initialization_duplicated";
 
         // ── 界面资源目录 ──
 
         public static final String UI_KEY_DUPLICATED = "ui_key_duplicated";
         public static final String UI_TEMPLATE_MISSING = "ui_template_missing";
         public static final String UI_TEMPLATE_UNKNOWN = "ui_template_unknown";
+        /** 模板存在于平台目录，但目标设备 Schema 未声明支持。 */
+        public static final String UI_TEMPLATE_UNSUPPORTED = "ui_template_unsupported";
+        /** 需要下发界面资源时，目标设备没有已同步的 UI 能力 Schema。 */
+        public static final String UI_CAPABILITY_UNAVAILABLE = "ui_capability_unavailable";
         public static final String UI_UNREFERENCED = "ui_unreferenced";
         public static final String UI_SHOW_UNKNOWN = "ui_show_unknown";
     }

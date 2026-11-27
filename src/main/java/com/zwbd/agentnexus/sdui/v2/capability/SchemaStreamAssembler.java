@@ -37,6 +37,9 @@ public class SchemaStreamAssembler {
 
     /** 分片负载上限：字节 1(类型) + 2(序号) + 最多 768 字节 JSON。 */
     public static final int MAX_CHUNK_BYTES = 4 + 768;
+    /** Command/UI 是小型能力元数据，不是文件传输；为每份 Schema 固定 64 KiB 上限。 */
+    public static final int MAX_SCHEMA_BYTES = 64 * 1024;
+    public static final int MAX_CHUNKS = (MAX_SCHEMA_BYTES + 767) / 768;
 
     private final Map<String, Map<SchemaKind, Stream>> streams = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper;
@@ -47,7 +50,12 @@ public class SchemaStreamAssembler {
 
     /** {@code device.schema.begin}：登记一条待接收的 Schema 流。 */
     public void begin(String deviceId, SchemaKind kind, String hash, int length, int chunks) {
-        if (hash == null || hash.isBlank() || length < 0 || chunks <= 0) {
+        if (!CapabilityHash.isWellFormed(hash) || length < 2 || length > MAX_SCHEMA_BYTES) {
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                    "非法 schema.begin 声明: kind=" + kind + ", length=" + length + ", chunks=" + chunks);
+        }
+        int minimumChunks = (length + 767) / 768;
+        if (chunks < minimumChunks || chunks > Math.min(length, MAX_CHUNKS)) {
             throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
                     "非法 schema.begin 声明: kind=" + kind + ", length=" + length + ", chunks=" + chunks);
         }
@@ -80,17 +88,36 @@ public class SchemaStreamAssembler {
             // 没有 begin 就来的分片：不建立隐式流，丢弃并记录
             return false;
         }
+        if (payload.length == 3) {
+            discard(deviceId, kind, stream);
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                    "schema 分片必须包含至少一个 JSON 字节");
+        }
         int index = ((payload[1] & 0xFF) << 8) | (payload[2] & 0xFF);
         if (index != stream.next) {
+            discard(deviceId, kind, stream);
             throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
                     "schema 分片序号不连续: 期望 " + stream.next + "，实际 " + index);
         }
         if (payload.length - 3 > 768) {
+            discard(deviceId, kind, stream);
             throw new ProtocolException(ProtocolErrors.FRAME_TOO_LARGE, "schema 分片超过 768 字节");
+        }
+        if (stream.data.size() + payload.length - 3 > stream.length) {
+            discard(deviceId, kind, stream);
+            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
+                    "schema 实收字节数超过 begin 声明长度");
         }
         stream.data.write(payload, 3, payload.length - 3);
         stream.next++;
         return true;
+    }
+
+    private void discard(String deviceId, SchemaKind kind, Stream stream) {
+        Map<SchemaKind, Stream> byKind = streams.get(deviceId);
+        if (byKind != null && byKind.remove(kind, stream) && byKind.isEmpty()) {
+            streams.remove(deviceId, byKind);
+        }
     }
 
     /**

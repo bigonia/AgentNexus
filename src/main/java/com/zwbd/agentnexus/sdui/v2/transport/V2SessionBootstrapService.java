@@ -1,13 +1,21 @@
 package com.zwbd.agentnexus.sdui.v2.transport;
 
-import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
+import com.zwbd.agentnexus.sdui.orchestration.contract.DeviceDeploymentRecovery;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityRegistryV2;
+import com.zwbd.agentnexus.sdui.v2.capability.TerminalSchemaVersions;
 import com.zwbd.agentnexus.sdui.v2.capability.SchemaKind;
 import com.zwbd.agentnexus.sdui.v2.capability.SchemaStreamAssembler;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionTakenOverEvent;
+import com.zwbd.agentnexus.sdui.v2.session.DevicePresenceService;
+import com.zwbd.agentnexus.sdui.v2.session.DeviceRuntimeReadyEvent;
+import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
 import com.zwbd.agentnexus.sdui.v2.system.SystemCommandService;
+import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
+import com.zwbd.agentnexus.sdui.v2.display.V2SystemViews;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
@@ -37,20 +45,49 @@ public class V2SessionBootstrapService {
 
     private final CapabilityRegistryV2 capabilities;
     private final SchemaStreamAssembler assembler;
-    private final BusinessConfigService businessConfigService;
+    private final DeviceDeploymentRecovery deploymentRecovery;
     private final SystemCommandService systemCommandService;
     private final PlatformRequestService requests;
+    private final DevicePresenceService presence;
+    private final DeviceTaskExecutor deviceTasks;
+    private final DeviceTenantScope tenantScope;
+    private final PrimaryViewPublisher primaryViews;
+    private final ApplicationEventPublisher eventPublisher;
+
+    @Autowired
+    public V2SessionBootstrapService(CapabilityRegistryV2 capabilities,
+                                     SchemaStreamAssembler assembler,
+                                     DeviceDeploymentRecovery deploymentRecovery,
+                                     SystemCommandService systemCommandService,
+                                     PlatformRequestService requests,
+                                     DevicePresenceService presence,
+                                     DeviceTaskExecutor deviceTasks,
+                                     DeviceTenantScope tenantScope,
+                                     PrimaryViewPublisher primaryViews,
+                                     ApplicationEventPublisher eventPublisher) {
+        this.capabilities = capabilities;
+        this.assembler = assembler;
+        this.deploymentRecovery = deploymentRecovery;
+        this.systemCommandService = systemCommandService;
+        this.requests = requests;
+        this.presence = presence;
+        this.deviceTasks = deviceTasks;
+        this.tenantScope = tenantScope;
+        this.primaryViews = primaryViews;
+        this.eventPublisher = eventPublisher;
+    }
 
     public V2SessionBootstrapService(CapabilityRegistryV2 capabilities,
                                      SchemaStreamAssembler assembler,
-                                     BusinessConfigService businessConfigService,
+                                     DeviceDeploymentRecovery deploymentRecovery,
                                      SystemCommandService systemCommandService,
-                                     PlatformRequestService requests) {
-        this.capabilities = capabilities;
-        this.assembler = assembler;
-        this.businessConfigService = businessConfigService;
-        this.systemCommandService = systemCommandService;
-        this.requests = requests;
+                                     PlatformRequestService requests,
+                                     DevicePresenceService presence,
+                                     DeviceTaskExecutor deviceTasks,
+                                     DeviceTenantScope tenantScope,
+                                     PrimaryViewPublisher primaryViews) {
+        this(capabilities, assembler, deploymentRecovery, systemCommandService, requests, presence,
+                deviceTasks, tenantScope, primaryViews, null);
     }
 
     /**
@@ -85,13 +122,51 @@ public class V2SessionBootstrapService {
      * <p>只有到这里才能恢复业务配置与系统期望值；早于它下发会得到 {@code not_ready}。</p>
      */
     public void onDeviceReady(String deviceId) {
-        capabilities.markReady(deviceId);
-        if (!capabilities.businessAllowed(deviceId)) {
+        if (!capabilities.markReady(deviceId)) {
+            if (capabilities.businessAllowed(deviceId)) {
+                log.debug("忽略重复的 device.ready: device={}", deviceId);
+                return;
+            }
             log.warn("device.ready 未能生效，跳过业务恢复: device={}", deviceId);
             return;
         }
-        businessConfigService.resendIfActive(deviceId);
+        boolean accepted = deviceTasks.execute(deviceId, "device.ready",
+                () -> tenantScope.runWith(deviceId, () -> initializeAfterReady(deviceId)));
+        if (!accepted) {
+            capabilities.markFailed(deviceId, "device.ready 初始化任务队列已满");
+            log.warn("device.ready 初始化未排队，设备保持不可用: device={}", deviceId);
+        }
+    }
+
+    /** Any work that can await a terminal response must stay off the WebSocket reader thread. */
+    private void initializeAfterReady(String deviceId) {
+        if (sceneRegistry != null) {
+            sceneRegistry.switching(deviceId, () -> { initializeAfterReadyAdmitted(deviceId); return null; });
+        } else initializeAfterReadyAdmitted(deviceId);
+    }
+
+    private com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry sceneRegistry;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSceneRegistry(com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry registry) { this.sceneRegistry = registry; }
+
+    private void initializeAfterReadyAdmitted(String deviceId) {
+        if (presence.showClaimCodeIfUnclaimed(deviceId)) {
+            log.info("未认领设备初始化完成，已展示认领码: device={}", deviceId);
+            return;
+        }
+        boolean deploymentsRecovered = deploymentRecovery.recover(deviceId);
+        if (!deploymentsRecovered) {
+            primaryViews.publishSection(deviceId, V2SystemViews.deviceDefault(), null);
+        }
         systemCommandService.resendDesired(deviceId);
+        if (eventPublisher != null) {
+            try {
+                eventPublisher.publishEvent(new DeviceRuntimeReadyEvent(deviceId, deploymentsRecovered));
+            } catch (RuntimeException failure) {
+                log.error("设备 ready 后的运行时续接恢复异常，不影响设备初始化: device={}", deviceId, failure);
+            }
+        }
         log.info("设备初始化完成，业务已恢复: device={}", deviceId);
     }
 
@@ -130,6 +205,8 @@ public class V2SessionBootstrapService {
         requests.send(deviceId, V2Names.DEVICE_SCHEMA_GET, Map.of("kind", kind.wireName()))
                 .thenAccept(outcome -> {
                     if (!outcome.ok()) {
+                        log.warn("Schema 请求未获终端确认: device={}, kind={}, error={}",
+                                deviceId, kind, outcome.error());
                         capabilities.markFailed(deviceId,
                                 "device.schema.get(" + kind.wireName() + ") 失败: " + outcome.error());
                     }
@@ -143,6 +220,16 @@ public class V2SessionBootstrapService {
             capabilities.markFailed(deviceId, "缺少声明 hash，无法下发 device.schemas.ready");
             return;
         }
+        var command = capabilities.rawSchemaFor(deviceId, com.zwbd.agentnexus.sdui.v2.capability.SchemaKind.COMMAND);
+        var ui = capabilities.rawSchemaFor(deviceId, com.zwbd.agentnexus.sdui.v2.capability.SchemaKind.UI);
+        int commandVersion = command.map(s -> s.json().path("command_schema_version").asInt(-1)).orElse(-1);
+        int uiVersion = ui.map(s -> s.json().path("ui_schema_version").asInt(-1)).orElse(-1);
+        if (commandVersion != TerminalSchemaVersions.COMMAND || uiVersion != TerminalSchemaVersions.UI) {
+            capabilities.markFailed(deviceId, "Schema 版本不匹配：平台支持 Command Schema "
+                    + TerminalSchemaVersions.COMMAND + " / UI Schema " + TerminalSchemaVersions.UI
+                    + "，终端上报 " + commandVersion + " / " + uiVersion);
+            return;
+        }
         // 先置为 READY_SENT：终端回 device.ready 之前不开放业务
         capabilities.markReadySent(deviceId);
         log.info("下发 device.schemas.ready: device={}, commandHash={}, uiHash={}",
@@ -151,6 +238,8 @@ public class V2SessionBootstrapService {
                         Map.of("command_hash", commandHash, "ui_hash", uiHash))
                 .thenAccept(outcome -> {
                     if (!outcome.ok()) {
+                        log.warn("device.schemas.ready 未获终端确认: device={}, error={}",
+                                deviceId, outcome.error());
                         capabilities.markFailed(deviceId, "device.schemas.ready 失败: " + outcome.error());
                     }
                 });

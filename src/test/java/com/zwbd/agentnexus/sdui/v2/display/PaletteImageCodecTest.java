@@ -11,8 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /**
  * 调色板索引矩阵的位打包与校验。
  *
- * <p>位序（字节内低位在前）属于平台侧临时假设（缺口 G20），本测试固定该假设，
- * 便于终端实现偏离时能立刻发现。</p>
+ * <p>位序遵循 LCD085 终端指南 §6.2：像素行优先，字节内高位在前。</p>
  */
 class PaletteImageCodecTest {
 
@@ -65,36 +64,36 @@ class PaletteImageCodecTest {
     }
 
     @Test
-    @DisplayName("4 bit/px 的索引矩阵按低位在前打包与解包")
+    @DisplayName("4 bit/px 的索引矩阵按高位在前打包与解包")
     void roundTripsFourBitIndices() {
-        // 像素序列 0,1,2,...,15 打包后每个字节承载两个像素（低半字节是偶数位像素）
-        byte[] packed = new byte[8];
-        for (int pixel = 0; pixel < 16; pixel++) {
-            int value = pixel & 0xF;
-            if (pixel % 2 == 0) {
-                packed[pixel / 2] |= (byte) value;
-            } else {
-                packed[pixel / 2] |= (byte) (value << 4);
-            }
+        int[] expected = new int[16];
+        for (int pixel = 0; pixel < expected.length; pixel++) {
+            expected[pixel] = pixel;
         }
+        byte[] packed = PaletteImageCodec.pack(expected, 16);
 
         int[] indices = PaletteImageCodec.unpack(packed, 16, 16);
 
-        for (int pixel = 0; pixel < 16; pixel++) {
-            assertEquals(pixel, indices[pixel], "pixel " + pixel);
-        }
+        assertArrayEquals(new byte[]{0x01, 0x23, 0x45, 0x67, (byte) 0x89, (byte) 0xAB,
+                (byte) 0xCD, (byte) 0xEF}, packed);
+        assertArrayEquals(expected, indices);
     }
 
     @Test
-    @DisplayName("1 bit/px 与 2 bit/px 的边界像素解包正确")
-    void unpacksLowBitDepths() {
+    @DisplayName("1 bit/px 与 2 bit/px 的高位优先边界像素可双向转换")
+    void packsAndUnpacksLowBitDepths() {
         // 1 bit/px：0b1010_0101 → 像素 0..7 = 1,0,1,0,0,1,0,1
         byte[] oneBit = {(byte) 0xA5};
         assertArrayEquals(new int[]{1, 0, 1, 0, 0, 1, 0, 1}, PaletteImageCodec.unpack(oneBit, 8, 2));
+        assertArrayEquals(oneBit, PaletteImageCodec.pack(new int[]{1, 0, 1, 0, 0, 1, 0, 1}, 2));
 
-        // 2 bit/px：0b11_10_01_00 → 像素 0..3 = 0,1,2,3
-        byte[] twoBit = {(byte) 0xE4};
+        // 2 bit/px：0b00_01_10_11 → 像素 0..3 = 0,1,2,3
+        byte[] twoBit = {0x1B};
         assertArrayEquals(new int[]{0, 1, 2, 3}, PaletteImageCodec.unpack(twoBit, 4, 4));
+        assertArrayEquals(twoBit, PaletteImageCodec.pack(new int[]{0, 1, 2, 3}, 4));
+
+        // 不足整字节时像素仍从高位开始，未使用的尾位补零。
+        assertArrayEquals(new byte[]{(byte) 0x80}, PaletteImageCodec.pack(new int[]{1}, 2));
     }
 
     @Test
@@ -111,8 +110,16 @@ class PaletteImageCodecTest {
     void rejectsIndexOutOfRange() {
         // 2 色（1 bit）但字节里出现索引 1 是合法的；用 2 色承载不了索引 2
         // 这里改用 3 色调色板（2 bit/px）并写入索引 3，超出范围
-        byte[] packed = {(byte) 0x03};
+        byte[] packed = {(byte) 0xC0};
         assertThrows(ProtocolException.class, () -> PaletteImageCodec.unpack(packed, 1, 3));
+    }
+
+    @Test
+    @DisplayName("打包时拒绝超出 palette 的像素索引")
+    void rejectsInvalidIndexesWhenPacking() {
+        assertThrows(ProtocolException.class, () -> PaletteImageCodec.pack(new int[]{-1}, 2));
+        assertThrows(ProtocolException.class, () -> PaletteImageCodec.pack(new int[]{2}, 2));
+        assertThrows(ProtocolException.class, () -> PaletteImageCodec.pack(null, 2));
     }
 
     @Test

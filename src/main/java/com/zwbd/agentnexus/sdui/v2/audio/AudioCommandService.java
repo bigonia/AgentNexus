@@ -13,16 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * 下行音频下发。
- *
- * <p>04_PROTOCOL_MODEL.md §7：{@code JSON audio.start → Binary audio data → JSON audio.stop / audio.abort}。
- * 平台发起 {@code audio.start} 表示下行播放；上行录音由终端在本地响应序列中自行开始（例如
- * {@code button.down → audio.record.start}），并通过 {@code audio.start} 事件宣告，平台只跟踪状态。</p>
- *
- * <p>§7 同时规定首期不使用 {@code stream_id}、分片序号、确认位置、重传；跨连接只依赖设备唯一
- * 活动音频状态和有界缓冲继续传输。</p>
- */
+/** Network PCM playback. New starts replace old network/SD playback; capture remains exclusive. */
 @Slf4j
 @Service
 public class AudioCommandService {
@@ -36,6 +27,9 @@ public class AudioCommandService {
     private final AudioStreamService streams;
     private final PlatformRequestService requests;
     private final DeviceSender sender;
+    private AudioOperationControl control;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setControl(AudioOperationControl control) { this.control = control; }
 
     public AudioCommandService(AudioStreamService streams,
                                PlatformRequestService requests,
@@ -48,7 +42,7 @@ public class AudioCommandService {
     /**
      * 开始下行播放，按终端唯一支持的格式声明（单声道 pcm_s16le / 22050 Hz）。
      *
-     * <p>01§5：录音与播放互斥，正在录音时请求播放默认返回 {@code audio_busy}，不自动抢占。
+     * <p>01§5：录音与播放互斥，正在录音时请求播放返回 {@code busy}，不自动抢占。
      * 本地状态先落定，避免出现"终端已开始播放但平台仍认为在录音"的错位。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> startDownlink(String deviceId) {
@@ -58,10 +52,7 @@ public class AudioCommandService {
     /**
      * 按一段实际 PCM 的参数开始下行播放。
      *
-     * <p>{@code audio.start} 的 body <b>必须</b>带 {@code direction}（指南 §9：
-     * {@code {"direction":"download","format":"pcm_s16le","sample_rate":22050,"channels":1}}）。
-     * 早期实现发的是空 body，终端直接以 {@code invalid_request} 拒绝，而平台侧只能看到一个
-     * 请求失败、看不出是字段缺失——整条"平台产出内容 → 设备播放"的链路就这样断在最前面。</p>
+     * <p>v3 {@code audio.playback.start} 声明格式、采样率与声道数，播放方向由命令名确定。</p>
      *
      * <p>采样参数不匹配时<b>明确失败</b>而不静默下发：终端按声明的参数播放，平台送去的却是别的
      * 采样率，结果是变调快放。那是"成功但错"——比一个清楚的错误更难排查。</p>
@@ -81,64 +72,96 @@ public class AudioCommandService {
                     PlatformRequestService.Outcome.failure(ProtocolErrors.UNSUPPORTED));
         }
 
+        var previous = streams.playbackCheckpoint(deviceId);
         OperationResult local = streams.start(deviceId, AudioStreamService.Direction.DOWNLINK);
         if (!local.ok()) {
             return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure(local.error()));
         }
+        var attempted = streams.stateOf(deviceId).orElse(null);
+        control.interrupt(deviceId);
+        Object version = control.version(deviceId);
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("direction", "download");
         body.put("format", DOWNLINK_FORMAT);
         body.put("sample_rate", sampleRate);
         body.put("channels", channels);
         return requests.send(deviceId, V2Names.AUDIO_START, body)
-                .thenApply(outcome -> {
+                .handle((outcome, error) -> {
+                    if (!control.current(deviceId, version)) return PlatformRequestService.Outcome.failure("cancelled");
+                    if (error != null) {
+                        streams.abort(deviceId, ProtocolErrors.TIMEOUT);
+                        log.warn("下行音频 start 请求异常，已释放本地流: device={}", deviceId, error);
+                        return PlatformRequestService.Outcome.failure(ProtocolErrors.TIMEOUT);
+                    }
                     if (!outcome.ok()) {
                         // 终端拒绝时回滚本地状态，避免状态悬挂
-                        streams.abort(deviceId, outcome.error());
+                        if (!"timeout".equals(outcome.error())) streams.restoreRejectedNetworkStart(deviceId, attempted, previous);
+                        else streams.abort(deviceId, outcome.error());
                     }
                     return outcome;
                 });
     }
 
     /** 发送一段下行 PCM。无活动下行流时返回 false，数据被丢弃。 */
-    public boolean sendDownlinkAudio(String deviceId, byte[] pcm) {
+    public boolean sendDownlinkAudio(String deviceId, byte[] pcm, Object version) {
         if (streams.directionOf(deviceId) != AudioStreamService.Direction.DOWNLINK) {
             log.debug("无活动下行音频流，PCM 丢弃: device={}", deviceId);
             return false;
         }
-        return sender.sendBinary(deviceId, BinaryDataType.AUDIO_DOWNLINK, pcm);
+        boolean sent = control.sendIfCurrent(deviceId, version,
+                () -> sender.sendBinary(deviceId, BinaryDataType.AUDIO_DOWNLINK, pcm));
+        if (sent) streams.onDownlinkDataSent(deviceId);
+        return sent;
     }
 
     /** 正常结束下行播放。 */
     public CompletableFuture<PlatformRequestService.Outcome> stopDownlink(String deviceId) {
-        if (streams.directionOf(deviceId) != AudioStreamService.Direction.DOWNLINK) {
+        return stopDownlink(deviceId, false);
+    }
+
+    /** A producer may finish only the playback version it started. */
+    public CompletableFuture<PlatformRequestService.Outcome> stopDownlink(String deviceId, boolean immediate,
+                                                                         Object producer) {
+        var pending = new java.util.concurrent.atomic.AtomicReference<CompletableFuture<PlatformRequestService.Outcome>>();
+        boolean current = control.sendIfCurrent(deviceId, producer, () -> {
+            pending.set(stopDownlink(deviceId, immediate));
+            return true;
+        });
+        return current ? pending.get() : CompletableFuture.completedFuture(
+                PlatformRequestService.Outcome.failure("cancelled"));
+    }
+
+    public CompletableFuture<PlatformRequestService.Outcome> stopDownlink(String deviceId, boolean immediate) {
+        if (!immediate && streams.directionOf(deviceId) != AudioStreamService.Direction.DOWNLINK) {
             return CompletableFuture.completedFuture(
                     PlatformRequestService.Outcome.failure(ProtocolErrors.NO_ACTIVE_STREAM));
         }
-        return requests.send(deviceId, V2Names.AUDIO_STOP, Map.of())
+        Object version = control.version(deviceId);
+        return requests.send(deviceId, V2Names.AUDIO_STOP, immediate ? Map.of("immediate", true) : null)
                 .thenApply(outcome -> {
-                    streams.stop(deviceId);
+                    if (outcome.ok() && control.current(deviceId, version)
+                            && streams.directionOf(deviceId) == AudioStreamService.Direction.DOWNLINK) {
+                        streams.stop(deviceId);
+                    }
                     return outcome;
                 });
     }
 
-    /**
-     * 异常终止下行播放。
-     *
-     * <p><b>v2 不再有 {@code audio.abort}</b>：终端能力清单与接入指南 §7 都只有
-     * {@code audio.start} / {@code audio.stop}（C4 裁决：终端不支持 abort）。因此平台侧
-     * 的异常结束只剩自己的状态收敛——本地立即置为异常终态，并停止继续发送 PCM；
-     * 终端侧的残留播放由它对断流的超时判断自行结束。</p>
-     */
-    public CompletableFuture<PlatformRequestService.Outcome> abortDownlink(String deviceId, String reason) {
-        if (streams.directionOf(deviceId) != AudioStreamService.Direction.DOWNLINK) {
-            return CompletableFuture.completedFuture(
-                    PlatformRequestService.Outcome.failure(ProtocolErrors.NO_ACTIVE_STREAM));
-        }
-        String normalized = reason == null || reason.isBlank() ? "aborted" : reason;
-        streams.abort(deviceId, normalized);
-        log.info("下行音频本地异常终止（不下发 audio.abort）: device={}, reason={}", deviceId, normalized);
-        return CompletableFuture.completedFuture(PlatformRequestService.Outcome.success());
+    /** Discard queued network PCM only when the failed producer still owns the playback. */
+    public CompletableFuture<PlatformRequestService.Outcome> abortDownlink(String deviceId, String reason,
+                                                                          Object producer) {
+        var outcome = new java.util.concurrent.atomic.AtomicReference<PlatformRequestService.Outcome>();
+        boolean current = control.sendIfCurrent(deviceId, producer, () -> {
+            if (streams.directionOf(deviceId) != AudioStreamService.Direction.DOWNLINK) {
+                outcome.set(PlatformRequestService.Outcome.failure(ProtocolErrors.NO_ACTIVE_STREAM));
+                return true;
+            }
+            requests.send(deviceId, V2Names.AUDIO_STOP, Map.of("immediate", true));
+            streams.abort(deviceId, reason == null || reason.isBlank() ? "aborted" : reason);
+            outcome.set(PlatformRequestService.Outcome.success());
+            return true;
+        });
+        return CompletableFuture.completedFuture(current ? outcome.get()
+                : PlatformRequestService.Outcome.failure("cancelled"));
     }
 
     public boolean hasActiveStream(String deviceId) {

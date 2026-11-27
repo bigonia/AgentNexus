@@ -3,12 +3,13 @@ package com.zwbd.agentnexus.sdui.v2.transport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zwbd.agentnexus.sdui.v2.OperationResult;
+import com.zwbd.agentnexus.sdui.v2.V2ProtocolProperties;
 import com.zwbd.agentnexus.sdui.v2.protocol.BinaryDataType;
 import com.zwbd.agentnexus.sdui.v2.protocol.BinaryFrameCodecV2;
 import com.zwbd.agentnexus.sdui.v2.protocol.EnvelopeCodec;
 import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolErrors;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
-import com.zwbd.agentnexus.sdui.v2.session.DeviceTenantContext;
+import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,7 +36,7 @@ class SduiV2MessageRouterTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final EnvelopeCodec codec = new EnvelopeCodec(objectMapper);
-    private final DeviceTenantContext tenantContext = new PassthroughTenantContext();
+    private final DeviceTenantScope tenantContext = new PassthroughTenantContext();
 
     private DeviceSender sender;
     private PlatformRequestService requestService;
@@ -45,17 +46,23 @@ class SduiV2MessageRouterTest {
     private SduiV2MessageRouter router;
 
     /**
-     * 透传租户上下文：本测试验证的是分发与回写，租户建立本身由 {@link DeviceTenantContext} 自己覆盖。
-     * 基底类需要设备仓储才能解析归属，这里只把动作原样执行，不触碰租户切换。
+     * 透传租户上下文：本测试验证的是分发与回写，租户建立本身由 DeviceTenantContextTest 覆盖。
+     * 这里仅把动作原样执行，不触碰租户切换。
      */
-    private static final class PassthroughTenantContext extends DeviceTenantContext {
-        private PassthroughTenantContext() {
-            super(null);
+    private static final class PassthroughTenantContext implements DeviceTenantScope {
+        @Override
+        public String ownerOf(String deviceId) {
+            throw new UnsupportedOperationException("unused in this test");
         }
 
         @Override
         public <T> T callWith(String deviceId, java.util.function.Supplier<T> action) {
             return action.get();
+        }
+
+        @Override
+        public void runWith(String deviceId, Runnable action) {
+            action.run();
         }
     }
 
@@ -91,12 +98,21 @@ class SduiV2MessageRouterTest {
     }
 
     private static final class CapturingBinarySink implements V2Contexts.BinarySink {
+        private final BinaryDataType type;
         private final List<byte[]> payloads = new ArrayList<>();
         private boolean consume = true;
 
+        private CapturingBinarySink() {
+            this(BinaryDataType.AUDIO_UPLINK);
+        }
+
+        private CapturingBinarySink(BinaryDataType type) {
+            this.type = type;
+        }
+
         @Override
         public BinaryDataType dataType() {
-            return BinaryDataType.AUDIO_UPLINK;
+            return type;
         }
 
         @Override
@@ -114,14 +130,14 @@ class SduiV2MessageRouterTest {
         requestHandler = new CapturingRequestHandler();
         eventSink = new CapturingEventSink();
         binarySink = new CapturingBinarySink();
-        router = new SduiV2MessageRouter(codec, sender, requestService, tenantContext,
+        router = new SduiV2MessageRouter(codec, sender, requestService, tenantContext, new V2ProtocolProperties(),
                 List.of(requestHandler), List.of(eventSink), List.of(binarySink));
     }
 
     @Test
     @DisplayName("事件按名称分发给接收器")
     void dispatchesEvent() {
-        router.onText("dev-1", 1L, "{\"name\":\"platform.interaction\",\"body\":{\"token\":\"rt_x\"}}");
+        router.onText("dev-1", 1L, "{\"name\":\"business.interaction\",\"body\":{\"token\":\"rt_x\"}}");
 
         assertEquals(1, eventSink.events.size());
         assertEquals("dev-1", eventSink.events.get(0).deviceId());
@@ -191,6 +207,49 @@ class SduiV2MessageRouterTest {
         router.onText("dev-1", 1L, "not-json");
 
         assertEquals(2L, router.rejectedEnvelopes());
+        assertEquals(2L, router.rejectedEnvelopes("dev-1"));
+        assertEquals(0L, router.rejectedEnvelopes("dev-2"));
+        assertTrue(eventSink.events.isEmpty());
+    }
+
+    @Test
+    @DisplayName("按设备拒绝计数在该连接断开时清理，全局累计保持")
+    void clearsPerDeviceCountersOnDisconnectButKeepsGlobalTotal() {
+        router.onText("dev-1", 1L, "not-json");
+        router.onText("dev-2", 1L, "not-json");
+
+        router.onDeviceDisconnected(new com.zwbd.agentnexus.sdui.v2.session.DeviceDisconnectedEvent("dev-1"));
+
+        assertEquals(0L, router.rejectedEnvelopes("dev-1"));
+        assertEquals(1L, router.rejectedEnvelopes("dev-2"));
+        assertEquals(2L, router.rejectedEnvelopes());
+    }
+
+    @Test
+    @DisplayName("连接接管清理旧代次的设备计数但保留全局累计")
+    void clearsPerDeviceCountersOnConnectionTakeover() {
+        router.onText("dev-1", 1L, "not-json");
+        router.onText("dev-2", 1L, "not-json");
+
+        router.onConnectionTakenOver(new com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionTakenOverEvent(
+                "dev-1", 1L, 2L));
+
+        assertEquals(0L, router.rejectedEnvelopes("dev-1"));
+        assertEquals(1L, router.rejectedEnvelopes("dev-2"));
+        assertEquals(2L, router.rejectedEnvelopes());
+    }
+
+    @Test
+    @DisplayName("超过 UTF-8 消息上限的 Text 在解析前被拒绝")
+    void rejectsOversizedTextMessage() {
+        V2ProtocolProperties smallLimit = new V2ProtocolProperties();
+        smallLimit.setMaxMessageBytes(8);
+        SduiV2MessageRouter guarded = new SduiV2MessageRouter(codec, sender, requestService, tenantContext,
+                smallLimit, List.of(), List.of(eventSink), List.of());
+
+        guarded.onText("dev-1", 1L, "{\"name\":\"x\"}");
+
+        assertEquals(1L, guarded.rejectedEnvelopes());
         assertTrue(eventSink.events.isEmpty());
     }
 
@@ -205,6 +264,27 @@ class SduiV2MessageRouterTest {
     }
 
     @Test
+    @DisplayName("平台下行类型即使注册了接收器也不能从终端上行")
+    void rejectsPlatformDownlinkBinaryTypesFromTerminal() {
+        List<CapturingBinarySink> downlinkSinks = List.of(
+                new CapturingBinarySink(BinaryDataType.AUDIO_DOWNLINK),
+                new CapturingBinarySink(BinaryDataType.IMAGE),
+                new CapturingBinarySink(BinaryDataType.CANVAS));
+        List<V2Contexts.BinarySink> registeredSinks = new ArrayList<>(downlinkSinks);
+        SduiV2MessageRouter guarded = new SduiV2MessageRouter(codec, sender, requestService, tenantContext,
+                new V2ProtocolProperties(),
+                List.of(), List.of(), registeredSinks);
+
+        for (CapturingBinarySink sink : downlinkSinks) {
+            guarded.onBinary("dev-1", 1L,
+                    BinaryFrameCodecV2.encode(sink.dataType(), new byte[]{1}, 4096));
+            assertTrue(sink.payloads.isEmpty());
+        }
+
+        assertEquals(downlinkSinks.size(), guarded.droppedBinaryFrames());
+    }
+
+    @Test
     @DisplayName("无接收器或接收器未消费的二进制帧计入丢弃")
     void countsDroppedBinary() {
         // 无接收器：CANVAS
@@ -215,6 +295,8 @@ class SduiV2MessageRouterTest {
         binarySink.consume = false;
         router.onBinary("dev-1", 1L, BinaryFrameCodecV2.encode(BinaryDataType.AUDIO_UPLINK, new byte[4], 4096));
         assertEquals(2L, router.droppedBinaryFrames());
+        assertEquals(2L, router.droppedBinaryFrames("dev-1"));
+        assertEquals(0L, router.droppedBinaryFrames("dev-2"));
     }
 
     @Test
@@ -227,11 +309,27 @@ class SduiV2MessageRouterTest {
     }
 
     @Test
+    @DisplayName("超过配置 payload 上限的二进制帧在分配 payload 前被拒绝")
+    void rejectsOversizedBinaryPayload() {
+        V2ProtocolProperties smallLimit = new V2ProtocolProperties();
+        smallLimit.setMaxBinaryFrameBytes(3);
+        SduiV2MessageRouter guarded = new SduiV2MessageRouter(codec, sender, requestService, tenantContext,
+                smallLimit, List.of(), List.of(), List.of(binarySink));
+
+        guarded.onBinary("dev-1", 1L,
+                BinaryFrameCodecV2.encode(BinaryDataType.AUDIO_UPLINK, new byte[4], 16));
+
+        assertEquals(1L, guarded.rejectedEnvelopes());
+        assertTrue(binarySink.payloads.isEmpty());
+    }
+
+    @Test
     @DisplayName("重复注册同名处理器或接收器时直接失败")
     void rejectsDuplicateRegistration() {
         IllegalStateException handlerConflict = org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalStateException.class,
                 () -> new SduiV2MessageRouter(codec, sender, requestService, tenantContext,
+                        new V2ProtocolProperties(),
                         List.of(new CapturingRequestHandler(), new CapturingRequestHandler()),
                         List.of(), List.of()));
         assertTrue(handlerConflict.getMessage().contains("device.ping"));
@@ -239,6 +337,7 @@ class SduiV2MessageRouterTest {
         IllegalStateException sinkConflict = org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalStateException.class,
                 () -> new SduiV2MessageRouter(codec, sender, requestService, tenantContext,
+                        new V2ProtocolProperties(),
                         List.of(), List.of(new CapturingEventSink(), new CapturingEventSink()), List.of()));
         assertTrue(sinkConflict.getMessage().contains(V2Names.PLATFORM_INTERACTION));
     }
@@ -258,6 +357,7 @@ class SduiV2MessageRouterTest {
             }
         };
         SduiV2MessageRouter guarded = new SduiV2MessageRouter(codec, sender, requestService, tenantContext,
+                new V2ProtocolProperties(),
                 List.of(requestHandler), List.of(faulty), List.of(binarySink));
 
         guarded.onText("dev-1", 1L, "{\"name\":\"boom\"}");

@@ -1,0 +1,100 @@
+{
+  "name": "发个小问题",
+  "roles": [
+    "local",
+    "target"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "question": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20
+      }
+    },
+    "required": [
+      "question"
+    ],
+    "additionalProperties": false
+  },
+  "views": {
+    "answer": {
+      "title": {
+        "ref": "event.payload.question"
+      },
+      "text": "选择回应",
+      "choices": [
+        {
+          "label": "收到",
+          "value": "收到"
+        },
+        {
+          "label": "稍后",
+          "value": "稍后"
+        }
+      ]
+    }
+  },
+  "handlers": {
+    "open": [
+      {
+        "action": "interaction.send",
+        "payload": {
+          "kind": "question",
+          "question": {
+            "ref": "input.question"
+          },
+          "answer": ""
+        }
+      },
+      {
+        "action": "view.return"
+      }
+    ],
+    "receive": [
+      {
+        "type": "if",
+        "condition": {
+          "operator": "eq",
+          "left": {
+            "ref": "event.payload.kind"
+          },
+          "right": "question"
+        },
+        "then": [
+          {
+            "action": "display.view",
+            "view": "answer"
+          }
+        ],
+        "else": [
+          {
+            "action": "display.text",
+            "with": {
+              "title": "朋友的回答",
+              "text": {
+                "ref": "event.payload.answer"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "answer.select": [
+      {
+        "action": "interaction.send",
+        "payload": {
+          "kind": "answer",
+          "question": "",
+          "answer": {
+            "ref": "event.value"
+          }
+        }
+      },
+      {
+        "action": "view.return"
+      }
+    ]
+  }
+}

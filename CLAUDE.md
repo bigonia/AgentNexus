@@ -27,11 +27,11 @@ The app starts on port **8080**. Swagger UI at `http://localhost:8080/swagger-ui
 
 **macOS profile** (`application-macos.yml`): Overrides the MCP Playwright stdio command from Windows `cmd /c npx` to `zsh -c npx`. Always use `-Dspring-boot.run.profiles=macos` on macOS.
 
-**Tests** use JUnit 5 (Jupiter) + Mockito (via `spring-boot-starter-test`). No test database or H2 — `@SpringBootTest` loads the real application context. All 18 test classes are under `src/test/java/com/zwbd/agentnexus/sdui/` (SDUI domain only).
+**Tests** use JUnit 5 (Jupiter) + Mockito (via `spring-boot-starter-test`). Tests mirror production packages under `src/test/java/`; `@SpringBootTest` loads the real application context and may require configured external services.
 
 ## Architecture Overview
 
-**This is an SDUI (Server-Driven UI) management platform** — the backend serves a Vue3 management console (state machine editor, device manager, debug panel) and communicates with ESP32-class IoT devices over WebSocket. AI/Agent capabilities are auxiliary, supporting the SDUI platform (e.g., TTS/STT for audio, DrawThings for image generation, RAG for knowledge retrieval).
+**This is an SDUI (Server-Driven UI) device platform** — it communicates with terminals over the v2 WebSocket protocol and exposes REST/SSE management and debug APIs. No separate Vue frontend project is included in this repository. AI/Agent capabilities are auxiliary, supporting the SDUI platform (e.g., TTS/STT for audio, DrawThings for image generation, RAG for knowledge retrieval).
 
 **Stack:** Java 17, Spring Boot 3.5.5, Spring AI 1.0.3, Maven, PostgreSQL 15+ with pgvector. Heavy use of Lombok (`@Data`, `@Slf4j`, `@RequiredArgsConstructor`).
 
@@ -46,20 +46,16 @@ Main class: `DbCrawlerV4Application.java` (legacy name from the project's origin
 | `ai` | (Auxiliary) Agent runtime, chat with SSE streaming, model registry, tool management, MCP connections, dynamic LLM provider registration |
 | `common` | Shared web config (CORS, GlobalContext ThreadLocal), ApiResponse wrapper, exception handling, JPA converters, FreeMarker config |
 | `drawthings` | AI image generation via local DrawThings (Stable Diffusion) server. Conditionally enabled (`drawthings.enabled=true`). Exposes `local:generateImage` as a Spring AI `@Tool`. |
-| `sdui` | **Server-Driven UI for IoT devices** — the project's main focus. WebSocket, binary protocol, section orchestration, device management, capability system, event system, node-workflow orchestration. |
+| `sdui` | **Server-Driven UI for IoT devices** — v2 protocol, device management, capability, display, audio, and the single business-flow model under `orchestration/`. |
 | `security` | JWT auth, RBAC (admin/editor/guest), stateless sessions |
 | `space` | Multi-tenant business space CRUD (`BusinessSpace` entity, `SpaceRepository`, `SpaceService`, `SpaceController`) |
 | `utils` | `MapUtil` (map flattening), `StringListConverter` (JPA `AttributeConverter`), `TemplateRenderService` (FreeMarker-based string template rendering) |
 
 ### Key Architectural Patterns
 
-**Sealed Class Hierarchies** — Used for type-safe discriminated unions:
-- `SectionData` (sealed interface) permits 12 record subclasses (HeroData, MetricData, ChartData, TimerData, ImageData, ActionData, ProgressData, TextData, OverlayData, ListData, ToggleData, NavData), each mapped to a `SectionType` enum value.
-- All use Jackson `@JsonTypeInfo`/`@JsonSubTypes` for polymorphic JSON serialization.
+The active SDUI architecture and module boundaries are documented in `docs/PROJECT_OVERVIEW.md` and `docs/sdui/PLATFORM_REFACTOR.md`. Do not use the archived pre-consolidation designs as implementation guidance.
 
-**GlobalContext ThreadLocal** (`common/web/GlobalContext.java`): Request-scoped context holding `space_id`, `user_id`, and `trace_id`. Populated by `GlobalContextInterceptor` from the `X-Space-Id` header. Multi-tenancy uses Hibernate's `@TenantId` + `SpaceIdResolver` to inject the space ID into JPA queries.
-
-**MessageRouter Plugin Pattern** (`sdui/MessageRouter.java`): Incoming WebSocket messages are routed to handler implementations discovered via Spring constructor injection of `List<TopicHandler>` and `List<BinaryFrameHandler>`. Each handler declares its supported topic string or binary msgType int; the router builds a dispatch map at `@PostConstruct` time. Text messages carry a JSON `SduiMessage` envelope (topic + deviceId + payload); binary messages use the custom binary frame protocol.
+**GlobalContext ThreadLocal** (`common/web/GlobalContext.java`): request-scoped context for authenticated user/tenant and trace data. Follow current entity and service mappings; do not assume old SDUI `space_id` columns remain part of the active model.
 
 **Tool Provider Namespacing** (`ai/tools/GlobalToolManager.java`): Tools registered as `providerId:toolName` (e.g., `local:getCurrentDateTime`, `mcp-playwright:navigate`, `local:generateImage`). Supports local `@Tool`-annotated methods and MCP tools.
 
@@ -79,86 +75,18 @@ All controllers return `ApiResponse<T>` (code `20000` = success). The `GlobalRes
 
 ### Database
 
-PostgreSQL with `pgvector` extension for vector similarity search. Hibernate `ddl-auto: update` manages schema. The `document_chunks` table uses HNSW index with COSINE_DISTANCE and 1024 dimensions. Chat memory uses JDBC-backed persistence with `initialize-schema: always`. Note: `docs/sql/` is empty and `resources/schema.sql.bak` is a legacy backup (not loaded by Hibernate).
+PostgreSQL with the `pgvector` extension. Schema changes are managed by Flyway under `src/main/resources/db/migration/`; migrations are disabled by default and require an explicitly verified target plus backup before setting `DB_MIGRATIONS_ENABLED=true`. Existing non-empty databases baseline at version 0 before versioned migrations. Hibernate uses `ddl-auto: validate`; SQL init, Spring AI JDBC chat-memory DDL, and pgvector-store DDL are disabled at startup. V1 creates the current mappings, including `document_chunks` with an HNSW index, `COSINE_DISTANCE`, and 1024 dimensions. Do not describe Hibernate or Spring AI as schema owners, and do not run migrations against a shared database without explicit authorization.
 
 ## SDUI Core Architecture
 
-The SDUI (Server-Driven UI) system is the project's primary focus. It enables ESP32-class IoT devices to connect via WebSocket, report capabilities, receive dynamic UI (Section-based screens), and send interaction events back. See `docs/PROJECT_OVERVIEW.md` for the full vision.
+The active platform connects terminals through **`/ws/sdui/v2` only**. The v2 protocol, capabilities, display, audio, session and device transport live under `sdui/v2/`; device persistence, claiming and telemetry administration live under `sdui/device/`; business authoring, validation, compilation, deployment and runtime continuation live under `sdui/orchestration/`. See `docs/PROJECT_OVERVIEW.md`, `docs/sdui/PLATFORM_REFACTOR.md`, and `docs/sdui/DELIVERY_CHECKLIST.md` for maintained boundaries and status.
 
-### Dual-Channel Protocol (`sdui/protocol/`)
-
-- **JSON Topic channel**: Text WebSocket frames with a `SduiMessage` envelope (topic + deviceId + payload). Used for commands, heartbeat, capability exchange, and device lifecycle.
-- **UI3 Binary channel**: Custom binary frame format — header (magic `0x5344`, version, msgType, seq, payloadLen, CRC32) + TLV payload, little-endian byte order. Used for section rendering, audio PCM, and input events.
-- `SduiProtocolService` encodes/decodes binary frames; `BinaryProtocolCodec` handles the low-level format.
-- `DeviceProtocolCatalog` records protocol decisions per device (capability snapshot, negotiated protocol version).
-
-### Section Type System (`sdui/section/`)
-
-12 section types form the UI vocabulary delivered to devices: Hero, Metric, Chart, Timer, Image, Action, Progress, Text, Overlay, List, Toggle, Nav. Each is a record subclass of the sealed `SectionData` interface.
-
-- `SectionScene` — a full page push (all sections for a page).
-- `SectionPatch` — incremental updates (add/update/remove individual sections).
-- `SectionTypeCatalog` — static registry of all 12 types with field definitions, interaction events, constraints, and compact-mode field filtering.
-- `SectionCapabilityAdapter` — adapts sections to device capabilities (RICH vs COMPACT render modes).
-
-### 业务编排 (`sdui/workflow/` + `sdui/v2/business/`)
-
-The platform currently expresses a "business" as a **node graph**: `NodeWorkflowDefinition` (slots + nodes + edges + uiTemplates). `NodeWorkflowEdge` carries only `from`/`to` with no condition field, and `NodeWorkflowSupport.executionPlan` topologically sorts the reachable subgraph into a **linear plan** — in practice a linear flow with a graph editor.
-
-- Definitions and runtime: `NodeWorkflowService` / `NodeWorkflowManagementService` (CRUD, pre-flight), `NodeWorkflowDeploymentService` (deploy), `NodeWorkflowRuntimeService` (interaction hand-back), `NodeWorkflowRunContextService`.
-- Parameter binding: `NodeWorkflowParameterResolver` resolves `{"$ref": nodeId}`, with types declared in `NodeTypeRegistry` (hard-coded node output/param types in Java).
-- Compilation to devices: `WorkflowBusinessConfigAssembler` pushes down the static prefix per slot at deploy time, truncates at the first non-sinkable node, and freezes the rest as `platformSteps` in the deployment record; `WorkflowActionMapper` maps node types to v2 actions/messages.
-- Runtime hand-back: device `platform.interaction.report(token)` → the token's `contextRef` (`wf:<workflowId>:<triggerNodeId>`) → `WorkflowPlatformStepExecutor`.
-- Device-side config model lives in `sdui/v2/business/`: `BusinessConfig{configVersion, triggers[]}` (wire name `business.update`).
-
-> This section describes **current implementation, not the target design**. The target business-construction model, its gap to the terminal's `lcd085.v2` (`business.scenes.replace`), and the confirmed decisions R1–R12 plus the implementation plan live in `docs/sdui/BUSINESS_BUILDING.md`.
-
-### Capability System (`sdui/capability/`)
-
-Defines what IoT devices can do — inputs (buttons, audio, motion), outputs (display, brightness, RGB, audio), commands (with parameter schemas), and display constraints per `size_class`.
-
-- `CapabilityCatalog` — loads preset device capabilities from `capability-catalog.yml` (v2.0 format) at startup.
-- `PlatformCapabilityRegistry` — registers server-side capabilities (e.g., `platform.audio.prompt.play` for TTS) with runtime handlers and debug routes.
-- `CapabilityContractService` — resolves a device's full capability contract by merging reported capabilities against the catalog.
-- `CapabilityInvocationValidator` / `CapabilityValidator` — validates capability invocations (debug and workflow) and state machine deployment definitions.
-
-### Event System (`sdui/event/`)
-
-Configuration-driven event type system loaded from `sdui-event-catalog.yml`.
-
-- `EventDefinition` — canonical event record: `eventId`, `EventKind` (COMMAND/SECTION), `Direction` (INBOUND/OUTBOUND), `EventCategory`, payload schema, constraints.
-- `EventRegistry` — in-memory registry with lookup by ID, alias resolution, and validation. Separates command vs. section event domains.
-- Section interaction events are dynamically declared per section type (e.g., `action_section` → `action.click`, `toggle_section` → `toggle.change`).
-
-### WebSocket & Device Management
-
-Endpoint: `ws://host:8080/ws/sdui`. `SduiWebSocketHandler` routes text messages by topic and binary messages by msgType via `MessageRouter`. Device sessions tracked in `DeviceSessionManager` (`ConcurrentHashMap<deviceId, WebSocketSession>`).
-
-Key services:
-- `DeviceLifecycleService` — device hello/connect, disconnect, heartbeat, timeout detection.
-- `ClaimService` — device claiming flow: a device connects unclaimed, an admin assigns it to a space.
-- `CommandDispatcher` / `CommandService` — sends `SduiDeviceCommand` to connected devices, tracks delivery with ACK.
-- `CommandResultStreamService` — streams command lifecycle results (ACK, timeout, rejection) to listeners (used by the state machine command event bridge).
-- `EventStreamService` — SSE streams device events to the frontend management console.
-
-Binary frame handlers implement `BinaryFrameHandler` interface (`AckBinaryHandler`, `ErrorBinaryHandler`, `EventInputHandler`).
-
-### Audio Subsystem (`sdui/service/audio/`)
-
-Provider-based audio pipeline:
-- `SttProvider` interface with `FfmpegSttProvider` (whisper) implementation.
-- `TtsProvider` interface with `FfmpegTtsProvider` and `MacOsTtsEngine` (macOS `say` command) implementations.
-- `AudioRecordHandler` / `AudioRecordChunkHandler` — handle incoming audio recordings and streaming chunks from devices.
-- `AudioConversionService` — format conversion (sample rate, codec).
-
-### SDUI Controllers (`sdui/controller/`)
-
-REST APIs under `/api/v1/sdui/` serving the frontend management console:
-- `BoardTypeController` — board/device type definitions for the state machine editor.
-- `CapabilityController` — device capability information.
-- `DebugController` — debug endpoints for testing device commands and section rendering.
-- `DeviceController` — device listing, details, status, connection history.
-- `EventCatalogController` — event catalog for building state machine transitions.
+- **Protocol:** `v2/protocol/` owns JSON envelopes and the v2 binary framing; `v2/transport/` owns the WebSocket, request routing, device execution lane and event sinks. There is no legacy `MessageRouter` or `/ws/sdui` channel.
+- **Capabilities:** `v2/capability/` stores and projects terminal-reported `CapabilitySchemaV2`; platform action contracts are maintained separately in `orchestration/contract/` and validation. Device schema is authoritative for device-specific usability.
+- **Display:** `v2/display/` owns the current view and Section projection. `V2SectionCatalog` defines editor template metadata; device schema gates which templates can be used. Legacy Page/Section scene/patch codecs and `sdui-event-catalog.yml` are removed.
+- **Business flow:** `orchestration/model/` is the single ordered flow model (`BusinessDefinition`, `Flow`, steps and `@name` value references). `orchestration/compile/` freezes device and platform steps; `orchestration/deploy/` persists the deployed snapshot; `orchestration/runtime/FlowRuntimeService` resumes by the report token's exact deployment and flow identity. Do not reintroduce node-graph or `contextRef` compatibility models.
+- **Audio:** `v2/audio/` and `v2/transport/sink/` own v2 audio lifecycle, uplink capture, platform STT/TTS providers and conversion implementations.
+- **Management APIs:** controllers under `sdui/controller/` expose device/capability/catalog/editor/business/debug/artifact APIs. `docs/API_REFERENCE.md` lists active groups; Swagger is the field-level contract.
 
 ### DrawThings Image Generation
 
@@ -189,7 +117,7 @@ When debugging frontend-reported issues:
 - The frontend sends requests with `Origin: http://localhost:8001` and `X-Space-Id` header for multi-tenant isolation
 - CORS is configured in `common/web/WebConfig.java` allowing all origins for `/api/**`
 - The `GlobalContextInterceptor` extracts `X-Space-Id` into the ThreadLocal context; missing header defaults to `"default"`
-- All SDUI REST endpoints are under `/api/v1/sdui/` (spread across `sdui/controller/` and `sdui/workflow/` controllers)
+- SDUI REST endpoints are under `/api/v1/sdui/`, primarily in `sdui/controller/`; business-flow APIs are backed by `sdui/orchestration/` services
 - Use the curl commands from the frontend's actual requests (Origin + X-Space-Id + Authorization headers) to reproduce issues on the backend side
 
 ## Documentation

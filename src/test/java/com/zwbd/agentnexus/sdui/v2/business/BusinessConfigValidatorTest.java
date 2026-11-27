@@ -55,7 +55,7 @@ class BusinessConfigValidatorTest {
                                 report("rt_dashboard")))),
                 new BusinessScene("assistant", List.of(
                         physical("button.pwr.short_press",
-                                ResponseStep.of("audio.record.toggle"),
+                                ResponseStep.of("audio.capture.toggle"),
                                 report("rt_assistant")))));
 
         BusinessConfigValidator.ValidationResult result =
@@ -79,7 +79,7 @@ class BusinessConfigValidatorTest {
         List<BusinessScene> scenes = new ArrayList<>();
         for (int i = 0; i <= properties.getMaxScenes(); i++) {
             scenes.add(new BusinessScene("s-" + i, List.of(
-                    physical("button.pwr.short_press", ResponseStep.of("audio.record.start")))));
+                    physical("button.pwr.short_press", ResponseStep.of("audio.capture.start")))));
         }
 
         BusinessConfigValidator.ValidationResult result = validator.validate(
@@ -94,9 +94,9 @@ class BusinessConfigValidatorTest {
     void rejectsDuplicateSceneIds() {
         BusinessConfig config = config(
                 new BusinessScene("same", List.of(
-                        physical("button.pwr.short_press", ResponseStep.of("audio.record.start")))),
+                        physical("button.pwr.short_press", ResponseStep.of("audio.capture.start")))),
                 new BusinessScene("same", List.of(
-                        physical("button.plus.short_press", ResponseStep.of("audio.record.stop")))));
+                        physical("button.plus.short_press", ResponseStep.of("audio.capture.stop")))));
 
         BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
@@ -109,7 +109,7 @@ class BusinessConfigValidatorTest {
     void rejectsSceneIdByByteLength() {
         // 11 个汉字 = 33 bytes，字符数看着远低于 31
         BusinessConfig config = config(new BusinessScene("场景标识符超过限制了呢",
-                List.of(physical("button.pwr.short_press", ResponseStep.of("audio.record.start")))));
+                List.of(physical("button.pwr.short_press", ResponseStep.of("audio.capture.start")))));
 
         BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
@@ -122,7 +122,7 @@ class BusinessConfigValidatorTest {
     void acceptsSceneIdAtExactByteLimit() {
         String id = "a".repeat(properties.getMaxSceneIdBytes());
         BusinessConfig config = config(new BusinessScene(id,
-                List.of(physical("button.pwr.short_press", ResponseStep.of("audio.record.start")))));
+                List.of(physical("button.pwr.short_press", ResponseStep.of("audio.capture.start")))));
 
         assertTrue(validator.validate(SimulatedLcd085Device.SCHEMA, config).ok());
     }
@@ -131,8 +131,8 @@ class BusinessConfigValidatorTest {
     @DisplayName("同一规则组内 trigger 重复被拒绝")
     void rejectsDuplicateTriggerWithinScene() {
         BusinessConfig config = config(new BusinessScene("s-1", List.of(
-                physical("button.pwr.short_press", ResponseStep.of("audio.record.start")),
-                physical("button.pwr.short_press", ResponseStep.of("audio.record.stop")))));
+                physical("button.pwr.short_press", ResponseStep.of("audio.capture.start")),
+                physical("button.pwr.short_press", ResponseStep.of("audio.capture.stop")))));
 
         BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
@@ -146,7 +146,7 @@ class BusinessConfigValidatorTest {
         List<TriggerBinding> bindings = new ArrayList<>();
         for (int i = 0; i <= properties.getMaxBindingsPerScene(); i++) {
             // 同一 scene 内 trigger 不能重复，用 platform.trigger 的 token 区分
-            bindings.add(platform("pt_" + i, ResponseStep.of("audio.record.start")));
+            bindings.add(platform("pt_" + i, ResponseStep.of("audio.capture.start")));
         }
 
         BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA,
@@ -162,7 +162,7 @@ class BusinessConfigValidatorTest {
     @DisplayName("云端 Trigger 缺少 token 被拒绝")
     void rejectsPlatformTriggerWithoutToken() {
         BusinessConfig config = config(new BusinessScene("s-1", List.of(
-                platform(null, ResponseStep.of("audio.record.start")))));
+                platform(null, ResponseStep.of("audio.capture.start")))));
 
         BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
@@ -175,7 +175,7 @@ class BusinessConfigValidatorTest {
     void rejectsPhysicalTriggerWithToken() {
         BusinessConfig config = config(new BusinessScene("s-1", List.of(
                 new TriggerBinding("button.pwr.short_press", TriggerSource.PHYSICAL, "pt_whatever",
-                        List.of(ResponseStep.of("audio.record.start"))))));
+                        List.of(ResponseStep.of("audio.capture.start"))))));
 
         assertFalse(validator.validate(SimulatedLcd085Device.SCHEMA, config).ok());
     }
@@ -184,8 +184,8 @@ class BusinessConfigValidatorTest {
     @DisplayName("云端 token 在本配置内重复被拒绝（跨规则组也不允许）")
     void rejectsDuplicateTokenAcrossScenes() {
         BusinessConfig config = config(
-                new BusinessScene("s-1", List.of(platform("pt_same", ResponseStep.of("audio.record.start")))),
-                new BusinessScene("s-2", List.of(platform("pt_same", ResponseStep.of("audio.record.stop")))));
+                new BusinessScene("s-1", List.of(platform("pt_same", ResponseStep.of("audio.capture.start")))),
+                new BusinessScene("s-2", List.of(platform("pt_same", ResponseStep.of("audio.capture.stop")))));
 
         BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
@@ -197,7 +197,7 @@ class BusinessConfigValidatorTest {
     @DisplayName("上报 token 超过终端上限 95 bytes 被拒绝")
     void rejectsOversizedReportToken() {
         BusinessConfig config = config(new BusinessScene("s-1", List.of(
-                physical("button.pwr.short_press", ResponseStep.of("audio.record.start"),
+                physical("button.pwr.short_press", ResponseStep.of("audio.capture.start"),
                         report("rt_" + "x".repeat(TriggerBinding.REPORT_TOKEN_MAX_BYTES))))));
 
         BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
@@ -225,8 +225,8 @@ class BusinessConfigValidatorTest {
     void rejectsTooManyResponses() {
         BusinessConfig config = config(new BusinessScene("s-1", List.of(
                 physical("button.pwr.short_press",
-                        ResponseStep.of("audio.record.start"),
-                        ResponseStep.of("audio.record.stop"),
+                        ResponseStep.of("audio.capture.start"),
+                        ResponseStep.of("audio.capture.stop"),
                         ResponseStep.of("feedback.rgb.off"),
                         ResponseStep.of("feedback.rgb.set", Map.of("r", 1, "g", 2, "b", 3)),
                         report("rt_x")))));
@@ -262,7 +262,7 @@ class BusinessConfigValidatorTest {
     @DisplayName("未在能力 Schema 中声明的 Trigger 被拒绝")
     void rejectsUnknownTrigger() {
         BusinessConfig config = config(new BusinessScene("s-1", List.of(
-                physical("button.middle.short_press", ResponseStep.of("audio.record.start")))));
+                physical("button.middle.short_press", ResponseStep.of("audio.capture.start")))));
 
         BusinessConfigValidator.ValidationResult result = validator.validate(SimulatedLcd085Device.SCHEMA, config);
 
@@ -313,11 +313,11 @@ class BusinessConfigValidatorTest {
     // ── 下发前的 wire 形态 ──────────────────────────────────────────────────
 
     @Test
-    @DisplayName("wire body 使用终端的 scenes/bindings/trigger/responses/name/body 词汇")
+    @DisplayName("wire body 使用终端的 scenes/bindings/trigger/steps/name/body 词汇")
     void wireBodyMatchesTerminalVocabulary() {
         BusinessConfig config = config(new BusinessScene("dashboard", List.of(
                 physical("button.pwr.short_press",
-                        ResponseStep.of("audio.record.toggle"),
+                        ResponseStep.of("audio.capture.toggle"),
                         ResponseStep.of("feedback.rgb.set", Map.of("r", 0, "g", 96, "b", 255))),
                 platform("pt_abc123", report("rt_def456")))));
 
@@ -330,18 +330,22 @@ class BusinessConfigValidatorTest {
 
         List<?> bindings = (List<?>) scene.get("bindings");
         Map<?, ?> physicalBinding = (Map<?, ?>) bindings.get(0);
-        assertEquals(java.util.Set.of("trigger", "responses"), physicalBinding.keySet());
+        assertEquals(java.util.Set.of("trigger", "steps"), physicalBinding.keySet());
         assertEquals("button.pwr.short_press", physicalBinding.get("trigger"));
 
         Map<?, ?> platformBinding = (Map<?, ?>) bindings.get(1);
         assertEquals("platform.trigger.pt_abc123", platformBinding.get("trigger"),
                 "云端触发在 wire 上把 token 编码进 trigger 名");
 
-        List<?> responses = (List<?>) physicalBinding.get("responses");
-        Map<?, ?> first = (Map<?, ?>) responses.get(0);
-        assertEquals(java.util.Set.of("name"), first.keySet(), "无参数时省略 body");
-        Map<?, ?> second = (Map<?, ?>) responses.get(1);
-        assertEquals(java.util.Set.of("name", "body"), second.keySet());
-        assertEquals("audio.record.toggle", first.get("name"));
+        List<?> steps = (List<?>) physicalBinding.get("steps");
+        Map<?, ?> first = (Map<?, ?>) steps.get(0);
+        assertEquals(java.util.Set.of("do", "name"), first.keySet(), "无参数时省略 body");
+        Map<?, ?> second = (Map<?, ?>) steps.get(1);
+        assertEquals(java.util.Set.of("do", "name", "body"), second.keySet());
+        assertEquals("audio.capture.toggle", first.get("name"));
+        assertEquals("command", first.get("do"));
+        Map<?, ?> emitted = (Map<?, ?>) ((List<?>) platformBinding.get("steps")).get(0);
+        assertEquals("emit", emitted.get("do"));
+        assertEquals("business.interaction", emitted.get("name"));
     }
 }

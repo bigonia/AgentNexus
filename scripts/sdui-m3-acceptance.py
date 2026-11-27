@@ -21,7 +21,7 @@ M3 的验收标准（《交付台账》§6.4）里有两条是**性质**而不�
       → 坏定义：模板不存在、ui.show 指向不存在的界面 → 逐条报出问题
       → 模拟终端连上 → 下发一次主视图（制造快照）
       → 断开终端 → **按快照接着推**：快照在、但推不出去（离线不排队）
-      → 重新连上 → 再推一次：成功，且终端确实收到同一块界面
+      → 重新连上 → 无已生效业务时恢复设备默认页，且终端确实收到默认页
 
 用法：
 
@@ -45,9 +45,10 @@ import urllib.error
 import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SIMULATOR = os.path.join(REPO_ROOT, "docs", "sdui", "terminal", "lcd085_platform_simulator.py")
 
-DEFAULT_TENANT = "default"
+DEFAULT_TENANT = "sdui-acceptance"
 BUSINESS_ID = "biz_m3_acceptance"
 
 
@@ -85,7 +86,7 @@ def http(base: str, method: str, path: str, body: dict | None = None,
     if tenant:
         request.add_header("X-Space-Id", tenant)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
             return response.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as error:
@@ -103,6 +104,29 @@ def wait_for(condition, timeout_s: float, interval_s: float = 0.25):
         if value:
             return value
         time.sleep(interval_s)
+    return None
+
+
+def _claim_code(log_path: str) -> str | None:
+    try:
+        with open(log_path, encoding="utf-8") as terminal_log:
+            lines = terminal_log.readlines()
+    except OSError:
+        return None
+    for line in lines:
+        if not line.startswith("← "):
+            continue
+        try:
+            message = json.loads(line[2:])
+        except json.JSONDecodeError:
+            continue
+        body = message.get("body") or {}
+        if body.get("sectionId") != "claim_code_screen":
+            continue
+        text = ((body.get("fields") or {}).get("text") or "")
+        match = re.match(r"([A-Z0-9]{3})\s+([A-Z0-9]{3})", text)
+        if match:
+            return "".join(match.groups())
     return None
 
 
@@ -160,8 +184,7 @@ def definition(business_id: str) -> dict:
         ],
         "flows": [
             {"key": "initial", "steps": [
-                {"target": "local", "action": "ui.show", "ui": "local_main",
-                 "bind": {"text": "启动"}},
+                {"target": "local", "action": "ui.show", "ui": "local_main"},
             ]},
             {"key": "press",
              "entry": {"kind": "device", "ui": "local_main",
@@ -186,13 +209,13 @@ def definition(business_id: str) -> dict:
 
 def save(base: str, definition_body: dict) -> tuple[int, dict]:
     return http(base, "PUT",
-                f"/api/v1/sdui/debug/business-definitions/{definition_body['id']}", definition_body)
+                f"/api/v1/sdui/businesses/{definition_body['id']}", definition_body)
 
 
 def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float) -> None:
     print(f"== M3 对拍 device={device} tenant={DEFAULT_TENANT} base={base} ==", flush=True)
 
-    status, _ = http(base, "GET", "/api/v1/sdui/events/catalog")
+    status, _ = http(base, "GET", "/api/v1/sdui/catalog")
     if not check.add("平台就绪", status == 200, f"HTTP {status}"):
         return
 
@@ -202,7 +225,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
                      status == 200 and body.get("code") == 20000, f"HTTP {status} body={body}"):
         return
 
-    status, body = http(base, "GET", f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}/uis")
+    status, body = http(base, "GET", f"/api/v1/sdui/businesses/{BUSINESS_ID}/diagnostics/uis")
     uis = (body.get("data") or {})
     uis_by_key = {item["key"]: item for item in (uis.get("uis") or [])}
     check.add("2. 界面资源目录可查询，且两个界面各只有一份",
@@ -220,7 +243,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
               uis.get("orphans") == ["spare"], f"orphans={uis.get('orphans')}")
 
     # ── 2. 屏幕声明 ────────────────────────────────────────────────────────
-    status, body = http(base, "GET", f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}/screens")
+    status, body = http(base, "GET", f"/api/v1/sdui/businesses/{BUSINESS_ID}/diagnostics/screens")
     screens = {item["flowKey"]: item for item in ((body.get("data") or {}).get("screens") or [])}
     check.add("7. 五个环节的屏幕声明都被算出来了",
               status == 200 and set(screens) == {"initial", "press", "say", "quiet", "reuse"},
@@ -255,9 +278,9 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
     ]
     save(base, bad)
     _, uis_bad = http(base, "GET",
-                      f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_bad/uis")
+                      f"/api/v1/sdui/businesses/{BUSINESS_ID}_bad/diagnostics/uis")
     _, screens_bad = http(base, "GET",
-                          f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}_bad/screens")
+                          f"/api/v1/sdui/businesses/{BUSINESS_ID}_bad/diagnostics/screens")
     template_problems = (uis_bad.get("data") or {}).get("problems") or []
     ui_problems = (screens_bad.get("data") or {}).get("problems") or []
     check.add("13. 模板不在平台 Section 类型目录里 → 报出（位置 + 可选集合可读）",
@@ -275,6 +298,18 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
         if not check.add("15. 模拟终端完成协商并 device.ready", ready is True,
                          f"online={_online(base, device)}"):
             return
+
+        owned_status, owned_body = http(base, "GET", f"/api/v1/sdui/devices/{device}")
+        if owned_status == 200 and (owned_body.get("data") or {}).get("registrationStatus") == "CLAIMED":
+            claim_status, claim_body, code = 200, {"code": 20000}, "already-claimed"
+        else:
+            code = wait_for(lambda: _claim_code(terminal.log_path), 5.0)
+            claim_status, claim_body = http(
+                base, "POST", f"/api/v1/sdui/devices/{device}/claim",
+                {"claimCode": code, "deviceName": "M3 acceptance simulator"}) if code else (0, {})
+        check.add("15a. 新设备通过认领码绑定到验收租户",
+                  claim_status == 200 and claim_body.get("code") == 20000,
+                  f"HTTP {claim_status} claimCodeReceived={bool(code)} body={claim_body}")
 
         status, body = http(base, "POST", f"/api/v1/sdui/debug/{device}/view",
                             {"mode": "section", "section": {
@@ -301,7 +336,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
     finally:
         terminal.close()
 
-    # ── 5. 重新连上后再推一次：成功，且终端收到同一块界面 ────────────────────
+    # ── 5. 重新连上后恢复设备默认页（无生效业务时优先于调试快照） ───────────
     second = Terminal(ws, device, "/tmp/sdui-m3-terminal-2.log")
     try:
         ready = wait_for(lambda: _online(base, device), handshake_timeout)
@@ -313,11 +348,11 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
         check.add("21. 重新连上后按快照接着推成功",
                   status == 200 and data.get("published") is True,
                   f"HTTP {status} body={body}")
-        check.add("22. 推出去的就是平台上记住的那一块界面（sectionId 未变）",
+        check.add("22. 无生效业务时重连恢复默认页快照",
                   data.get("hasSnapshot") is True, f"body={body}")
 
-        saw = wait_for(lambda: second.said(r'"sectionId":\s*"m3-main"'), 10.0)
-        check.add("23. 终端确实收到了这次重推（L3：报文里有同一块界面）",
+        saw = wait_for(lambda: second.said(r'"sectionId":\s*"device_default"'), 10.0)
+        check.add("23. 终端收到设备默认页（L3：无业务重连的实际下行）",
                   saw is True, f"终端日志：{_tail('/tmp/sdui-m3-terminal-2.log')}")
     finally:
         second.close()
@@ -342,7 +377,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="M3 界面资源与屏幕声明验收对拍")
     parser.add_argument("--base", default="http://127.0.0.1:18080")
     parser.add_argument("--ws", default="ws://127.0.0.1:18080/ws/sdui/v2")
-    parser.add_argument("--device", default="LCD085-SIM-001")
+    # M3 asserts the no-active-business reconnect path. Keep its simulator
+    # device isolated from M2/M8's deployment fixture when acceptance scripts
+    # are run against one shared disposable database.
+    parser.add_argument("--device", default="LCD085-M3-SIM-001")
     parser.add_argument("--handshake-timeout", type=float, default=25.0)
     args = parser.parse_args()
 

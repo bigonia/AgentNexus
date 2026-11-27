@@ -1,0 +1,128 @@
+{
+  "name": "菜单音乐播放器",
+  "devices": {
+    "player": "替换设备ID"
+  },
+  "trigger": {
+    "type": "menu_select",
+    "device": "player",
+    "view": "songs"
+  },
+  "views": {
+    "songs": {
+      "device": "player",
+      "sectionType": "menu_section",
+      "fields": {
+        "title": "确认播放/停止",
+        "items": [
+          {
+            "label": "歌曲一",
+            "value": "替换音频素材ID一"
+          },
+          {
+            "label": "歌曲二",
+            "value": "替换音频素材ID二"
+          }
+        ]
+      }
+    }
+  },
+  "actions": [
+    {
+      "id": "selection",
+      "type": "invoke",
+      "operation": "toggle",
+      "with": {
+        "songId": {
+          "ref": "event.value"
+        }
+      }
+    }
+  ],
+  "operations": {
+    "play": {
+      "description": "明确播放指定歌曲",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "songId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "songId"
+        ],
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "id": "play",
+          "type": "call",
+          "device": "player",
+          "action": "audio.replace_material",
+          "with": {
+            "resourceId": {
+              "ref": "input.songId"
+            },
+            "lightWhilePlaying": true
+          }
+        }
+      ]
+    },
+    "stop": {
+      "description": "明确停止本应用播放",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "id": "stop",
+          "type": "call",
+          "device": "player",
+          "action": "audio.stop",
+          "with": {}
+        }
+      ]
+    },
+    "toggle": {
+      "description": "终端确认播放或停止",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "songId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "songId"
+        ],
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "id": "toggle",
+          "type": "call",
+          "device": "player",
+          "action": "audio.toggle_material",
+          "with": {
+            "resourceId": {
+              "ref": "input.songId"
+            },
+            "lightWhilePlaying": true
+          }
+        }
+      ]
+    }
+  },
+  "exports": [
+    "play",
+    "stop"
+  ]
+}

@@ -8,26 +8,26 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 一个业务定义：{@code devices} + {@code uis[]} + {@code flows[]} + {@code mirror}。
+ * 一个业务定义：{@code description} + {@code devices} + {@code uis[]} + {@code flows[]} + {@code mirror}。
  *
- * <p>它是平台侧的**编排模型**，取代旧的节点图 {@code NodeWorkflowDefinition}
- * （{@code nodes} / {@code edges} / {@code slots} / {@code uiTemplates}）。形态与字段名以
+ * <p>它是平台侧唯一的**编排模型**。形态与字段名以
  * [业务模型](../../../../../../../../docs/sdui/BUSINESS_MODEL.md) §14 的完整配置样例为准。</p>
  *
  * <p>模型上不存在的东西（都对应一条已裁决的决策）：{@code edges}（R1）、{@code present}（R15/R1）、
  * {@code onError}（失败即中止，R27）、{@code slots} 任意多角色（收敛为两槽位，R22）、
- * {@code schedule}（本期不做）、{@code {"$ref": nodeId}}（换成 {@code @name}，D2）、
+ * {@code schedule}（本期不做）、{@code {"$ref": nodeId}}（统一使用 {@code @name}，D2）、
  * {@code steps[].nodeId}（步骤只需动作 + 参数 + 产出）。</p>
  *
  * @param id      业务 id
  * @param name    业务名
  * @param devices 设备槽位声明
- * @param uis     界面资源；**第一个即初始界面**（不单独标记）
- * @param flows   环节；**首个环节没有 entry**（R21）
+ * @param uis     可复用界面资源；列表位置无特殊语义
+ * @param flows   环节；通过显式触发器开启，初始化可选且唯一
  * @param mirror  是否生成镜像配置；**单设备时自动失效**（R23）
  */
 public record BusinessDefinition(String id,
                                  String name,
+                                 String description,
                                  DeviceSlots devices,
                                  List<UiResource> uis,
                                  List<Flow> flows,
@@ -38,28 +38,26 @@ public record BusinessDefinition(String id,
             throw new IllegalArgumentException("业务 id 不能为空");
         }
         id = id.trim();
+        description = description == null ? "" : description.trim();
         devices = devices == null ? DeviceSlots.LOCAL_ONLY : devices;
         uis = uis == null ? List.of() : ModelCollections.immutable(uis);
         flows = flows == null ? List.of() : ModelCollections.immutable(flows);
     }
 
-    public static BusinessDefinition of(String id, String name, DeviceSlots devices,
+    public static BusinessDefinition of(String id, String name, String description, DeviceSlots devices,
                                         List<UiResource> uis, List<Flow> flows, boolean mirror) {
-        return new BusinessDefinition(id, name, devices, uis, flows, mirror);
+        return new BusinessDefinition(id, name, description, devices, uis, flows, mirror);
     }
 
-    /**
-     * 初始界面：**第一个配置的界面就是初始界面**（业务模型 §4）。
-     *
-     * <p>装上成功 = 显示这个业务的第一个界面并激活其规则（R16），所以这个位置必须有唯一真值来源。</p>
-     */
+    /** 初始化步骤中明确引用的首个展示资源，供静态诊断使用；不自动发布。 */
     public Optional<UiResource> initialUi() {
-        return uis.isEmpty() ? Optional.empty() : Optional.of(uis.get(0));
+        return initializationFlow().stream().flatMap(flow -> flow.steps().stream())
+                .filter(FlowStep::isUiShow).map(FlowStep::ui).flatMap(key -> ui(key).stream()).findFirst();
     }
 
-    /** 首个环节：没有触发器、由平台在部署时激活的那个。 */
-    public Optional<Flow> initialFlow() {
-        return flows.stream().filter(Flow::isInitial).findFirst();
+    /** 配置了初始化触发器的环节；与列表位置无关。 */
+    public Optional<Flow> initializationFlow() {
+        return flows.stream().filter(Flow::isInitialization).findFirst();
     }
 
     public Optional<UiResource> ui(String key) {
@@ -132,19 +130,19 @@ public record BusinessDefinition(String id,
 
     /** 换名（业务 id 不变）。 */
     public BusinessDefinition withName(String newName) {
-        return new BusinessDefinition(id, newName, devices, uis, flows, mirror);
+        return new BusinessDefinition(id, newName, description, devices, uis, flows, mirror);
     }
 
     /** 整体替换环节——镜像生成、编辑器保存都走这里。 */
     public BusinessDefinition withFlows(List<Flow> newFlows) {
-        return new BusinessDefinition(id, name, devices, uis, newFlows, mirror);
+        return new BusinessDefinition(id, name, description, devices, uis, newFlows, mirror);
     }
 
     public BusinessDefinition withUis(List<UiResource> newUis) {
-        return new BusinessDefinition(id, name, devices, newUis, flows, mirror);
+        return new BusinessDefinition(id, name, description, devices, newUis, flows, mirror);
     }
 
     public BusinessDefinition withMirror(boolean newMirror) {
-        return new BusinessDefinition(id, name, devices, uis, flows, newMirror);
+        return new BusinessDefinition(id, name, description, devices, uis, flows, newMirror);
     }
 }

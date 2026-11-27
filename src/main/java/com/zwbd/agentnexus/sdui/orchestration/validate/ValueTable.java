@@ -18,30 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-/**
- * 值名字空间：**"在环节的第几步，有哪些值可用，它们各是什么类型"**。
- *
- * <h2>它同时回答三件事，而这三件事过去靠三处各自猜</h2>
- * <ol>
- *   <li><b>引用可解析</b>（M4.1）：{@code @capture.audio} 到底存不存在；
- *       不存在时还能分清"压根没声明"（{@link ConfigProblem.Codes#REFERENCE_UNRESOLVED}）与
- *       "在别的环节里声明了"（{@link ConfigProblem.Codes#REFERENCE_CROSS_FLOW}）——两者给用户的提示完全不同。</li>
- *   <li><b>产出位置</b>（R26）：这个名字是**第几步**产出的。用它和"第几步在用"比较，
- *       就能报出"这个值在这里还用不了"，而不是等到真机上取值取到 {@code null}。</li>
- *   <li><b>类型契约</b>（M4.2）：这个名字是什么种类，供与动作入参的期望类型比对。</li>
- * </ol>
- *
- * <h2>为什么产出位置用"步骤下标"而不是布尔</h2>
- * <p>R26 要求报错能说清"在产生位置之前引用"。只说"不可用"会让用户猜；下标能直接落成
- * "在第 4 步引用，但它在第 5 步才产出"。因此触发器交给环节的值统一记
- * {@link #FROM_TRIGGER}（在第一步之前就可用），而不是记 0——记 0 会让"第一步引用触发器值"
- * 与"第一步引用自己产出的值"变成同一种情况，而后者是错的。</p>
- *
- * <h2>两个名字空间是同一套</h2>
- * <p>触发器值 {@code @<环节key>.<值名>} 与步骤产出 {@code @<产出名>} 共用一个作用域，
- * 因此重名会被在这里报出来。旧实现把"产出注册"和"参数取值"分在两处（一个写、一个读），
- * 重名时后写的静默覆盖先写的，现象是"用起来不对劲"。</p>
- */
+/** 业务内资源声明与类型契约；资源在所有环节中可引用。 */
 public final class ValueTable {
 
     /** 产出下标：{@code -1} 表示"由触发器交给环节"，在第一步之前就可用。 */
@@ -56,7 +33,7 @@ public final class ValueTable {
      * @param flowKey  所在环节
      * @param origin   产出位置的可读路径（{@code flows[1].steps[0].produces.audio}）
      */
-    public record Entry(String name, ValueType type, int stepIndex, String flowKey, String origin) {
+    record Entry(String name, ValueType type, int stepIndex, String flowKey, String origin) {
 
         public boolean fromTrigger() {
             return stepIndex == FROM_TRIGGER;
@@ -66,6 +43,10 @@ public final class ValueTable {
             return type != null;
         }
     }
+
+    /** Stable machine-readable fact projection; arbitrary values themselves do not appear here. */
+    public record Fact(String name, String type, boolean fromTrigger, Integer stepIndex,
+                       String origin, boolean used) { }
 
     private final Map<String, Map<String, Entry>> byFlow;
     private final Map<String, String> ownerFlowByName;
@@ -101,7 +82,11 @@ public final class ValueTable {
             collectStepOutputs(flow, flowIndex, scope, contracts, problems);
             collectUsage(flow, used);
             byFlow.put(flow.key(), scope);
-            scope.forEach((name, entry) -> ownerFlowByName.putIfAbsent(name, entry.flowKey()));
+            scope.forEach((name, entry) -> {
+                String owner = ownerFlowByName.putIfAbsent(name, entry.flowKey());
+                if (owner != null) problems.add(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_DUPLICATED,
+                        entry.origin(), "业务内唯一的资源引用", "@" + name + " 已在环节 " + owner + " 声明", "修改资源名称"));
+            });
         }
 
         return new ValueTable(byFlow, ownerFlowByName, used, problems);
@@ -120,7 +105,7 @@ public final class ValueTable {
             String origin = "flows[" + flowIndex + "].entry.values." + valueName;
             if (type == null) {
                 problems.add(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_TYPE_UNKNOWN, origin,
-                        "text / number / series / image / audio 之一",
+                        "text / number / boolean / series / image / audio 之一",
                         "写下的类型名是 " + entry.values().get(valueName) + "，无法识别",
                         "改成五种值契约之一（触发器的值只能是这五种）"));
             }
@@ -150,6 +135,10 @@ public final class ValueTable {
                             "换一个产出名——重复产出会让后一次悄悄覆盖前一次，引用它的步骤拿到的是别人"));
                     continue;
                 }
+                if ("audio.record".equals(step.action()) && !"result".equals(slot)) {
+                    problems.add(ConfigProblem.error("action_output_unknown", origin,
+                            "result（统一采集产物）", slot, "将采集输出合并为 result，并更新消费者引用"));
+                }
                 ValueType type = contracts == null ? null : contracts.output(step.action(), slot).orElse(null);
                 scope.put(name, new Entry(name, type, stepIndex, flow.key(), origin));
             }
@@ -164,26 +153,25 @@ public final class ValueTable {
                     used.add(argument.reference().name());
                 }
             }
-            for (ValueReference reference : step.bind().values()) {
-                if (reference != null) {
-                    used.add(reference.name());
+            for (ValueArgument argument : step.bind().values()) {
+                if (argument != null && argument.isReference()) {
+                    used.add(argument.reference().name());
                 }
             }
         }
     }
 
     /** 某个环节的值名字空间（名字 → 条目）。 */
-    public Map<String, Entry> of(String flowKey) {
+    Map<String, Entry> of(String flowKey) {
         Map<String, Entry> scope = byFlow.get(flowKey);
         return scope == null ? Map.of() : Collections.unmodifiableMap(scope);
     }
 
-    public Optional<Entry> find(String flowKey, String name) {
+    Optional<Entry> find(String flowKey, String name) {
         if (name == null) {
             return Optional.empty();
         }
-        Map<String, Entry> scope = byFlow.get(flowKey);
-        return scope == null ? Optional.empty() : Optional.ofNullable(scope.get(name));
+        return byFlow.values().stream().map(scope -> scope.get(name)).filter(java.util.Objects::nonNull).findFirst();
     }
 
     /**
@@ -193,7 +181,7 @@ public final class ValueTable {
      * 但"别的环节里有这个名字"与"这个名字根本不存在"对用户是两条完全不同的线索，
      * 所以要分得出来。</p>
      */
-    public Optional<String> otherFlowProducing(String flowKey, String name) {
+    Optional<String> otherFlowProducing(String flowKey, String name) {
         if (name == null) {
             return Optional.empty();
         }
@@ -202,12 +190,12 @@ public final class ValueTable {
     }
 
     /** 产出名重复的问题（由 {@link #build} 收集）。 */
-    public List<ConfigProblem> problems() {
+    List<ConfigProblem> problems() {
         return problems;
     }
 
     /** 登记了却没人引用的值。 */
-    public List<Entry> unused() {
+    List<Entry> unused() {
         List<Entry> result = new ArrayList<>();
         byFlow.values().forEach(scope -> scope.values().stream()
                 .filter(entry -> !used.contains(entry.name()))
@@ -215,23 +203,14 @@ public final class ValueTable {
         return result;
     }
 
-    /** 机器可读形态，进调试响应与编辑器的资源抽屉。 */
-    public Map<String, Object> toMap() {
-        Map<String, Object> result = new LinkedHashMap<>();
-        byFlow.forEach((flowKey, scope) -> {
-            List<Map<String, Object>> entries = new ArrayList<>();
-            scope.values().forEach(entry -> {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("name", "@" + entry.name());
-                item.put("type", entry.type() == null ? null : entry.type().id());
-                item.put("fromTrigger", entry.fromTrigger());
-                item.put("stepIndex", entry.fromTrigger() ? null : entry.stepIndex());
-                item.put("origin", entry.origin());
-                item.put("used", used.contains(entry.name()));
-                entries.add(item);
-            });
-            result.put(flowKey, entries);
-        });
-        return result;
+    /** Machine-readable facts grouped by flow key (dynamic keys are definition identifiers). */
+    public Map<String, List<Fact>> factsByFlow() {
+        Map<String, List<Fact>> result = new LinkedHashMap<>();
+        byFlow.forEach((flowKey, scope) -> result.put(flowKey, scope.values().stream()
+                .map(entry -> new Fact("@" + entry.name(), entry.type() == null ? null : entry.type().id(),
+                        entry.fromTrigger(), entry.fromTrigger() ? null : entry.stepIndex(), entry.origin(),
+                        used.contains(entry.name())))
+                .toList()));
+        return Collections.unmodifiableMap(result);
     }
 }

@@ -8,9 +8,10 @@ package com.zwbd.agentnexus.sdui.v2.protocol;
  * <pre>
  * 0x11  终端 → 平台  录音 PCM
  * 0x12  平台 → 终端  播放 PCM
- * 0x21  平台 → 终端  一帧 Image 索引像素
+ * 0x21  平台 → 终端  PNG/JPEG 文件分块（transfer_id、offset、length、payload）
  * 0x22  平台 → 终端  一帧 Canvas 索引像素
  * 0x31  终端 → 平台  Schema 类型、序号与 JSON 分片
+ * 0x41  平台 → 终端  SD 资源块
  * </pre>
  *
  * <p>音频按方向分成两个类型：终端用不同首字节区分上行与下行，平台也必须如此，
@@ -24,14 +25,17 @@ public enum BinaryDataType {
     /** 播放 PCM，平台 → 终端。 */
     AUDIO_DOWNLINK(0x12),
 
-    /** 一帧 Image 索引像素（调色板索引矩阵）。 */
+    /** PNG/JPEG 文件分块（transfer_id、offset、length、payload）（调色板索引矩阵）。 */
     IMAGE(0x21),
 
     /** 一帧 Canvas 索引像素。 */
     CANVAS(0x22),
 
     /** 能力 Schema 分片（终端 → 平台）。 */
-    SCHEMA_CHUNK(0x31);
+    SCHEMA_CHUNK(0x31),
+
+    /** SD resource block (platform to terminal only). */
+    SD_RESOURCE_BLOCK(0x41);
 
     private final int code;
 
@@ -41,6 +45,11 @@ public enum BinaryDataType {
 
     public int code() {
         return code;
+    }
+
+    /** Whether this binary type is valid from the terminal to the platform. */
+    public boolean isTerminalUplink() {
+        return this == AUDIO_UPLINK || this == SCHEMA_CHUNK;
     }
 
     /** 首字节取值，便于日志与断言。 */

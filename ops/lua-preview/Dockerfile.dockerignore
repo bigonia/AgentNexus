@@ -1,0 +1,5 @@
+**
+!ops/
+!ops/lua-preview/
+!ops/lua-preview/**
+**/__pycache__/

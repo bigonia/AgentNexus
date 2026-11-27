@@ -1,0 +1,43 @@
+{
+  "name": "录音转写到屏幕",
+  "devices": {
+    "microphone": "替换录音设备ID",
+    "screen": "替换显示设备ID"
+  },
+  "trigger": {
+    "type": "external"
+  },
+  "actions": [
+    {
+      "id": "capture",
+      "type": "call",
+      "device": "microphone",
+      "action": "audio.record",
+      "with": {
+        "durationMs": 3000
+      }
+    },
+    {
+      "id": "transcribe",
+      "type": "call",
+      "action": "audio.transcribe",
+      "with": {
+        "audio": {
+          "ref": "steps.capture.audio"
+        }
+      }
+    },
+    {
+      "id": "show",
+      "type": "call",
+      "device": "screen",
+      "action": "display.text",
+      "with": {
+        "title": "录音转写",
+        "text": {
+          "ref": "steps.transcribe.text"
+        }
+      }
+    }
+  ]
+}

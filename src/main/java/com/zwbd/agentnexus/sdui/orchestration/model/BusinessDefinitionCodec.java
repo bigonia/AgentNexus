@@ -19,6 +19,7 @@ public final class BusinessDefinitionCodec {
 
     private static final String FIELD_ID = "id";
     private static final String FIELD_NAME = "name";
+    private static final String FIELD_DESCRIPTION = "description";
     private static final String FIELD_DEVICES = "devices";
     private static final String FIELD_UIS = "uis";
     private static final String FIELD_FLOWS = "flows";
@@ -34,6 +35,7 @@ public final class BusinessDefinitionCodec {
     private static final String FIELD_UI = "ui";
     private static final String FIELD_INTERACTION = "interaction";
     private static final String FIELD_VALUES = "values";
+    private static final String FIELD_VALUE_DESCRIPTIONS = "valueDescriptions";
 
     private static final String FIELD_STEPS = "steps";
     private static final String FIELD_TARGET = "target";
@@ -51,6 +53,7 @@ public final class BusinessDefinitionCodec {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put(FIELD_ID, definition.id());
         root.put(FIELD_NAME, definition.name());
+        root.put(FIELD_DESCRIPTION, definition.description());
 
         Map<String, Object> devices = new LinkedHashMap<>();
         if (definition.devices().declaresLocal()) {
@@ -102,13 +105,14 @@ public final class BusinessDefinitionCodec {
         if (entry.isDevice()) {
             node.put(FIELD_UI, entry.ui());
             node.put(FIELD_INTERACTION, entry.interaction());
-        } else {
+        } else if (entry.isExternal()) {
             node.put(FIELD_NAME, entry.name());
             // 写下的原始类型名原样落库：无损往返要求"写错的定义也存得下来"，
             // 类型解析推迟到 FlowEntry.valueTypes()，由 M4 校验报出哪一格写错了
             Map<String, Object> values = new LinkedHashMap<>();
             entry.values().forEach(values::put);
             node.put(FIELD_VALUES, values);
+            if (!entry.valueDescriptions().isEmpty()) node.put(FIELD_VALUE_DESCRIPTIONS, entry.valueDescriptions());
         }
         return node;
     }
@@ -134,7 +138,7 @@ public final class BusinessDefinitionCodec {
             node.put(FIELD_UI, step.ui());
             if (!step.bind().isEmpty()) {
                 Map<String, Object> bind = new LinkedHashMap<>();
-                step.bind().forEach((field, reference) -> bind.put(field, reference.wire()));
+                step.bind().forEach((field, reference) -> bind.put(field, reference.raw()));
                 node.put(FIELD_BIND, bind);
             }
         }
@@ -149,6 +153,7 @@ public final class BusinessDefinitionCodec {
         }
         String id = string(config.get(FIELD_ID));
         String name = string(config.get(FIELD_NAME));
+        String description = string(config.get(FIELD_DESCRIPTION));
         DeviceSlots devices = readDevices(config.get(FIELD_DEVICES));
 
         List<UiResource> uis = new ArrayList<>();
@@ -161,12 +166,25 @@ public final class BusinessDefinitionCodec {
             flows.add(readFlow(asMap(item)));
         }
 
-        boolean mirror = Boolean.TRUE.equals(config.get(FIELD_MIRROR));
-        return new BusinessDefinition(id, name, devices, uis, flows, mirror);
+        Object rawMirror = config.get(FIELD_MIRROR);
+        if (rawMirror != null && !(rawMirror instanceof Boolean)) {
+            throw new IllegalArgumentException("业务定义 mirror 字段必须是 boolean");
+        }
+        boolean mirror = Boolean.TRUE.equals(rawMirror);
+        return new BusinessDefinition(id, name, description, devices, uis, flows, mirror);
     }
 
     private static DeviceSlots readDevices(Object raw) {
         Map<String, Object> devices = asMap(raw);
+        devices.forEach((slot, declaration) -> {
+            if (!DeviceRole.LOCAL.id().equals(slot) && !DeviceRole.TARGET.id().equals(slot)) {
+                throw new IllegalArgumentException("业务定义设备槽位无法识别: " + slot);
+            }
+            Map<String, Object> details = asMap(declaration);
+            if (!details.isEmpty()) {
+                throw new IllegalArgumentException("业务定义设备槽位声明目前必须为空对象: " + slot);
+            }
+        });
         // "local": {} 这种空对象也要算"声明了"，所以判 key 是否存在而不是判内容
         return DeviceSlots.of(devices.containsKey(DeviceRole.LOCAL.id()),
                 devices.containsKey(DeviceRole.TARGET.id()));
@@ -192,6 +210,7 @@ public final class BusinessDefinitionCodec {
 
     private static FlowEntry readEntry(Map<String, Object> node) {
         TriggerKind kind = TriggerKind.fromId(string(node.get(FIELD_KIND)));
+        if (kind == TriggerKind.INITIALIZATION) return FlowEntry.initialization();
         if (kind == TriggerKind.DEVICE) {
             return FlowEntry.device(string(node.get(FIELD_UI)), string(node.get(FIELD_INTERACTION)));
         }
@@ -199,7 +218,10 @@ public final class BusinessDefinitionCodec {
         asMap(node.get(FIELD_VALUES)).forEach((valueName, typeName) ->
                 // 原始类型名原样保留（含写错的），解析与报错都归 M4 的值名字空间
                 values.put(valueName, string(typeName)));
-        return FlowEntry.external(string(node.get(FIELD_NAME)), values);
+        Map<String, String> descriptions = new LinkedHashMap<>();
+        asMap(node.get(FIELD_VALUE_DESCRIPTIONS)).forEach((valueName, description) ->
+                descriptions.put(valueName, string(description)));
+        return FlowEntry.external(string(node.get(FIELD_NAME)), values, descriptions);
     }
 
     private static FlowStep readStep(Map<String, Object> node) {
@@ -214,19 +236,15 @@ public final class BusinessDefinitionCodec {
         Map<String, ValueReference> produces = new LinkedHashMap<>();
         asMap(node.get(FIELD_PRODUCES)).forEach((slot, raw) -> {
             ValueReference reference = ValueReference.parse(string(raw));
-            if (reference != null) {
-                produces.put(slot, reference);
+            if (reference == null) {
+                throw new IllegalArgumentException("业务定义 produces 引用无效: " + slot + "=" + raw);
             }
+            produces.put(slot, reference);
         });
 
         String ui = node.containsKey(FIELD_UI) ? string(node.get(FIELD_UI)) : null;
-        Map<String, ValueReference> bind = new LinkedHashMap<>();
-        asMap(node.get(FIELD_BIND)).forEach((field, raw) -> {
-            ValueReference reference = ValueReference.parse(string(raw));
-            if (reference != null) {
-                bind.put(field, reference);
-            }
-        });
+        Map<String, ValueArgument> bind = new LinkedHashMap<>();
+        asMap(node.get(FIELD_BIND)).forEach((field, raw) -> bind.put(field, ValueArgument.of(raw)));
 
         return new FlowStep(target, action, with, produces, ui, bind);
     }
@@ -234,15 +252,36 @@ public final class BusinessDefinitionCodec {
     // ── 小工具 ───────────────────────────────────────────────────────────────
 
     private static String string(Object value) {
-        return value == null ? null : String.valueOf(value);
+        if (value == null || value instanceof String) {
+            return (String) value;
+        }
+        throw new IllegalArgumentException("业务定义文本字段必须是 string");
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> asMap(Object raw) {
-        return raw instanceof Map<?, ?> map ? (Map<String, Object>) map : new LinkedHashMap<>();
+        if (raw == null) {
+            return new LinkedHashMap<>();
+        }
+        if (!(raw instanceof Map<?, ?> map)) {
+            throw new IllegalArgumentException("业务定义对象字段必须是 JSON object");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        map.forEach((key, value) -> {
+            if (!(key instanceof String)) {
+                throw new IllegalArgumentException("业务定义对象字段名必须是字符串");
+            }
+            result.put((String) key, value);
+        });
+        return result;
     }
 
     private static List<?> list(Object raw) {
-        return raw instanceof List<?> items ? items : List.of();
+        if (raw == null) {
+            return List.of();
+        }
+        if (!(raw instanceof List<?> items)) {
+            throw new IllegalArgumentException("业务定义数组字段必须是 JSON array");
+        }
+        return items;
     }
 }

@@ -1,5 +1,9 @@
 package com.zwbd.agentnexus.sdui.orchestration.validate;
 
+import com.zwbd.agentnexus.sdui.orchestration.resource.BusinessMaterialService;
+import com.zwbd.agentnexus.sdui.v2.display.ChartSectionValidator;
+import com.zwbd.agentnexus.sdui.orchestration.model.MenuInteraction;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.zwbd.agentnexus.sdui.orchestration.model.BusinessDefinition;
 import com.zwbd.agentnexus.sdui.orchestration.model.ConfigGate;
 import com.zwbd.agentnexus.sdui.orchestration.model.ConfigProblem;
@@ -14,7 +18,7 @@ import com.zwbd.agentnexus.sdui.orchestration.model.ValueType;
 import com.zwbd.agentnexus.sdui.orchestration.trigger.TriggerCatalog;
 import com.zwbd.agentnexus.sdui.orchestration.ui.ScreenPlan;
 import com.zwbd.agentnexus.sdui.orchestration.ui.UiCatalog;
-import com.zwbd.agentnexus.sdui.section.SectionTypeCatalog;
+import com.zwbd.agentnexus.sdui.orchestration.ui.UiTemplateCatalog;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -31,7 +35,7 @@ import java.util.Set;
  *
  * <h2>名字里的"配置期"是必须的</h2>
  * <p>平台里已有一个 {@code v2.business.BusinessConfigValidator}，它做的是**另一件事**：
- * 校验一次即将下发的 wire 报文（{@code business.scenes.replace} 的 body）合不合协议。
+ * 校验一次即将安装的业务实例场景配置合不合终端协议。
  * 本类校验的是**编排定义**（{@code BusinessDefinition}）立不立得住——阶段与判据都不同。
  * 两者同名会让 Spring 的默认 bean 名撞车（实测 `ConflictingBeanDefinitionException`），
  * 也会让"校验器只有一个"这条单一来源约束被读成"配置期与下发期是同一个东西"。
@@ -67,14 +71,17 @@ import java.util.Set;
 public class BusinessConfigChecker implements ConfigGate {
 
     /** 终端整机上同时只有一套主视图生效，scene 上限 8（R12）。 */
-    public static final int SCENE_QUOTA = 8;
+    public static final int SCENE_QUOTA = SceneBudget.DEVICE_SCENE_LIMIT;
 
-    private final SectionTypeCatalog sectionTypes;
+    private final UiTemplateCatalog sectionTypes;
     private final ActionContractSource contracts;
+    private final BusinessMaterialService materials;
 
-    public BusinessConfigChecker(SectionTypeCatalog sectionTypes, ActionContractSource contracts) {
+    public BusinessConfigChecker(UiTemplateCatalog sectionTypes, ActionContractSource contracts,
+                                 BusinessMaterialService materials) {
         this.sectionTypes = sectionTypes;
         this.contracts = contracts;
+        this.materials = materials;
     }
 
     /**
@@ -113,7 +120,16 @@ public class BusinessConfigChecker implements ConfigGate {
      * @param facts    可判定的事实：各槽位占几格、值名字空间、是否用到对端……
      *                 它们不是"校验结论"而是"校验依据"，编辑器预览与排障都要用
      */
-    public record Result(List<ConfigProblem> problems, Map<String, Object> facts) {
+    public record SceneRoleFacts(List<String> flows, int count, int occupiedByOthers, int total, int limit) { }
+
+    public record SceneFacts(@JsonProperty("local") SceneRoleFacts local,
+                             @JsonProperty("target") SceneRoleFacts target) { }
+
+    public record Facts(String businessId, List<String> flows, List<String> uis, SceneFacts scenes,
+                        int sceneQuota, boolean usesTarget, boolean mirror, boolean mirrorEffective,
+                        List<String> menuNativeKeys, Map<String, List<ValueTable.Fact>> values) { }
+
+    public record Result(List<ConfigProblem> problems, Facts facts) {
 
         /** **只有 ERROR 才阻止部署**——WARNING 是提醒（孤儿界面、对端声明了没用上）。 */
         public boolean ok() {
@@ -132,21 +148,14 @@ public class BusinessConfigChecker implements ConfigGate {
             return problems.stream().map(ConfigProblem::toString).toList();
         }
 
-        public List<Map<String, Object>> problemMaps() {
-            return problems.stream().map(ConfigProblem::toMap).toList();
-        }
-
-        /** 机器可读整体形态：编辑器一次拿到"结论 + 依据"。 */
-        public Map<String, Object> toMap() {
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("ok", ok());
-            map.put("errorCount", errors().size());
-            map.put("warningCount", warnings().size());
-            map.put("problems", problemMaps());
-            map.put("facts", facts);
-            return map;
+        /** Machine-readable validation projection for editor responses. */
+        public ValidationProjection projection() {
+            return new ValidationProjection(ok(), errors().size(), warnings().size(), problems, facts);
         }
     }
+
+    public record ValidationProjection(boolean ok, int errorCount, int warningCount,
+                                       List<ConfigProblem> problems, Facts facts) { }
 
     /** 配置期校验：不累加其他业务占用的 scene。 */
     public Result check(BusinessDefinition definition) {
@@ -179,6 +188,8 @@ public class BusinessConfigChecker implements ConfigGate {
         problems.addAll(triggers.problems());
         UiCatalog.Compilation uis = UiCatalog.compile(definition, sectionTypes);
         problems.addAll(uis.problems());
+        uis.catalog().entries().forEach(ui -> problems.addAll(ui.fieldProblems()));
+        problems.addAll(checkDisplayedUiFields(definition, uis.catalog()));
         ScreenPlan.Result screens = ScreenPlan.compile(definition);
         problems.addAll(screens.problems());
 
@@ -198,6 +209,164 @@ public class BusinessConfigChecker implements ConfigGate {
         return new Result(problems, facts(definition, values, sceneFlows, effective));
     }
 
+    private List<ConfigProblem> checkDisplayedUiFields(BusinessDefinition definition, UiCatalog catalog) {
+        List<ConfigProblem> problems = new ArrayList<>();
+        Set<String> staticallyDisplayed = new LinkedHashSet<>();
+        definition.initialUi().ifPresent(ui -> staticallyDisplayed.add(ui.key()));
+        for (Flow flow : definition.flows()) {
+            if (flow.entry() != null && flow.entry().isDevice() && flow.entry().ui() != null) {
+                staticallyDisplayed.add(flow.entry().ui().trim());
+            }
+        }
+        for (String key : staticallyDisplayed) {
+            catalog.byKey(key).ifPresent(ui -> problems.addAll(requiredFields(ui, Set.of(), "")));
+        }
+        for (int flowIndex = 0; flowIndex < definition.flows().size(); flowIndex++) {
+            Flow flow = definition.flows().get(flowIndex);
+            for (int stepIndex = 0; stepIndex < flow.steps().size(); stepIndex++) {
+                FlowStep step = flow.steps().get(stepIndex);
+                if (!step.isUiShow() || step.ui() == null) {
+                    continue;
+                }
+                UiCatalog.UiEntry ui = catalog.byKey(step.ui()).orElse(null);
+                if (ui != null) {
+                    String path = "flows[" + flowIndex + "].steps[" + stepIndex + "]";
+                    problems.addAll(requiredFields(ui, step.bind().keySet(), path));
+                }
+            }
+        }
+        return problems;
+    }
+
+    private List<ConfigProblem> requiredFields(UiCatalog.UiEntry ui, Set<String> bound, String displayPath) {
+        List<ConfigProblem> problems = new ArrayList<>();
+        UiTemplateCatalog.Template template = sectionTypes.get(ui.template() == null ? "" : ui.template().trim())
+                .orElse(null);
+        if (template == null) {
+            return problems;
+        }
+        String base = displayPath.isEmpty() ? "uis[" + ui.index() + "].fields" : displayPath + ".ui";
+        for (UiTemplateCatalog.Field field : template.displayFields()) {
+            if (bound.contains(field.name())) {
+                continue;
+            }
+            Object value = ui.fields().get(field.name());
+            if (ui.template().startsWith("custom.") && ui.fields().containsKey(field.name()) && value == null)
+                invalidUiField(base + "." + field.name(), "可选字段应省略，不能填写 null", null, problems);
+            if (value != null) {
+                validateUiField(value, field, template, base + "." + field.name(), problems);
+            }
+            if (!field.required()) {
+                continue;
+            }
+            if (value == null || !ui.template().startsWith("custom.") && (value instanceof String text && text.isEmpty()
+                    || value instanceof List<?> list && list.isEmpty())) {
+                String location = base + "." + field.name();
+                problems.add(ConfigProblem.error(ConfigProblem.Codes.UI_FIELD_REQUIRED, location,
+                        field.type(), value == null ? "缺失" : "空", "为每个实际展示的界面补齐必填字段，或在 ui.show 绑定该字段"));
+            }
+        }
+        if (bound.isEmpty()) {
+            try {
+                ChartSectionValidator.validate(ui.template(), ui.fields());
+            } catch (IllegalArgumentException error) {
+                invalidUiField(base, error.getMessage(), ui.fields(), problems);
+            }
+        }
+        return problems;
+    }
+
+    private void validateUiField(Object value, UiTemplateCatalog.Field field, UiTemplateCatalog.Template template,
+                                 String location, List<ConfigProblem> problems) {
+        if ("enum".equals(field.type())) {
+            if (!field.options().contains(value)) invalidUiField(location, "可选值 " + field.options(), value, problems);
+            return;
+        }
+        if ("boolean".equals(field.type())) {
+            if (!(value instanceof Boolean)) invalidUiField(location, "布尔值", value, problems);
+            return;
+        }
+        if ("number".equals(field.type()) || "integer".equals(field.type())) {
+            if (!(value instanceof Number number) || !Double.isFinite(number.doubleValue())) {
+                invalidUiField(location, "有限数值", value, problems);
+            }
+            if (value instanceof Number number && Double.isFinite(number.doubleValue())
+                    && (("integer".equals(field.type()) && new java.math.BigDecimal(number.toString()).stripTrailingZeros().scale() > 0)
+                    || (field.min() != null && new java.math.BigDecimal(number.toString()).compareTo(new java.math.BigDecimal(field.min().toString())) < 0)
+                    || (field.max() != null && new java.math.BigDecimal(number.toString()).compareTo(new java.math.BigDecimal(field.max().toString())) > 0)))
+                invalidUiField(location, "字段声明的数值类型及范围", value, problems);
+            return;
+        }
+        if ("string".equals(field.type())) {
+            if (!(value instanceof String text)) {
+                invalidUiField(location, "字符串", value, problems);
+                return;
+            }
+            int bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if ((field.min() != null && bytes < field.min().intValue()) || (field.max() != null && bytes > field.max().intValue())) {
+                invalidUiField(location, "UTF-8 长度 " + field.min() + "～" + field.max() + " bytes",
+                        bytes + " bytes", problems);
+            }
+            return;
+        }
+        if (!(value instanceof List<?> items)) {
+            invalidUiField(location, "数组", value, problems);
+            return;
+        }
+        Integer min = template.constraints().get(field.name() + "_min");
+        Integer max = template.constraints().get(field.name() + "_max");
+        if ((min != null && items.size() < min) || (max != null && items.size() > max)) {
+            invalidUiField(location, "数组长度 " + min + "～" + max, items.size(), problems);
+            return;
+        }
+        for (int index = 0; index < items.size(); index++) {
+            Object item = items.get(index);
+            String itemLocation = location + "[" + index + "]";
+            if (field.children().isEmpty()) {
+                if ("values".equals(field.name())) {
+                    if (!(item instanceof Number number) || !Double.isFinite(number.doubleValue()) || number.doubleValue() < 0) {
+                        invalidUiField(itemLocation, "非负有限数值", item, problems);
+                    }
+                    continue;
+                }
+                if (!(item instanceof Number number) || number.doubleValue() != number.intValue()
+                        || number.intValue() < template.constraints().getOrDefault("point_min", Integer.MIN_VALUE)
+                        || number.intValue() > template.constraints().getOrDefault("point_max", Integer.MAX_VALUE)) {
+                    invalidUiField(itemLocation, "int16 整数", item, problems);
+                }
+                continue;
+            }
+            if (!(item instanceof Map<?, ?> itemMap)) {
+                invalidUiField(itemLocation, "对象", item, problems);
+                continue;
+            }
+            Set<String> known = new LinkedHashSet<>();
+            for (UiTemplateCatalog.Field child : field.children()) {
+                known.add(child.name());
+                Object childValue = itemMap.get(child.name());
+                String childLocation = itemLocation + "." + child.name();
+                if (childValue == null) {
+                    if (child.required()) {
+                        problems.add(ConfigProblem.error(ConfigProblem.Codes.UI_FIELD_REQUIRED, childLocation,
+                                child.type(), "缺失", "补齐模板要求的数组项字段"));
+                    }
+                } else {
+                    validateUiField(childValue, child, template, childLocation, problems);
+                }
+            }
+            itemMap.keySet().stream().filter(key -> key instanceof String name && !known.contains(name))
+                    .forEach(key -> problems.add(ConfigProblem.error(ConfigProblem.Codes.UI_FIELD_UNKNOWN,
+                            itemLocation + "." + key, "数组项字段之一（可选：" + known + "）", String.valueOf(key),
+                            "删除未知字段或改成模板声明的字段名")));
+        }
+    }
+
+    private void invalidUiField(String location, String expected, Object actual, List<ConfigProblem> problems) {
+        problems.add(ConfigProblem.error(ConfigProblem.Codes.UI_FIELD_INVALID, location, expected,
+                String.valueOf(actual), "按模板字段类型与容量限制修正该值"));
+    }
+
+
     // ── M4.1 / M4.2 值引用与类型 ─────────────────────────────────────────────
 
     private List<ConfigProblem> checkReferences(BusinessDefinition definition, ValueTable values,
@@ -210,14 +379,42 @@ public class BusinessConfigChecker implements ConfigGate {
             for (int stepIndex = 0; stepIndex < steps.size(); stepIndex++) {
                 FlowStep step = steps.get(stepIndex);
 
+                String parameterLocation = "flows[" + flowIndex + "].steps[" + stepIndex + "].with";
+                if ("audio.play".equals(step.action()) && java.util.stream.Stream.of("source", "audio", "text", "tone")
+                        .filter(step.with()::containsKey).count() != 1) {
+                    problems.add(ConfigProblem.error(ConfigProblem.Codes.ACTION_PARAMETER_REQUIRED,
+                            parameterLocation, "文字、音频或提示音中的一种", step.with().keySet().toString(),
+                            "只配置一种播放输入"));
+                }
+                if ("audio.record".equals(step.action())) {
+                    ValueArgument mode = step.with().get("mode");
+                    boolean toggle = mode == null || (mode instanceof ValueArgument.Literal literal
+                            && "toggle".equals(literal.value()));
+                    if (toggle && (flow.entry() == null || !flow.entry().isDevice())) {
+                        problems.add(ConfigProblem.error(ConfigProblem.Codes.ACTION_PARAMETER_REQUIRED,
+                                parameterLocation + ".mode", "设备交互触发的 toggle 或定时采集 timed", "toggle",
+                                "首次或外部触发环节请选择定时采集；再次设备交互才能结束 toggle 采集"));
+                    }
+                }
+
                 // 动作入参：引用才判；字面量是用户直接写的值，没有类型契约可言
                 for (Map.Entry<String, ValueArgument> parameter : step.with().entrySet()) {
                     ValueArgument argument = parameter.getValue();
-                    if (argument == null || !argument.isReference()) {
-                        continue;
-                    }
                     String location = "flows[" + flowIndex + "].steps[" + stepIndex + "].with."
                             + parameter.getKey();
+                    if (argument != null && "@".equals(argument.raw())) {
+                        problems.add(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_UNRESOLVED, location,
+                                "一个已选择的产物", "@", "选择产物或改为直接填写"));
+                    }
+                    if (argument instanceof ValueArgument.Catalog input) {
+                        try { materials.resolve(input, BusinessMaterialService.contentType(step, parameter.getKey()), false); }
+                        catch (IllegalArgumentException error) {
+                            problems.add(ConfigProblem.error("material_invalid", location, "可用且类型匹配的素材",
+                                    error.getMessage(), "重新选择素材库中的音频或图片"));
+                        }
+                        continue;
+                    }
+                    if (argument == null || !argument.isReference()) continue;
                     ValueType expected = contracts.parameter(step.action(), parameter.getKey()).orElse(null);
                     problems.addAll(resolve(flow, values, stepIndex, location,
                             argument.reference(), expected));
@@ -252,24 +449,24 @@ public class BusinessConfigChecker implements ConfigGate {
         if (ui == null || sectionTypes == null) {
             return problems;
         }
-        SectionTypeCatalog.SectionTypeDef template = sectionTypes.get(ui.template() == null
+        UiTemplateCatalog.Template template = sectionTypes.get(ui.template() == null
                 ? "" : ui.template().trim()).orElse(null);
         if (template == null) {
             return problems;
         }
-        Map<String, SectionTypeCatalog.SectionFieldDef> fields = new LinkedHashMap<>();
-        for (SectionTypeCatalog.SectionFieldDef field : template.displayFields()) {
+        Map<String, UiTemplateCatalog.Field> fields = new LinkedHashMap<>();
+        for (UiTemplateCatalog.Field field : template.displayFields()) {
             fields.put(field.name(), field);
         }
 
-        for (Map.Entry<String, ValueReference> binding : step.bind().entrySet()) {
+        for (Map.Entry<String, ValueArgument> binding : step.bind().entrySet()) {
             String fieldName = binding.getKey();
-            ValueReference reference = binding.getValue();
-            if (reference == null) {
+            ValueArgument argument = binding.getValue();
+            if (argument == null) {
                 continue;
             }
             String fieldLocation = "flows[" + flowIndex + "].steps[" + stepIndex + "].bind." + fieldName;
-            SectionTypeCatalog.SectionFieldDef field = fields.get(fieldName);
+            UiTemplateCatalog.Field field = fields.get(fieldName);
             if (field == null) {
                 problems.add(ConfigProblem.error(ConfigProblem.Codes.UI_FIELD_UNKNOWN, fieldLocation,
                         "模板 " + ui.template() + " 的字段之一（可选：" + fields.keySet() + "）", fieldName,
@@ -282,45 +479,46 @@ public class BusinessConfigChecker implements ConfigGate {
                         "把值写死在这个界面上，或换一个允许绑定的字段"));
                 continue;
             }
-            problems.addAll(resolve(flow, values, stepIndex, fieldLocation, reference,
-                    valueTypeOf(field.type())));
+            if ("@".equals(argument.raw())) {
+                problems.add(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_UNRESOLVED, fieldLocation,
+                        "一个已选择的产物", "@", "选择产物或改为直接填写"));
+            } else if (argument.isReference()) {
+                problems.addAll(resolve(flow, values, stepIndex, fieldLocation, argument.reference(),
+                        valueTypeOf(field.type())));
+            } else if (argument instanceof ValueArgument.Catalog) {
+                problems.add(ConfigProblem.error("material_type_mismatch", fieldLocation, field.type(),
+                        "SD 素材只提供音频或图片内容", "直接填写内容或选择类型匹配的运行产物"));
+            } else {
+                validateUiField(argument.raw(), field, template, fieldLocation, problems);
+            }
         }
         return problems;
     }
 
-    /**
-     * 一个引用能不能用。
-     *
-     * <p>三件事按顺序判，因为它们的**修法完全不同**：名字不存在（拼写 / 少一步产出）、
-     * 值在别的环节里（跨环节引用不成立）、值还没产出（挪步骤）。把它们合成一句"引用无效"，
-     * 用户就得自己去翻是哪一种。</p>
-     */
+    /** 产物只能在本次环节、产出步骤之后使用。 */
     private List<ConfigProblem> resolve(Flow flow, ValueTable values, int useIndex, String location,
                                         ValueReference reference, ValueType expected) {
         String printed = reference.wire();
         Optional<ValueTable.Entry> found = values.find(flow.key(), reference.name());
         if (found.isEmpty()) {
-            Optional<String> otherFlow = values.otherFlowProducing(flow.key(), reference.name());
-            if (otherFlow.isPresent()) {
-                return List.of(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_CROSS_FLOW, location,
-                        "本环节内可用的值", printed + " 产出于环节「" + otherFlow.get() + "」",
-                        "值只在本次交互内可见，不能跨环节引用——把产出它的步骤搬进本环节，"
-                                + "或在本环节里重新产出一次"));
-            }
             return List.of(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_UNRESOLVED, location,
                     "一个已声明的值（步骤产出，或用触发器交给环节的值）",
-                    printed + " 在本环节内没有声明",
+                    printed + " 在业务内没有声明",
                     "检查拼写；或先加一步产出它（产出的名字就是这段引用名）"));
         }
 
         ValueTable.Entry entry = found.get();
-        if (!entry.fromTrigger() && entry.stepIndex() >= useIndex) {
-            return List.of(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_BEFORE_PRODUCED, location,
-                    "在第 " + (useIndex + 1) + " 步之前产出",
-                    printed + " 在第 " + (entry.stepIndex() + 1) + " 步才产出（" + entry.origin() + "）",
-                    "把用它的这一步移到产出之后——在产生位置之前用不了（R26）"));
+        if (!entry.flowKey().equals(flow.key())) {
+            return List.of(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_CROSS_FLOW, location,
+                    "本次环节的产物", printed, "在同一环节内生成并使用产物"));
         }
-
+        if (entry.stepIndex() >= useIndex) {
+            return List.of(ConfigProblem.error(ConfigProblem.Codes.REFERENCE_BEFORE_PRODUCED, location,
+                    "前面的步骤已经生成的产物", printed, "将使用步骤移到产出步骤之后"));
+        }
+        if ((entry.type() == ValueType.PRODUCT && (expected == ValueType.TEXT || expected == ValueType.AUDIO))
+                || (expected == ValueType.PRODUCT && (entry.type() == ValueType.PRODUCT
+                    || entry.type() == ValueType.TEXT || entry.type() == ValueType.AUDIO))) return List.of();
         if (expected == null || !entry.typeKnown() || entry.type() == expected) {
             return List.of();
         }
@@ -478,6 +676,21 @@ public class BusinessConfigChecker implements ConfigGate {
                 continue;
             }
             UiCatalog.UiEntry ui = entry.ui() == null ? null : uiCatalog.byKey(entry.ui()).orElse(null);
+            if (MenuInteraction.isMenu(entry.interaction())) {
+                int itemIndex = MenuInteraction.itemIndex(entry.interaction());
+                Object rawItems = ui == null ? null : ui.fields().get("items");
+                boolean valid = ui != null && MenuNativeInputs.isMenuTemplate(ui.template())
+                        && rawItems instanceof List<?> items && itemIndex >= 0 && itemIndex < items.size()
+                        && items.get(itemIndex) instanceof Map<?, ?> item
+                        && ("@" + flow.key()).equals(item.get("token"));
+                if (!valid) {
+                    problems.add(ConfigProblem.error(ConfigProblem.Codes.MENU_BINDING_INVALID,
+                            "flows[" + flowIndex + "].entry.interaction",
+                            "菜单项与当前环节的双向绑定", entry.interaction(),
+                            "选择菜单页面中的有效菜单项，并将该项动作设置为当前环节"));
+                }
+                continue;
+            }
             if (ui == null || !MenuNativeInputs.isMenuTemplate(ui.template())) {
                 continue;
             }
@@ -490,41 +703,38 @@ public class BusinessConfigChecker implements ConfigGate {
                                 + "换一个交互点，或把这个环节的屏幕换成非菜单模板"));
             }
         }
+        for (int uiIndex = 0; uiIndex < definition.uis().size(); uiIndex++) {
+            UiResource ui = definition.uis().get(uiIndex);
+            if (!MenuNativeInputs.isMenuTemplate(ui.template()) || !(ui.fields().get("items") instanceof List<?> items)) continue;
+            for (int itemIndex = 0; itemIndex < items.size(); itemIndex++) {
+                Object token = items.get(itemIndex) instanceof Map<?, ?> item ? item.get("token") : null;
+                String interaction = "menu.item." + (itemIndex + 1);
+                boolean bound = flows.stream().anyMatch(flow -> flow.entry() != null && flow.entry().isDevice()
+                        && ui.key().equals(flow.entry().ui()) && interaction.equals(flow.entry().interaction())
+                        && ("@" + flow.key()).equals(token));
+                if (!bound) problems.add(ConfigProblem.error(ConfigProblem.Codes.MENU_ACTION_MISSING,
+                        "uis[" + uiIndex + "].fields.items[" + itemIndex + "].token",
+                        "一个绑定此菜单项的业务环节", String.valueOf(token), "为菜单项选择动作环节；跳转页面使用 ui.show 步骤"));
+            }
+        }
         return problems;
     }
 
     // ── 事实 ───────────────────────────────────────────────────────────────
 
-    private Map<String, Object> facts(BusinessDefinition definition, ValueTable values,
-                                      Map<DeviceRole, List<String>> sceneFlows, Context context) {
-        Map<String, Object> facts = new LinkedHashMap<>();
-        facts.put("businessId", definition.id());
-        facts.put("flows", definition.flows().stream().map(Flow::key).toList());
-        facts.put("uis", definition.uis().stream().map(UiResource::key).toList());
-
-        Map<String, Object> scenes = new LinkedHashMap<>();
-        scenes.put(DeviceRole.LOCAL.id(), sceneFact(sceneFlows, DeviceRole.LOCAL, context.occupiedLocal()));
-        scenes.put(DeviceRole.TARGET.id(), sceneFact(sceneFlows, DeviceRole.TARGET, context.occupiedTarget()));
-        facts.put("scenes", scenes);
-        facts.put("sceneQuota", SCENE_QUOTA);
-
-        facts.put("usesTarget", definition.usesTarget());
-        facts.put("mirror", definition.mirror());
-        facts.put("mirrorEffective", definition.mirrorEffective());
-        facts.put("menuNativeKeys", new ArrayList<>(context.menuNativeKeys()));
-        facts.put("values", values.toMap());
-        return facts;
+    private Facts facts(BusinessDefinition definition, ValueTable values,
+                        Map<DeviceRole, List<String>> sceneFlows, Context context) {
+        return new Facts(definition.id(), definition.flows().stream().map(Flow::key).toList(),
+                definition.uis().stream().map(UiResource::key).toList(),
+                new SceneFacts(sceneFact(sceneFlows, DeviceRole.LOCAL, context.occupiedLocal()),
+                        sceneFact(sceneFlows, DeviceRole.TARGET, context.occupiedTarget())),
+                SCENE_QUOTA, definition.usesTarget(), definition.mirror(), definition.mirrorEffective(),
+                List.copyOf(context.menuNativeKeys()), values.factsByFlow());
     }
 
-    private Map<String, Object> sceneFact(Map<DeviceRole, List<String>> sceneFlows, DeviceRole role, int occupied) {
-        Map<String, Object> fact = new LinkedHashMap<>();
+    private SceneRoleFacts sceneFact(Map<DeviceRole, List<String>> sceneFlows, DeviceRole role, int occupied) {
         List<String> flows = sceneFlows.getOrDefault(role, List.of());
-        fact.put("flows", flows);
-        fact.put("count", flows.size());
-        fact.put("occupiedByOthers", occupied);
-        fact.put("total", flows.size() + occupied);
-        fact.put("limit", SCENE_QUOTA);
-        return fact;
+        return new SceneRoleFacts(flows, flows.size(), occupied, flows.size() + occupied, SCENE_QUOTA);
     }
 
     /** Section 字段类型 → 值契约类型。**只有这三种能对上**，其余字段不接受运行期值。 */
@@ -533,8 +743,9 @@ public class BusinessConfigChecker implements ConfigGate {
             return null;
         }
         return switch (sectionFieldType.trim().toLowerCase()) {
-            case "string" -> ValueType.TEXT;
-            case "int" -> ValueType.NUMBER;
+            case "string", "enum" -> ValueType.TEXT;
+            case "int", "integer", "number" -> ValueType.NUMBER;
+            case "boolean" -> ValueType.BOOLEAN;
             case "array" -> ValueType.SERIES;
             default -> null;
         };

@@ -1,8 +1,9 @@
 package com.zwbd.agentnexus.sdui.v2.display;
 
 import com.zwbd.agentnexus.sdui.v2.protocol.BinaryDataType;
-import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolErrors;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
+import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
+import com.zwbd.agentnexus.sdui.v2.capability.CapabilitySchemaV2;
 import com.zwbd.agentnexus.sdui.v2.transport.DeviceSender;
 import com.zwbd.agentnexus.sdui.v2.transport.PlatformRequestService;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +17,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * 显示面下发：单 Section、全屏图片、Matrix Canvas。
  *
- * <p>终端接入指南 §6：LCD_085 只有一个 128×128 业务主视图，Template / Image / Canvas 三种模式
+ * <p>终端接入指南 §6：终端只有一个业务主视图，Template / Image / Canvas 三种模式
  * **互斥**，新主视图完整替换旧主视图，不存在页面栈与叠层。平台侧在发出新主视图前先结束本地记录的
  * 上一个会话，避免平台状态与终端状态脱节。</p>
  *
@@ -37,15 +38,44 @@ public class DisplayCommandService {
     private final PlatformRequestService requests;
     private final DeviceSender sender;
     private final SectionViewResolver sectionViews;
+    private final CapabilityQueryService capabilities;
+    private final MenuSectionTokenResolver menuTokens;
+    private CustomPageValidator customPages;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setCustomPages(CustomPageValidator customPages) { this.customPages = customPages; }
+
+    private com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry sceneRegistry;
+
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSceneRegistry(com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry sceneRegistry) {
+        this.sceneRegistry = sceneRegistry;
+    }
+
+    private boolean allowsView(String deviceId, String sceneId) {
+        return sceneRegistry == null || sceneRegistry.allowsView(deviceId, sceneId);
+    }
 
     public DisplayCommandService(DisplaySessionService sessions,
                                  PlatformRequestService requests,
                                  DeviceSender sender,
-                                 SectionViewResolver sectionViews) {
+                                 SectionViewResolver sectionViews,
+                                 CapabilityQueryService capabilities,
+                                 MenuSectionTokenResolver menuTokens) {
         this.sessions = sessions;
         this.requests = requests;
         this.sender = sender;
         this.sectionViews = sectionViews;
+        this.capabilities = capabilities;
+        this.menuTokens = menuTokens;
+    }
+
+    /** Theme changes apply to subsequent native template redraws; they do not switch views. */
+    public CompletableFuture<PlatformRequestService.Outcome> setTheme(String deviceId, Map<String, Object> colors) {
+        Map<String, Object> body = new LinkedHashMap<>(colors);
+        DisplayTheme.validate(body);
+        return requests.send(deviceId, V2Names.DISPLAY_THEME_SET, body);
     }
 
     /** 下发单个全屏 Section，完整替换当前主视图；不激活规则组。 */
@@ -60,10 +90,54 @@ public class DisplayCommandService {
      */
     public CompletableFuture<PlatformRequestService.Outcome> sendSection(String deviceId, Object section,
                                                                          String sceneId) {
-        DisplaySessionService.ViewMode previous = sessions.beginSection(deviceId);
-        Object body = withSceneId(section, sceneId);
-        log.info("下发 Section 主视图: device={}, sceneId={}, replaced={}", deviceId, sceneId, previous);
-        return requests.send(deviceId, V2Names.DISPLAY_SECTION_SET, body);
+        if (!allowsView(deviceId, sceneId)) return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("scene_busy"));
+        Object body = toWireSection(withSceneId(menuTokens.resolve(deviceId, section, sceneId), sceneId));
+        CompletableFuture<Void> validated = CompletableFuture.completedFuture(null);
+        if (body instanceof Map<?, ?> wire && wire.get("type") instanceof String type) {
+            Map<Object, Object> fields = new java.util.LinkedHashMap<>(wire);
+            fields.remove("type");
+            fields.remove("scene_id");
+            ChartSectionValidator.validate(type, fields);
+            if (customPages != null && customPages.custom(type)) validated = customPages.validateForSend(deviceId, type, fields);
+        }
+        return validated.thenCompose(ignored -> transitionCanvasView(deviceId, V2Names.DISPLAY_SECTION_SET, body, () -> {
+                DisplaySessionService.ViewMode previous = sessions.beginSection(deviceId);
+                sessions.rememberScene(deviceId, sceneId);
+                if (sceneRegistry != null) sceneRegistry.viewAccepted(deviceId, sceneId);
+                log.debug("下发 Section 主视图: device={}, sceneId={}, replaced={}", deviceId, sceneId, previous);
+        })).whenComplete((outcome, error) -> {
+            if (customPages != null && body instanceof Map<?, ?> wire
+                    && wire.get("type") instanceof String type && customPages.custom(type)
+                    && (error != null || outcome == null || !outcome.ok())) customPages.refreshAfterFailure(deviceId);
+        });
+    }
+
+    /**
+     * Pause the previous Canvas producer before a new mutually-exclusive view request is written.
+     * A failed transition restores the last pending frame; a successful ACK clears the old drain.
+     */
+    private CompletableFuture<PlatformRequestService.Outcome> transitionCanvasView(
+            String deviceId, String requestName, Object body, Runnable onAccepted) {
+        sender.pauseCanvasForClose(deviceId);
+        try {
+            return requests.send(deviceId, requestName, body).whenComplete((outcome, error) -> {
+                if (error == null && outcome != null && outcome.ok()) {
+                    synchronized (sessions.snapshot(deviceId)) {
+                        try {
+                            networkImages.invalidate(deviceId);
+                            onAccepted.run();
+                        } finally {
+                            sender.clearCanvasState(deviceId);
+                        }
+                    }
+                } else {
+                    sender.resumeCanvasAfterFailedClose(deviceId);
+                }
+            });
+        } catch (RuntimeException error) {
+            sender.resumeCanvasAfterFailedClose(deviceId);
+            throw error;
+        }
     }
 
     /** 把 {@code scene_id} 合并进 body；section 不是 Map 时原样下发（调试用）。 */
@@ -77,53 +151,46 @@ public class DisplayCommandService {
         return merged;
     }
 
-    /** 开始接收全屏图片。调色板、索引位数与总长度随 begin 一并下发。 */
-    public CompletableFuture<PlatformRequestService.Outcome> beginImage(String deviceId, int width, int height,
-                                                                        int paletteSize, long expectedBytes,
-                                                                        int[] paletteRgb565) {
-        return beginImage(deviceId, width, height, paletteSize, expectedBytes, paletteRgb565, null);
-    }
-
-    /** 开始接收全屏图片并原子激活某个规则组。 */
-    public CompletableFuture<PlatformRequestService.Outcome> beginImage(String deviceId, int width, int height,
-                                                                        int paletteSize, long expectedBytes,
-                                                                        int[] paletteRgb565, String sceneId) {
-        DisplaySessionService.ViewMode previous =
-                sessions.beginImage(deviceId, width, height, paletteSize, expectedBytes);
-        // 屏幕不再是 Section：丢弃 Section 快照，否则"规则替换后重推当前视图"会把这份过时的
-        // Section 覆盖到刚显示出来的图片上——看起来成功了，实际把界面换错。
-        sectionViews.forget(deviceId);
-        Map<String, Object> body = frameSessionBody(width, height, paletteSize, paletteRgb565, sceneId);
-        log.info("开始图片主视图: device={}, {}x{}, palette={}, bits={}, expectedBytes={}, replaced={}",
-                deviceId, width, height, paletteSize, body.get(BITS_PER_INDEX_FIELD), expectedBytes, previous);
-        return requests.send(deviceId, V2Names.DISPLAY_IMAGE_BEGIN, body);
-    }
-
     /**
-     * 发送一段图片数据。
-     *
-     * <p>04§8：图片属于有界对象，依赖当前连接的有序传输；无活动生命周期时明确失败。</p>
+     * Platform snapshots use {@code sectionId/sectionType/fields}; the terminal wire format uses
+     * {@code type} with template fields at the top level. Keep the conversion at the transport edge
+     * so snapshots remain suitable for persistence and replay.
      */
-    public boolean sendImageChunk(String deviceId, byte[] chunk) {
-        if (sessions.modeOf(deviceId) != DisplaySessionService.ViewMode.IMAGE) {
-            log.debug("无活动图片生命周期，图片数据丢弃: device={}", deviceId);
-            return false;
+    private static Object toWireSection(Object section) {
+        if (!(section instanceof Map<?, ?> source)
+                || !(source.get("sectionType") instanceof String sectionType)
+                || !(source.get("fields") instanceof Map<?, ?> fields)) {
+            return section;
         }
-        boolean sent = sender.sendBinary(deviceId, BinaryDataType.IMAGE, chunk);
-        if (sent) {
-            sessions.onImageChunk(deviceId, chunk);
+
+        Map<String, Object> wire = new LinkedHashMap<>();
+        wire.put("type", sectionType);
+        Object sceneId = source.get(SCENE_ID_FIELD);
+        if (sceneId != null) {
+            wire.put(SCENE_ID_FIELD, sceneId);
         }
-        return sent;
+        fields.forEach((key, value) -> {
+            String name = String.valueOf(key);
+            if ("type".equals(name) || SCENE_ID_FIELD.equals(name))
+                throw new IllegalArgumentException("业务字段不能使用保留名称：" + name);
+            wire.put(name, value);
+        });
+        return wire;
     }
 
-    /** 结束图片传输。数据不足时按不完整对象处理，可由平台从头上重发（04§6）。 */
+    private NetworkImageService networkImages;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setNetworkImages(NetworkImageService service) { this.networkImages = service; }
+
+    public CompletableFuture<PlatformRequestService.Outcome> showImage(String deviceId, Object source,
+                                                                       String sceneId, boolean prepared) {
+        return networkImages.show(deviceId, source, sceneId, prepared);
+    }
+
     public CompletableFuture<PlatformRequestService.Outcome> endImage(String deviceId) {
-        boolean complete = sessions.completeImage(deviceId);
-        if (!complete) {
-            return CompletableFuture.completedFuture(
-                    PlatformRequestService.Outcome.failure(ProtocolErrors.INVALID_VALUE));
-        }
-        return requests.send(deviceId, V2Names.DISPLAY_IMAGE_END, Map.of());
+        networkImages.invalidate(deviceId);
+        return requests.send(deviceId, V2Names.DISPLAY_IMAGE_END, null);
     }
 
     /** 打开 Canvas 会话并原子激活某个规则组。03§4：会话开始时完整提供分辨率、调色板与索引位数。 */
@@ -138,23 +205,32 @@ public class DisplayCommandService {
      *
      * <p>{@code maxFps} 不再下发：终端接入指南 §6.2 的 begin/open body 只有
      * {@code scene_id} / {@code width} / {@code height} / {@code bits_per_index} / {@code palette}，
-     * 没有帧率字段。它现在纯粹是平台侧的发送节奏上限，由会话对象自己守。</p>
+     * 没有帧率字段。它现在纯粹是平台侧的发送节奏上限，由 {@link DeviceSender} 的 Canvas drain 执行。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> openCanvas(String deviceId, int width, int height,
                                                                         int paletteSize, Integer maxFps,
                                                                         int[] paletteRgb565, String sceneId) {
-        DisplaySessionService.ViewMode previous = sessions.openCanvas(deviceId, width, height, paletteSize, maxFps);
-        // 同 beginImage：屏幕不再是 Section，Section 快照必须作废
-        sectionViews.forget(deviceId);
+        if (!allowsView(deviceId, sceneId)) return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("scene_busy"));
+        if (maxFps != null && maxFps <= 0) {
+            throw new IllegalArgumentException("Canvas maxFps 必须为正数");
+        }
+        validateAgainstDeviceSchema(deviceId, "canvas", width, height, paletteSize);
         Map<String, Object> body = frameSessionBody(width, height, paletteSize, paletteRgb565, sceneId);
-        log.info("打开 Canvas 会话: device={}, {}x{}, palette={}, bits={}, maxFps={}(平台侧), replaced={}",
-                deviceId, width, height, paletteSize, body.get(BITS_PER_INDEX_FIELD), maxFps, previous);
-        return requests.send(deviceId, V2Names.DISPLAY_CANVAS_OPEN, body);
+        return transitionCanvasView(deviceId, V2Names.DISPLAY_CANVAS_OPEN, body, () -> {
+                DisplaySessionService.ViewMode previous = sessions.openCanvas(deviceId, width, height, paletteSize, maxFps);
+                sessions.rememberScene(deviceId, sceneId);
+                if (sceneRegistry != null) sceneRegistry.viewAccepted(deviceId, sceneId);
+                sessions.setCanvasPalette(deviceId, paletteRgb565);
+                // 与 Image 相同：请求确认前继续保留旧 Section 快照。
+                sectionViews.forget(deviceId);
+                log.info("打开 Canvas 会话: device={}, {}x{}, palette={}, bits={}, maxFps={}(平台侧), replaced={}",
+                        deviceId, width, height, paletteSize, body.get(BITS_PER_INDEX_FIELD), maxFps, previous);
+        });
     }
 
     // ── 索引帧会话的公共 body ────────────────────────────────────────────────
 
-    /** Image / Canvas 的 begin / open body 字段名，取值来自终端接入指南 §6.2。 */
+    /** Canvas open 的索引帧字段名，普通图片不使用调色板。 */
     private static final String BITS_PER_INDEX_FIELD = "bits_per_index";
     private static final String PALETTE_FIELD = "palette";
 
@@ -200,10 +276,41 @@ public class DisplayCommandService {
                     "调色板元素数与声明不符: 声明 " + paletteSize
                             + "，实际 " + (palette == null ? 0 : palette.length));
         }
-        long frameBytes = (long) width * height * bitsPerIndex(paletteSize) / 8;
-        if (frameBytes > 8192) {
-            throw new IllegalArgumentException("单帧字节数 " + frameBytes + " 超过终端上限 8192");
+        for (int index = 0; index < palette.length; index++) {
+            if (palette[index] < 0 || palette[index] > 0xFFFF) {
+                throw new IllegalArgumentException("RGB565 调色板项必须在 0..65535 范围内: index="
+                        + index + ", value=" + palette[index]);
+            }
         }
+        long frameBytes = expectedFrameBytes(width, height, paletteSize);
+        if (frameBytes > 8192) {
+            throw new IllegalArgumentException("单帧字节数 " + frameBytes + " 超过协议上限 8192");
+        }
+    }
+
+    private void validateAgainstDeviceSchema(String deviceId, String mode, int width, int height, int paletteSize) {
+        CapabilitySchemaV2 schema = capabilities.schemaOf(deviceId).orElseThrow(() ->
+                new IllegalArgumentException("目标设备能力 Schema 尚未同步，不能校验 " + mode + " 上限"));
+        CapabilitySchemaV2.Surface surface = schema.surface();
+        if (surface == null || surface.ui() == null || surface.ui().viewModes() == null
+                || !surface.ui().viewModes().contains(mode)) {
+            throw new IllegalArgumentException("目标设备未声明支持主视图模式: " + mode);
+        }
+        CapabilitySchemaV2.CanvasSpec indexedSurface = surface.canvas();
+        String resolution = width + "x" + height;
+        if (indexedSurface == null || indexedSurface.resolutions() == null
+                || !indexedSurface.resolutions().contains(resolution)) {
+            throw new IllegalArgumentException("目标设备未声明支持索引帧分辨率: " + resolution);
+        }
+
+        if (expectedFrameBytes(width, height, paletteSize) > 8192
+                || indexedSurface.colorBits() == null || !indexedSurface.colorBits().contains(bitsPerIndex(paletteSize))) {
+            throw new IllegalArgumentException("目标设备未声明该 Canvas 索引位深或帧超限");
+        }
+    }
+
+    private static long expectedFrameBytes(int width, int height, int paletteSize) {
+        return ((long) width * height * bitsPerIndex(paletteSize) + 7L) / 8L;
     }
 
     /** 调色板元素数决定索引位数：2→1bpp、4→2bpp、16→4bpp（指南 §6.2）。 */
@@ -224,17 +331,46 @@ public class DisplayCommandService {
             log.debug("无活动 Canvas 会话，帧丢弃: device={}", deviceId);
             return false;
         }
+        Integer maxFps = sessions.canvasSpec(deviceId).map(DisplaySessionService.CanvasSpec::maxFps).orElse(null);
         if (!sessions.onCanvasFrame(deviceId, frame)) {
             return false;
         }
-        sender.sendCanvasFrame(deviceId, frame);
-        return true;
+        boolean queued = sender.sendCanvasFrame(deviceId, BinaryDataType.CANVAS, frame, maxFps);
+        if (queued) sessions.rememberCanvasFrame(deviceId, frame);
+        return queued;
+    }
+
+    /** 有限帧动画按顺序写入连接；避免最新帧队列在紧随其后的 close 中被清理。 */
+    public boolean sendCanvasFrameOrdered(String deviceId, byte[] frame) {
+        synchronized (sessions.snapshot(deviceId)) {
+            if (sessions.modeOf(deviceId) != DisplaySessionService.ViewMode.CANVAS
+                    || !sessions.onCanvasFrame(deviceId, frame)) {
+                return false;
+            }
+            boolean sent = sender.sendBinary(deviceId, BinaryDataType.CANVAS, frame);
+            if (sent) sessions.rememberCanvasFrame(deviceId, frame);
+            return sent;
+        }
     }
 
     /** 关闭 Canvas 会话。 */
     public CompletableFuture<PlatformRequestService.Outcome> closeCanvas(String deviceId) {
-        sessions.closeCanvas(deviceId);
-        return requests.send(deviceId, V2Names.DISPLAY_CANVAS_CLOSE, Map.of());
+        sender.pauseCanvasForClose(deviceId);
+        try {
+            return requests.send(deviceId, V2Names.DISPLAY_CANVAS_CLOSE, Map.of()).whenComplete((outcome, error) -> {
+                if (error == null && outcome != null && outcome.ok()) {
+                    synchronized (sessions.snapshot(deviceId)) {
+                        sessions.closeCanvas(deviceId);
+                        sender.clearCanvasState(deviceId);
+                    }
+                } else {
+                    sender.resumeCanvasAfterFailedClose(deviceId);
+                }
+            });
+        } catch (RuntimeException error) {
+            sender.resumeCanvasAfterFailedClose(deviceId);
+            throw error;
+        }
     }
 
     /**
@@ -244,6 +380,18 @@ public class DisplayCommandService {
      * 系统界面只在业务未建立、被 reset 清空或连接被确认断开时才能接管。</p>
      */
     public void clear(String deviceId) {
+        networkImages.invalidate(deviceId);
         sessions.clear(deviceId);
+        sender.clearCanvasState(deviceId);
+    }
+
+    /** 暂停 Canvas 入队，供 business.reset 在请求发出前调用。 */
+    public void pauseCanvasForBusinessReset(String deviceId) {
+        sender.pauseCanvasForClose(deviceId);
+    }
+
+    /** business.reset 失败时恢复此前的 Canvas 待发帧。 */
+    public void resumeCanvasAfterFailedBusinessReset(String deviceId) {
+        sender.resumeCanvasAfterFailedClose(deviceId);
     }
 }

@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentNexus event interaction",
+  "type": "object",
+  "required": [
+    "name",
+    "roles",
+    "views",
+    "handlers"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "roles": {
+      "enum": [
+        [
+          "local"
+        ],
+        [
+          "local",
+          "target"
+        ]
+      ]
+    },
+    "views": {
+      "type": "object",
+      "maxProperties": 8,
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "title",
+              "text"
+            ],
+            "properties": {
+              "title": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ref": {
+                        "type": "string",
+                        "pattern": "^(input|event)(\\.[A-Za-z][A-Za-z0-9_]*)*$"
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "text": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ref": {
+                        "type": "string",
+                        "pattern": "^(input|event)(\\.[A-Za-z][A-Za-z0-9_]*)*$"
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "choices": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label",
+                    "value"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "sectionType",
+              "fields"
+            ],
+            "properties": {
+              "sectionType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "not": {
+                  "const": "menu_section"
+                }
+              },
+              "fields": {
+                "type": "object"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "operations": {
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 0,
+        "maxItems": 16,
+        "items": {
+          "$ref": "#/$defs/step"
+        }
+      }
+    },
+    "handlers": {
+      "type": "object",
+      "maxProperties": 16,
+      "required": [
+        "open"
+      ],
+      "propertyNames": {
+        "pattern": "^(open|receive|capture\\.completed|audio\\.completed|[A-Za-z][A-Za-z0-9_]{0,63}\\.(confirm|select|timeout))$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 0,
+        "maxItems": 16,
+        "items": {
+          "$ref": "#/$defs/step"
+        }
+      }
+    },
+    "inputSchema": {
+      "$ref": "#/$defs/inputSchema"
+    },
+    "home": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+      "description": "Local-only safe startup view; uses input, never event. Open handlers are not replayed."
+    }
+  },
+  "$defs": {
+    "step": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "display.view"
+            },
+            "view": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "view"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "audio.capture_toggle",
+                "view.return"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "audio.play"
+            },
+            "audio": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "const": "event.audio"
+                }
+              },
+              "required": [
+                "ref"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "audio"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "interaction.send"
+            },
+            "audio": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "const": "event.audio"
+                }
+              },
+              "required": [
+                "ref"
+              ],
+              "additionalProperties": false
+            },
+            "payload": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "audio"
+              ]
+            },
+            {
+              "required": [
+                "payload"
+              ]
+            }
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "display.text",
+                "display.section",
+                "light.set",
+                "light.off"
+              ]
+            },
+            "with": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "action",
+            "with"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "condition",
+            "then",
+            "else"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "if"
+            },
+            "condition": {
+              "type": "object",
+              "required": [
+                "operator",
+                "left",
+                "right"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "operator": {
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte"
+                  ]
+                },
+                "left": {},
+                "right": {}
+              }
+            },
+            "then": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "$ref": "#/$defs/step"
+              }
+            },
+            "else": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "$ref": "#/$defs/step"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "object",
+            "array",
+            "string",
+            "boolean",
+            "integer",
+            "number"
+          ]
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/inputSchema"
+          }
+        },
+        "items": {
+          "$ref": "#/$defs/inputSchema"
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": {
+          "type": "boolean"
+        },
+        "enum": {
+          "type": "array"
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "minLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "roles": {
+            "const": [
+              "local",
+              "target"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "handlers": {
+            "required": [
+              "receive"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

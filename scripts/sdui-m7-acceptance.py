@@ -17,11 +17,11 @@ M7 的验收标准（《交付台账》§6.8）：
 链路：
 
     平台就绪 → 模拟终端协商拿能力 Schema
-      → GET /debug/actions/catalog（带 deviceId）：终端动作（来源=terminal）+ 平台动作（来源=platform）
+      → GET /api/v1/sdui/actions/catalog（带 deviceId）：终端动作（来源=terminal）+ 平台动作（来源=platform）
       → 终端动作的值契约 in/out 为空（终端 Schema 只声明动作名，不含参数契约）
       → ai.stt / ai.tts 契约：in/out 与 §5.5 一致，role=converter，idempotent=true
-      → GET /debug/actions/catalog（不带 deviceId）：只剩平台内置动作
-      → GET /debug/actions/providers：provider 装配概览（ai.tts / ai.stt 的实现类名可观测）
+      → GET /api/v1/sdui/actions/catalog（不带 deviceId）：只剩平台内置动作
+      → GET /api/v1/sdui/actions/providers：provider 装配概览（ai.tts / ai.stt 的实现类名可观测）
 
 用法：
 
@@ -43,9 +43,10 @@ import urllib.error
 import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SIMULATOR = os.path.join(REPO_ROOT, "docs", "sdui", "terminal", "lcd085_platform_simulator.py")
 
-DEFAULT_TENANT = "default"
+DEFAULT_TENANT = "sdui-acceptance"
 
 
 class Check:
@@ -80,7 +81,7 @@ def http(base: str, method: str, path: str, body: dict | None = None,
     if tenant:
         request.add_header("X-Space-Id", tenant)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
             return response.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as error:
@@ -113,7 +114,7 @@ def _data(payload: dict) -> dict:
 def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float) -> None:
     print(f"== M7 对拍 device={device} tenant={DEFAULT_TENANT} base={base} ==", flush=True)
 
-    status, _ = http(base, "GET", "/api/v1/sdui/events/catalog")
+    status, _ = http(base, "GET", "/api/v1/sdui/catalog")
     if not check.add("平台就绪", status == 200, f"HTTP {status}"):
         return
 
@@ -130,7 +131,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
 
         # ── 2. 目录 = 终端投影 ∪ 平台内置，来源可区分 ──────────────────────
         status, payload = http(base, "GET",
-                               f"/api/v1/sdui/debug/actions/catalog?deviceId={device}")
+                               f"/api/v1/sdui/actions/catalog?deviceId={device}")
         data = _data(payload)
         actions = {a.get("action"): a for a in data.get("actions", [])}
         check.add("2. 目录可查询（带 deviceId）", status == 200 and data.get("schemaSynced") is True,
@@ -174,7 +175,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
                       f"终端动作 {sample.get('action')} in={sample.get('in')} out={sample.get('out')}")
 
         # ── 5. 不带 deviceId：只剩平台内置动作 ─────────────────────────────
-        status, payload = http(base, "GET", "/api/v1/sdui/debug/actions/catalog")
+        status, payload = http(base, "GET", "/api/v1/sdui/actions/catalog")
         no_device = _data(payload)
         no_device_actions = {a.get("action") for a in no_device.get("actions", [])}
         check.add("10. 不带 deviceId 的目录只含平台内置动作（不依赖设备）",
@@ -182,7 +183,7 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
                   f"actions={no_device_actions}")
 
         # ── 6. provider 装配概览（M7.4 切换 provider 的观测面）──
-        status, payload = http(base, "GET", "/api/v1/sdui/debug/actions/providers")
+        status, payload = http(base, "GET", "/api/v1/sdui/actions/providers")
         prov = _data(payload).get("providers") or {}
         check.add("11. provider 装配概览可查（ai.tts / ai.stt 各有一个 implementation 字段）",
                   "ai.tts" in prov and "ai.stt" in prov

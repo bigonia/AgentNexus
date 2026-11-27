@@ -4,6 +4,10 @@
 
 AgentNexus is a Java 17 Spring Boot backend for server-driven UI devices. Production code lives under `src/main/java/com/zwbd/agentnexus/`. Its main domains are `sdui/`, `ai/`, `security/`, `common/`, and `drawthings/`. Configuration, YAML catalogs, static debug pages, and the Python worker are in `src/main/resources/`. Tests mirror production packages under `src/test/java/`. Keep documentation in `docs/` and operational tooling in `ops/` or `scripts/`. Treat `target/`, `logs/`, and `upload-dir/` as generated output.
 
+### Related Frontend Project
+
+The frontend lives in the sibling directory `../sdui-studio-web/` (absolute path: `/Users/nazaria/Public/src/sdui-studio-web`). AgentNexus provides the backend APIs; `sdui-studio-web` provides the Vue frontend, including the SDUI debug workbench and Canvas pixel drawing / process playback UI in `src/views/debug/DebugWorkbenchView.vue`. For UI changes, inspect and update the frontend project together with any necessary backend changes. Run frontend commands from that project's directory; `pnpm build` performs TypeScript checking and verifies its build. Follow the frontend repository’s AGENTS.md; do not add or run tests unless requested.
+
 ## Build, Test, and Development Commands
 
 Use the checked-in Maven wrapper so builds use a consistent Maven version:
@@ -21,7 +25,11 @@ Use four-space indentation, one public type per file, `PascalCase` types, `camel
 
 ## Testing Guidelines
 
-Tests use JUnit 5 and Mockito through `spring-boot-starter-test`. Name test classes `<Subject>Test` and test methods after observable behavior. Mirror the source package and cover validation, protocol codecs, workflow transitions, and failure paths. `@SpringBootTest` loads the real application context; ensure required database/configuration dependencies are available before running integration-style tests. No numeric coverage threshold is configured, but every behavior change should include focused regression tests.
+Do not require new or expanded unit tests when implementing, upgrading, or fixing features. Running unit tests is also optional. Existing tests that are incorrect, outdated, or otherwise problematic may be modified or deleted; preserving them is not a requirement.
+
+Write and run integration tests according to the user's requirements; neither integration tests nor the full test suite are mandatory by default. Choose other verification, such as code inspection or compilation, as appropriate for the task. No numeric coverage threshold is configured.
+
+When writing tests, use JUnit 5 and Mockito through `spring-boot-starter-test`. Name test classes `<Subject>Test` and test methods after observable behavior, and mirror the source package. `@SpringBootTest` loads the real application context; ensure required database/configuration dependencies are available before running integration-style tests.
 
 ## Commit & Pull Request Guidelines
 

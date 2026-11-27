@@ -1,0 +1,12 @@
+#ifndef LV_CONF_H
+#define LV_CONF_H
+#define LV_COLOR_DEPTH 16
+#define LV_MEM_SIZE (4 * 1024 * 1024)
+#define LV_USE_OS LV_OS_NONE
+#define LV_USE_LOG 0
+#define LV_FONT_MONTSERRAT_14 1
+#define LV_FONT_SOURCE_HAN_SANS_SC_14_CJK 1
+#define LV_USE_SNAPSHOT 1
+#define LV_USE_SYSMON 0
+#define LV_USE_THORVG_INTERNAL 0
+#endif

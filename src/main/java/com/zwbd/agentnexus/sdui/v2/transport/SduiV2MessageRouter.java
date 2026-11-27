@@ -6,13 +6,19 @@ import com.zwbd.agentnexus.sdui.v2.protocol.Envelope;
 import com.zwbd.agentnexus.sdui.v2.protocol.EnvelopeCodec;
 import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolException;
 import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolErrors;
-import com.zwbd.agentnexus.sdui.v2.session.DeviceTenantContext;
+import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
+import com.zwbd.agentnexus.sdui.v2.V2ProtocolProperties;
+import com.zwbd.agentnexus.sdui.v2.session.DeviceDisconnectedEvent;
+import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionTakenOverEvent;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -31,18 +37,22 @@ public class SduiV2MessageRouter {
     private final EnvelopeCodec codec;
     private final DeviceSender sender;
     private final PlatformRequestService requestService;
-    private final DeviceTenantContext tenantContext;
+    private final DeviceTenantScope tenantContext;
+    private final V2ProtocolProperties properties;
     private final Map<String, V2Contexts.RequestHandler> requestHandlers = new HashMap<>();
     private final Map<String, V2Contexts.EventSink> eventSinks = new HashMap<>();
     private final Map<BinaryDataType, V2Contexts.BinarySink> binarySinks = new HashMap<>();
 
-    private final AtomicLong rejectedEnvelopes = new AtomicLong();
-    private final AtomicLong droppedBinaryFrames = new AtomicLong();
+    private final Map<String, AtomicLong> rejectedEnvelopes = new ConcurrentHashMap<>();
+    private final Map<String, AtomicLong> droppedBinaryFrames = new ConcurrentHashMap<>();
+    private final AtomicLong totalRejectedEnvelopes = new AtomicLong();
+    private final AtomicLong totalDroppedBinaryFrames = new AtomicLong();
 
     public SduiV2MessageRouter(EnvelopeCodec codec,
                                DeviceSender sender,
                                PlatformRequestService requestService,
-                               DeviceTenantContext tenantContext,
+                               DeviceTenantScope tenantContext,
+                               V2ProtocolProperties properties,
                                List<V2Contexts.RequestHandler> requestHandlerList,
                                List<V2Contexts.EventSink> eventSinkList,
                                List<V2Contexts.BinarySink> binarySinkList) {
@@ -50,6 +60,7 @@ public class SduiV2MessageRouter {
         this.sender = sender;
         this.requestService = requestService;
         this.tenantContext = tenantContext;
+        this.properties = properties;
         for (V2Contexts.RequestHandler handler : requestHandlerList) {
             V2Contexts.RequestHandler previous = requestHandlers.put(handler.name(), handler);
             if (previous != null) {
@@ -78,17 +89,28 @@ public class SduiV2MessageRouter {
     // ── 文本帧 ──────────────────────────────────────────────────────────────
 
     public void onText(String deviceId, long generation, String json) {
+        if (!sender.isCurrentGeneration(deviceId, generation)) {
+            log.debug("忽略旧连接控制报文: device={}, generation={}", deviceId, generation);
+            return;
+        }
+        int messageBytes = json == null ? 0 : json.getBytes(StandardCharsets.UTF_8).length;
+        if (messageBytes > properties.getMaxMessageBytes()) {
+            incrementRejected(deviceId);
+            log.warn("拒绝超限的 Text 消息: device={}, bytes={}, limit={}",
+                    deviceId, messageBytes, properties.getMaxMessageBytes());
+            return;
+        }
         Envelope envelope;
         try {
             envelope = codec.decode(json);
         } catch (ProtocolException e) {
-            rejectedEnvelopes.incrementAndGet();
+            incrementRejected(deviceId);
             log.warn("拒绝无法解析的控制报文: device={}, error={}, payload={}", deviceId, e.code(), abbreviate(json));
             return;
         }
 
         if (envelope instanceof Envelope.Result result) {
-            requestService.onResult(deviceId, result.id(), result.ok(), result.error());
+            requestService.onResult(deviceId, generation, result.id(), result.ok(), result.error());
             return;
         }
         if (envelope instanceof Envelope.Request request) {
@@ -147,18 +169,29 @@ public class SduiV2MessageRouter {
     // ── 二进制帧 ────────────────────────────────────────────────────────────
 
     public void onBinary(String deviceId, long generation, byte[] rawFrame) {
+        if (!sender.isCurrentGeneration(deviceId, generation)) {
+            incrementDroppedBinary(deviceId);
+            log.debug("忽略旧连接二进制帧: device={}, generation={}", deviceId, generation);
+            return;
+        }
         BinaryFrameCodecV2.DecodedFrame frame;
         try {
-            frame = BinaryFrameCodecV2.decode(rawFrame, Integer.MAX_VALUE);
+            frame = BinaryFrameCodecV2.decode(rawFrame, properties.maxBinaryPayloadBytes());
         } catch (ProtocolException e) {
-            rejectedEnvelopes.incrementAndGet();
+            incrementRejected(deviceId);
             log.warn("拒绝无法解析的二进制帧: device={}, error={}", deviceId, e.code());
+            return;
+        }
+
+        if (!frame.dataType().isTerminalUplink()) {
+            incrementDroppedBinary(deviceId);
+            log.warn("拒绝方向错误的上行二进制帧: device={}, dataType={}", deviceId, frame.dataType());
             return;
         }
 
         V2Contexts.BinarySink sink = binarySinks.get(frame.dataType());
         if (sink == null) {
-            droppedBinaryFrames.incrementAndGet();
+            incrementDroppedBinary(deviceId);
             log.debug("没有接收器，二进制帧被丢弃: device={}, dataType={}", deviceId, frame.dataType());
             return;
         }
@@ -168,24 +201,63 @@ public class SduiV2MessageRouter {
                     sink.onData(new V2Contexts.BinaryContext(deviceId, generation, frame.payload())));
             if (!consumed) {
                 // 04§8.1：没有活动生命周期时收到对应 Binary 数据应拒绝或丢弃
-                droppedBinaryFrames.incrementAndGet();
+                incrementDroppedBinary(deviceId);
                 log.debug("无活动生命周期，二进制帧被丢弃: device={}, dataType={}", deviceId, frame.dataType());
             }
         } catch (ProtocolException e) {
-            droppedBinaryFrames.incrementAndGet();
+            incrementDroppedBinary(deviceId);
             log.warn("二进制数据处理失败: device={}, dataType={}, error={}", deviceId, frame.dataType(), e.code());
         } catch (RuntimeException e) {
-            droppedBinaryFrames.incrementAndGet();
+            incrementDroppedBinary(deviceId);
             log.error("二进制数据处理异常: device={}, dataType={}", deviceId, frame.dataType(), e);
         }
     }
 
     public long rejectedEnvelopes() {
-        return rejectedEnvelopes.get();
+        return totalRejectedEnvelopes.get();
+    }
+
+    public long rejectedEnvelopes(String deviceId) {
+        return count(rejectedEnvelopes, deviceId);
     }
 
     public long droppedBinaryFrames() {
-        return droppedBinaryFrames.get();
+        return totalDroppedBinaryFrames.get();
+    }
+
+    public long droppedBinaryFrames(String deviceId) {
+        return count(droppedBinaryFrames, deviceId);
+    }
+
+    @EventListener
+    public void onDeviceDisconnected(DeviceDisconnectedEvent event) {
+        rejectedEnvelopes.remove(event.deviceId());
+        droppedBinaryFrames.remove(event.deviceId());
+    }
+
+    @EventListener
+    public void onConnectionTakenOver(DeviceConnectionTakenOverEvent event) {
+        rejectedEnvelopes.remove(event.deviceId());
+        droppedBinaryFrames.remove(event.deviceId());
+    }
+
+    private static void increment(Map<String, AtomicLong> counters, String deviceId) {
+        counters.computeIfAbsent(deviceId, key -> new AtomicLong()).incrementAndGet();
+    }
+
+    private void incrementRejected(String deviceId) {
+        increment(rejectedEnvelopes, deviceId);
+        totalRejectedEnvelopes.incrementAndGet();
+    }
+
+    private void incrementDroppedBinary(String deviceId) {
+        increment(droppedBinaryFrames, deviceId);
+        totalDroppedBinaryFrames.incrementAndGet();
+    }
+
+    private static long count(Map<String, AtomicLong> counters, String deviceId) {
+        AtomicLong counter = counters.get(deviceId);
+        return counter == null ? 0 : counter.get();
     }
 
     public boolean hasRequestHandler(String name) {

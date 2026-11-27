@@ -41,6 +41,8 @@ import java.util.Optional;
  */
 public final class SceneBudget {
 
+    public static final int DEVICE_SCENE_LIMIT = 8;
+
     private SceneBudget() {
     }
 

@@ -1,8 +1,8 @@
 package com.zwbd.agentnexus.sdui.v2.capability;
 
 import com.zwbd.agentnexus.common.web.GlobalContext;
-import com.zwbd.agentnexus.sdui.model.SduiDevice;
-import com.zwbd.agentnexus.sdui.repo.SduiDeviceRepository;
+import com.zwbd.agentnexus.sdui.capability.contract.CapabilityDeviceDirectory;
+import com.zwbd.agentnexus.sdui.capability.contract.CapabilityDeviceDirectory.DeviceSummary;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -38,22 +38,48 @@ public class CapabilityQueryService {
     /** "未归类"桶的展示名。终端 Schema 若不声明 {@code board}，其设备归入此桶而不是被丢弃。 */
     public static final String UNCLASSIFIED_LABEL = "未归类（Schema 未声明 board）";
 
+    public record BoardDeviceSelection(boolean boardFound, Optional<String> representativeDevice,
+                                       boolean online) {
+        public BoardDeviceSelection {
+            representativeDevice = representativeDevice == null ? Optional.empty() : representativeDevice;
+        }
+    }
+
+    public record SyncStatus(String deviceId, boolean online, String state, String protocolVersion,
+                             String commandSchemaHash, String uiSchemaHash,
+                             boolean commandSchemaCached, boolean uiSchemaCached,
+                             String missingKind, String failure, boolean businessAllowed) {}
+
+    public record CapabilitySummary(String deviceId, boolean online, String syncState,
+                                    String commandSchemaHash, String uiSchemaHash, boolean schemaSynced,
+                                    String board, String protocolVersion, String schemaVersion,
+                                    int actionCount, int triggerCount, CapabilitySchemaV2.Surface surface) {}
+
+    public record BoardSummary(String board, String label, int deviceCount, int onlineCount, int syncedCount,
+                               List<String> exampleDeviceIds, int actionCount, int triggerCount,
+                               String protocolVersion, String schemaVersion) {}
+
+    public record CapabilityOverview(int deviceCount, long onlineCount, long syncedCount,
+                                     int cachedSchemaCount, List<BoardSummary> boards) {
+        public CapabilityOverview {
+            boards = List.copyOf(boards);
+        }
+    }
+
     private final CapabilityRegistryV2 capabilities;
     private final DeviceConnectionRegistry connections;
-    private final SduiDeviceRepository devices;
+    private final CapabilityDeviceDirectory devices;
 
     // ── 设备与在线态 ────────────────────────────────────────────────────────
 
     /** 当前租户可见的设备。 */
-    public List<SduiDevice> visibleDevices() {
-        return devices.findByOwnerUserId(GlobalContext.getUserId());
+    public List<DeviceSummary> visibleDevices() {
+        return devices.findOwnedBy(GlobalContext.getUserId());
     }
 
     /** 当前租户可见的指定设备。 */
-    public Optional<SduiDevice> device(String deviceId) {
-        String owner = GlobalContext.getUserId();
-        return devices.findById(deviceId)
-                .filter(d -> owner != null && owner.equals(d.getOwnerUserId()));
+    public Optional<DeviceSummary> device(String deviceId) {
+        return devices.findOwned(GlobalContext.getUserId(), deviceId);
     }
 
     /** 在线态的唯一判据。 */
@@ -64,6 +90,17 @@ public class CapabilityQueryService {
     /** 设备当前生效的能力 Schema；未完成同步时为空。 */
     public Optional<CapabilitySchemaV2> schemaOf(String deviceId) {
         return capabilities.schemaFor(deviceId);
+    }
+
+    /**
+     * 设备**声明过**的能力 Schema：当前协商态优先，取不到时回落到留存的关联（增量 1）。
+     *
+     * <p>只给**编辑期**用：编译、诊断、动作清单要能在设备离线时照常工作（业务模型 §10
+     * "能力快照要留存，否则设备离线时无法配置、也无法预检"）。
+     * **下发门禁不得用它**——那要用 {@link #schemaOf}，否则会拿一份旧快照放行下发。</p>
+     */
+    public Optional<CapabilitySchemaV2> knownSchemaOf(String deviceId) {
+        return capabilities.knownSchemaFor(deviceId);
     }
 
     /**
@@ -103,68 +140,34 @@ public class CapabilityQueryService {
      * 能力摘要：回答"这台设备现在能做什么、同步到哪一步"。
      * 不返回完整 Schema——那由 {@code /schema} 单独承担，避免详情接口随 Schema 体积膨胀。
      */
-    public Map<String, Object> summary(String deviceId) {
+    public CapabilitySummary summary(String deviceId) {
         CapabilitySchemaV2 schema = schemaOf(deviceId).orElse(null);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("deviceId", deviceId);
-        result.put("online", online(deviceId));
-        result.put("syncState", capabilities.readinessOf(deviceId).name());
-        result.put("commandSchemaHash", capabilities.declaredHashOf(deviceId, SchemaKind.COMMAND).orElse(null));
-        result.put("uiSchemaHash", capabilities.declaredHashOf(deviceId, SchemaKind.UI).orElse(null));
-        result.put("schemaSynced", schema != null);
-        if (schema == null) {
-            result.put("board", null);
-            result.put("protocolVersion", null);
-            result.put("schemaVersion", null);
-            result.put("actionCount", 0);
-            result.put("triggerCount", 0);
-            result.put("surface", null);
-            return result;
-        }
-        result.put("board", schema.board());
-        result.put("protocolVersion", schema.protocolVersion());
-        result.put("schemaVersion", schema.schemaVersion());
-        result.put("actionCount", schema.actions() == null ? 0 : schema.actions().size());
-        result.put("triggerCount", schema.triggers() == null ? 0 : schema.triggers().size());
-        result.put("surface", surfaceOf(schema));
-        return result;
+        return new CapabilitySummary(deviceId, online(deviceId), capabilities.readinessOf(deviceId).name(),
+                capabilities.declaredHashOf(deviceId, SchemaKind.COMMAND).orElse(null),
+                capabilities.declaredHashOf(deviceId, SchemaKind.UI).orElse(null), schema != null,
+                schema == null ? null : schema.board(), schema == null ? null : schema.protocolVersion(),
+                schema == null ? null : schema.schemaVersion(),
+                schema == null || schema.actions() == null ? 0 : schema.actions().size(),
+                schema == null || schema.triggers() == null ? 0 : schema.triggers().size(),
+                schema == null ? null : schema.surface());
     }
 
     /** 动作目录。{@code usableIn} 决定该动作能否出现在本地响应序列、能否被平台请求。 */
-    public List<Map<String, Object>> actions(String deviceId) {
+    public List<CapabilitySchemaV2.ActionSpec> actions(String deviceId) {
         CapabilitySchemaV2 schema = schemaOf(deviceId).orElse(null);
         if (schema == null || schema.actions() == null) {
             return List.of();
         }
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (CapabilitySchemaV2.ActionSpec action : schema.actions()) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("name", action.name());
-            entry.put("usableIn", action.usableIn() == null ? List.of() : action.usableIn());
-            entry.put("usableInBinding", action.usableInBinding());
-            entry.put("usableInRequest", action.usableInRequest());
-            entry.put("params", paramsOf(action));
-            result.add(entry);
-        }
-        return result;
+        return List.copyOf(schema.actions());
     }
 
     /** 可配置触发源目录。"可配置"是能否出现在工作流绑定表里的判据。 */
-    public List<Map<String, Object>> triggers(String deviceId) {
+    public List<CapabilitySchemaV2.TriggerSpec> triggers(String deviceId) {
         CapabilitySchemaV2 schema = schemaOf(deviceId).orElse(null);
         if (schema == null || schema.triggers() == null) {
             return List.of();
         }
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (CapabilitySchemaV2.TriggerSpec trigger : schema.triggers()) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("id", trigger.id());
-            entry.put("source", trigger.source());
-            entry.put("configurable", trigger.configurable());
-            entry.put("maxResponses", trigger.maxResponses());
-            result.add(entry);
-        }
-        return result;
+        return List.copyOf(schema.triggers());
     }
 
     /**
@@ -176,39 +179,27 @@ public class CapabilityQueryService {
      * <p>字段名恒为 {@code state}：{@code DeviceController}（设备列表的
      * {@code capabilitySyncState}）按这个名字取值；改名必须同步更新对应的管理面投影。</p>
      */
-    public Map<String, Object> sync(String deviceId) {
+    public SyncStatus sync(String deviceId) {
         CapabilityRegistryV2.Readiness readiness = capabilities.readinessOf(deviceId);
         String commandHash = capabilities.declaredHashOf(deviceId, SchemaKind.COMMAND).orElse(null);
         String uiHash = capabilities.declaredHashOf(deviceId, SchemaKind.UI).orElse(null);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("deviceId", deviceId);
-        result.put("online", online(deviceId));
-        result.put("state", readiness.name());
-        result.put("protocolVersion", capabilities.protocolVersionOf(deviceId).orElse(null));
-        result.put("commandSchemaHash", commandHash);
-        result.put("uiSchemaHash", uiHash);
-        result.put("commandSchemaCached", commandHash != null
-                && capabilities.isKnown(SchemaKind.COMMAND, commandHash));
-        result.put("uiSchemaCached", uiHash != null && capabilities.isKnown(SchemaKind.UI, uiHash));
-        result.put("missingKind", capabilities.missingKind(deviceId).map(SchemaKind::wireName).orElse(null));
-        result.put("failure", capabilities.failureOf(deviceId).orElse(null));
-        result.put("businessAllowed", readiness.allowsBusiness());
-        return result;
+        return new SyncStatus(deviceId, online(deviceId), readiness.name(),
+                capabilities.protocolVersionOf(deviceId).orElse(null), commandHash, uiHash,
+                commandHash != null && capabilities.isKnown(SchemaKind.COMMAND, commandHash),
+                uiHash != null && capabilities.isKnown(SchemaKind.UI, uiHash),
+                capabilities.missingKind(deviceId).map(SchemaKind::wireName).orElse(null),
+                capabilities.failureOf(deviceId).orElse(null), readiness.allowsBusiness());
     }
 
     /** 全平台能力概览。 */
-    public Map<String, Object> overview() {
-        List<SduiDevice> devices = visibleDevices();
+    public CapabilityOverview overview() {
+        List<DeviceSummary> devices = visibleDevices();
         long synced = devices.stream()
-                .filter(d -> capabilities.readinessOf(d.getDeviceId()) == CapabilityRegistryV2.Readiness.READY)
+                .filter(d -> capabilities.readinessOf(d.deviceId()) == CapabilityRegistryV2.Readiness.READY)
                 .count();
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("deviceCount", devices.size());
-        result.put("onlineCount", devices.stream().filter(d -> online(d.getDeviceId())).count());
-        result.put("syncedCount", synced);
-        result.put("cachedSchemaCount", capabilities.cachedSchemaCount());
-        result.put("boards", boards());
-        return result;
+        return new CapabilityOverview(devices.size(),
+                devices.stream().filter(d -> online(d.deviceId())).count(), synced,
+                capabilities.cachedSchemaCount(), boards());
     }
 
     // ── 板型域视图 ─────────────────────────────────────────────────────────
@@ -221,11 +212,11 @@ public class CapabilityQueryService {
      * 换成说明文字。曾经它只记设备总数、把在线数与已同步数硬写成 0 —— 于是"设备在线但板型未归类"
      * 在管理面上显示为全离线，比丢失更糟：它给出的是错误结论。</p>
      */
-    public List<Map<String, Object>> boards() {
+    public List<BoardSummary> boards() {
         Map<String, BoardAggregate> aggregates = new LinkedHashMap<>();
         BoardAggregate unclassified = null;
-        for (SduiDevice device : visibleDevices()) {
-            String deviceId = device.getDeviceId();
+        for (DeviceSummary device : visibleDevices()) {
+            String deviceId = device.deviceId();
             String board = boardOf(deviceId).orElse(null);
             CapabilitySchemaV2 schema = schemaOf(deviceId).orElse(null);
             boolean online = online(deviceId);
@@ -245,21 +236,21 @@ public class CapabilityQueryService {
             aggregate.observe(schema);
         }
 
-        List<Map<String, Object>> result = new ArrayList<>();
+        List<BoardSummary> result = new ArrayList<>();
         for (BoardAggregate aggregate : aggregates.values()) {
-            result.add(aggregate.toMap());
+            result.add(aggregate.toSummary());
         }
-        result.sort(Comparator.comparing(m -> String.valueOf(m.get("board"))));
+        result.sort(Comparator.comparing(BoardSummary::board));
         if (unclassified != null) {
-            result.add(unclassified.toMap());
+            result.add(unclassified.toSummary());
         }
         return result;
     }
 
     /** 板型详情；板型不存在时为空。不匹配"未归类"桶——那是"没有板型"而不是"一个叫未归类的板型"。 */
-    public Optional<Map<String, Object>> board(String board) {
+    public Optional<BoardSummary> board(String board) {
         return boards().stream()
-                .filter(item -> board != null && board.equals(item.get("board")))
+                .filter(item -> board != null && board.equals(item.board()))
                 .findFirst();
     }
 
@@ -272,8 +263,8 @@ public class CapabilityQueryService {
      */
     public Optional<String> representativeDevice(String board) {
         List<String> candidates = new ArrayList<>();
-        for (SduiDevice device : visibleDevices()) {
-            String deviceId = device.getDeviceId();
+        for (DeviceSummary device : visibleDevices()) {
+            String deviceId = device.deviceId();
             if (board == null || board.equals(boardOf(deviceId).orElse(null))) {
                 candidates.add(deviceId);
             }
@@ -282,77 +273,19 @@ public class CapabilityQueryService {
                 .or(() -> candidates.stream().findFirst());
     }
 
+    /** Resolves board existence and its representative device once for board-level catalog queries. */
+    public BoardDeviceSelection boardDeviceSelection(String board) {
+        if (board(board).isEmpty()) {
+            return new BoardDeviceSelection(false, Optional.empty(), false);
+        }
+        Optional<String> representative = representativeDevice(board);
+        if (representative.isEmpty()) {
+            return new BoardDeviceSelection(true, Optional.empty(), false);
+        }
+        return new BoardDeviceSelection(true, representative, online(representative.get()));
+    }
+
     // ── 内部 ───────────────────────────────────────────────────────────────
-
-    private Map<String, Object> surfaceOf(CapabilitySchemaV2 schema) {
-        CapabilitySchemaV2.Surface surface = schema.surface();
-        if (surface == null) {
-            return null;
-        }
-        Map<String, Object> map = new LinkedHashMap<>();
-        if (surface.screen() != null) {
-            map.put("screen", Map.of(
-                    "width", surface.screen().width(),
-                    "height", surface.screen().height(),
-                    "touch", surface.screen().touch()));
-        }
-        if (surface.ui() != null) {
-            Map<String, Object> ui = new LinkedHashMap<>();
-            ui.put("sectionTypes", nullSafe(surface.ui().sectionTypes()));
-            ui.put("viewModes", nullSafe(surface.ui().viewModes()));
-            // 菜单类模板自己消费的按键：平台据此拒绝"把规则绑到被菜单拿走的按键上"，
-            // 这条事实由终端声明，因此必须在能力视图里能被看到（否则只能靠平台侧硬编码名单）
-            ui.put("menuNativeInput", surface.ui().menuNativeInput() == null
-                    ? Map.of() : surface.ui().menuNativeInput());
-            map.put("ui", ui);
-        }
-        if (surface.image() != null) {
-            map.put("image", Map.of(
-                    "maxBytes", nullSafe(surface.image().maxBytes()),
-                    "maxPaletteColors", nullSafe(surface.image().maxPaletteColors())));
-        }
-        if (surface.canvas() != null) {
-            map.put("canvas", Map.of(
-                    "resolutions", nullSafe(surface.canvas().resolutions()),
-                    "colorBits", nullSafe(surface.canvas().colorBits()),
-                    "maxFps", nullSafe(surface.canvas().maxFps())));
-        }
-        if (surface.audio() != null) {
-            map.put("audio", Map.of(
-                    "formats", nullSafe(surface.audio().formats()),
-                    "sampleRate", nullSafe(surface.audio().sampleRate()),
-                    "maxBufferBytes", nullSafe(surface.audio().maxBufferBytes())));
-        }
-        return map;
-    }
-
-    private List<Map<String, Object>> paramsOf(CapabilitySchemaV2.ActionSpec action) {
-        if (action.params() == null) {
-            return List.of();
-        }
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (CapabilitySchemaV2.ParamSpec param : action.params()) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("name", param.name());
-            entry.put("type", param.type());
-            entry.put("required", param.required());
-            if (param.min() != null) {
-                entry.put("min", param.min());
-            }
-            if (param.max() != null) {
-                entry.put("max", param.max());
-            }
-            if (param.values() != null && !param.values().isEmpty()) {
-                entry.put("values", param.values());
-            }
-            result.add(entry);
-        }
-        return result;
-    }
-
-    private static <T> Object nullSafe(T value) {
-        return value == null ? List.of() : value;
-    }
 
     /** 一个板型的设备聚合。 */
     private static final class BoardAggregate {
@@ -378,7 +311,7 @@ public class CapabilityQueryService {
             }
         }
 
-        private void add(SduiDevice device, boolean online, boolean synced) {
+        private void add(DeviceSummary device, boolean online, boolean synced) {
             deviceCount++;
             if (online) {
                 onlineCount++;
@@ -387,24 +320,17 @@ public class CapabilityQueryService {
                 syncedCount++;
             }
             if (exampleDeviceIds.size() < 5) {
-                exampleDeviceIds.add(device.getDeviceId());
+                exampleDeviceIds.add(device.deviceId());
             }
         }
 
-        private Map<String, Object> toMap() {
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("board", board);
-            map.put("label", label);
-            map.put("deviceCount", deviceCount);
-            map.put("onlineCount", onlineCount);
-            // 该板型下已完成 device.ready 的设备数，可能小于 deviceCount
-            map.put("syncedCount", syncedCount);
-            map.put("exampleDeviceIds", new ArrayList<>(exampleDeviceIds));
-            map.put("actionCount", reference == null || reference.actions() == null ? 0 : reference.actions().size());
-            map.put("triggerCount", reference == null || reference.triggers() == null ? 0 : reference.triggers().size());
-            map.put("protocolVersion", reference == null ? null : reference.protocolVersion());
-            map.put("schemaVersion", reference == null ? null : reference.schemaVersion());
-            return map;
+        private BoardSummary toSummary() {
+            return new BoardSummary(board, label, deviceCount, onlineCount, syncedCount,
+                    List.copyOf(exampleDeviceIds),
+                    reference == null || reference.actions() == null ? 0 : reference.actions().size(),
+                    reference == null || reference.triggers() == null ? 0 : reference.triggers().size(),
+                    reference == null ? null : reference.protocolVersion(),
+                    reference == null ? null : reference.schemaVersion());
         }
     }
 }

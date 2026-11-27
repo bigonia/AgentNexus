@@ -1,0 +1,40 @@
+{
+  "name": "天气概览",
+  "roles": [
+    "local"
+  ],
+  "home": "weather",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      }
+    },
+    "required": [
+      "summary"
+    ],
+    "additionalProperties": false
+  },
+  "views": {
+    "weather": {
+      "sectionType": "text_section",
+      "fields": {
+        "title": "天气",
+        "text": {
+          "ref": "input.summary"
+        }
+      }
+    }
+  },
+  "handlers": {
+    "open": [
+      {
+        "action": "display.view",
+        "view": "weather"
+      }
+    ]
+  }
+}

@@ -28,12 +28,16 @@ public enum DeviceRole {
     /**
      * 解析槽位名。
      *
-     * @return 空值 / 空白 / 未知一律按 {@link #LOCAL}——"单设备时省略 owner，默认本机"（§7）
+     * @return 空值 / 空白按 {@link #LOCAL}——"单设备时省略 owner，默认本机"（§7）
      */
     public static DeviceRole fromId(String id) {
         if (id == null || id.isBlank()) {
             return LOCAL;
         }
-        return TARGET.id.equalsIgnoreCase(id.trim()) ? TARGET : LOCAL;
+        return switch (id.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "local" -> LOCAL;
+            case "target" -> TARGET;
+            default -> throw new IllegalArgumentException("不支持的设备槽位: " + id);
+        };
     }
 }

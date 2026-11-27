@@ -38,8 +38,8 @@ public final class SimulatedLcd085Device {
      * 只声明一侧就必须在另一侧不可达。</p>
      */
     public static final CapabilitySchemaV2 SCHEMA = new CapabilitySchemaV2(
-            "2",
-            "1",
+            "lcd085.v3",
+            "3",
             "LCD_085",
             List.of(
                     new CapabilitySchemaV2.TriggerSpec("button.pwr.down", "physical", true, 4),
@@ -54,20 +54,16 @@ public final class SimulatedLcd085Device {
             ),
             List.of(
                     // ── 本地绑定额（指南 §5.1 responses）──
-                    new CapabilitySchemaV2.ActionSpec("audio.record.start", List.of(), List.of("binding")),
-                    new CapabilitySchemaV2.ActionSpec("audio.record.stop", List.of(), List.of("binding")),
-                    new CapabilitySchemaV2.ActionSpec("audio.record.toggle", List.of(), List.of("binding")),
+                    new CapabilitySchemaV2.ActionSpec("audio.capture.start", List.of(), List.of("request", "binding")),
+                    new CapabilitySchemaV2.ActionSpec("audio.capture.stop", List.of(), List.of("request", "binding")),
+                    new CapabilitySchemaV2.ActionSpec("audio.capture.toggle", List.of(), List.of("request", "binding")),
                     new CapabilitySchemaV2.ActionSpec("feedback.rgb.set", List.of(
                             new CapabilitySchemaV2.ParamSpec("r", "int", true, 0, 255, null),
                             new CapabilitySchemaV2.ParamSpec("g", "int", true, 0, 255, null),
                             new CapabilitySchemaV2.ParamSpec("b", "int", true, 0, 255, null),
                             new CapabilitySchemaV2.ParamSpec("brightness", "int", false, 0, 100, null)
-                    ), List.of("binding")),
-                    new CapabilitySchemaV2.ActionSpec("feedback.rgb.off", List.of(), List.of("binding")),
-                    new CapabilitySchemaV2.ActionSpec("platform.interaction.report", List.of(
-                            new CapabilitySchemaV2.ParamSpec("token", "string", true, null, null, null)
-                    ), List.of("binding")),
-
+                    ), List.of("request", "binding")),
+                    new CapabilitySchemaV2.ActionSpec("feedback.rgb.off", List.of(), List.of("request", "binding")),
                     // ── 平台请求侧（指南 §8 + §5.1 + §6 + §7 + §3）──
                     // 只列终端真的声明过的请求名。旧协议的两个名字（capability.get、
                     // display.section）**不在**这里：终端从未声明它们，放进桩里会让
@@ -79,8 +75,8 @@ public final class SimulatedLcd085Device {
                     new CapabilitySchemaV2.ActionSpec("display.image.end", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("display.canvas.open", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("display.canvas.close", List.of(), List.of("request")),
-                    new CapabilitySchemaV2.ActionSpec("audio.start", List.of(), List.of("request")),
-                    new CapabilitySchemaV2.ActionSpec("audio.stop", List.of(), List.of("request")),
+                    new CapabilitySchemaV2.ActionSpec("audio.playback.start", List.of(), List.of("request")),
+                    new CapabilitySchemaV2.ActionSpec("audio.playback.stop", List.of(), List.of("request")),
                     new CapabilitySchemaV2.ActionSpec("system.volume.set", List.of(
                             new CapabilitySchemaV2.ParamSpec("value", "int", true, 0, 100, null)
                     ), List.of("request")),
@@ -108,8 +104,10 @@ public final class SimulatedLcd085Device {
                     new CapabilitySchemaV2.ScreenSpec(128, 128, false),
                     new CapabilitySchemaV2.UiSpec(
                             List.of("status_section", "metrics_section", "text_section", "menu_section", "chart_section"),
-                            List.of("template", "image", "canvas")),
-                    new CapabilitySchemaV2.ImageSpec(8192, 16),
+                            List.of("template", "image", "canvas"),
+                            Map.of("button.plus.short_press", "focus_next",
+                                    "button.pwr.short_press", "activate_selected")),
+                    new CapabilitySchemaV2.ImageSpec(8192),
                     new CapabilitySchemaV2.CanvasSpec(List.of("16x16", "32x32", "64x64", "128x128"),
                             List.of(1, 2, 4), 10),
                     new CapabilitySchemaV2.AudioSpec(List.of("pcm_s16le"), 22050, 65536)
@@ -123,28 +121,48 @@ public final class SimulatedLcd085Device {
      * 协商测试会用一个终端永远不会发的东西当输入，测出来的绿没有意义。</p>
      */
     public static final String COMMAND_SCHEMA_JSON = """
-            {"protocol_version":"lcd085.v2","schema_version":2,
-             "triggers":["button.pwr.down","button.pwr.up","button.pwr.short_press","button.pwr.long_press",
-                         "button.plus.down","button.plus.up","button.plus.short_press","button.plus.long_press",
-                         "platform.trigger.*"],
-             "responses":["audio.record.start","audio.record.stop","audio.record.toggle",
-                          "feedback.rgb.set","feedback.rgb.off","platform.interaction.report"],
-             "requests":["business.reset","business.scenes.replace","business.trigger",
-                         "system.volume.set","system.brightness.set","display.section.set",
-                         "display.image.begin","display.image.end","display.canvas.open","display.canvas.close",
-                         "system.provisioning.start","system.reboot","audio.start","audio.stop",
-                         "device.schema.get","device.schemas.ready"],
-             "sections":["status_section","metrics_section","text_section","menu_section","chart_section"],
-             "indexed_surface":{"sizes":[16,32,64,128],"palette_sizes":[2,4,16],
-                                "bits_per_index":[1,2,4],"max_frame_bytes":8192}}
+            {"protocol_version":"lcd085.v3","schema_version":3,
+             "commands":[
+               {"name":"business.scenes.replace","invocable_from":["request"]},
+               {"name":"business.reset","invocable_from":["request"]},
+               {"name":"business.trigger","invocable_from":["request"]},
+               {"name":"display.section.set","invocable_from":["request"]},
+               {"name":"display.image.begin","invocable_from":["request"]},
+               {"name":"display.image.end","invocable_from":["request"]},
+               {"name":"display.canvas.open","invocable_from":["request"]},
+               {"name":"display.canvas.close","invocable_from":["request"]},
+               {"name":"system.volume.set","invocable_from":["request"]},
+               {"name":"system.brightness.set","invocable_from":["request"]},
+               {"name":"system.provisioning.start","invocable_from":["request"]},
+               {"name":"system.reboot","invocable_from":["request"]},
+               {"name":"audio.playback.start","invocable_from":["request"]},
+               {"name":"audio.playback.stop","invocable_from":["request"]},
+               {"name":"device.schema.get","invocable_from":["request"]},
+               {"name":"device.schemas.ready","invocable_from":["request"]},
+               {"name":"audio.capture.start","invocable_from":["request","binding"]},
+               {"name":"audio.capture.stop","invocable_from":["request","binding"]},
+               {"name":"audio.capture.toggle","invocable_from":["request","binding"]},
+               {"name":"feedback.rgb.set","invocable_from":["request","binding"]},
+               {"name":"feedback.rgb.off","invocable_from":["request","binding"]}],
+             "triggers":["button.{pwr|plus}.{down|up|short_press|long_press}","platform.trigger.*"],
+             "binding":{"steps":"step[1..4]"},
+             "events":["device.hello","device.schema.begin","device.schema.end","device.ready",
+                       "business.interaction","audio.capture.started","audio.capture.stopped"]}
             """;
 
     /** 终端 UI Schema 的原始 JSON 形态（接入指南 §3.1）。 */
     public static final String UI_SCHEMA_JSON = """
-            {"templates":["status_section","metrics_section","text_section","menu_section","chart_section"],
-             "primary_view":{"modes":["template","image","canvas"]},
-             "indexed_surface":{"sizes":[16,32,64,128],"palette_sizes":[2,4,16],
-                                "bits_per_index":[1,2,4],"max_frame_bytes":8192}}
+            {"ui_schema_version":1,
+             "primary_view":{"single":true,"modes":["template","image","canvas"]},
+             "templates":[{"type":"text_section","fields":["title?:string(0..64)","text:string(1..240)"]},
+                           {"type":"status_section","fields":["title?:string(0..64)","value:string(1..64)","description?:string(0..128)"]},
+                           {"type":"metrics_section","items":"2..4","fields":["label:string(1..32)","value:string(1..32)","unit?:string(0..16)"]},
+                           {"type":"chart_section","points":"int16[2..32]"},
+                           {"type":"menu_section","items":"1..5","fields":["label:string(1..48)","token:string(1..95)"],
+                            "native_input":{"button.plus.short_press":"focus_next","button.pwr.short_press":"activate_selected"}}],
+             "indexed_surface":{"sizes":[16,32,64,128],"square":true,"bits_per_index":[1,2,4],
+                                "palette_entries":[2,4,16],"max_frame_bytes":8192,"image_binary":"0x21",
+                                "canvas_binary":"0x22","full_frame_only":true,"scaled_to":"128x128"}}
             """;
 
     private final String deviceId;
@@ -188,7 +206,7 @@ public final class SimulatedLcd085Device {
      */
     public String hello() {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("protocol_version", "lcd085.v2");
+        body.put("protocol_version", "lcd085.v3");
         body.put("command_schema_hash", COMMAND_SCHEMA_HASH);
         body.put("ui_schema_hash", UI_SCHEMA_HASH);
         return codec.toJson(codec.encodeEvent(V2Names.DEVICE_HELLO, body));

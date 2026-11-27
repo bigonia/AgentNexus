@@ -1,0 +1,21 @@
+{
+  "time": "2026-11-06T14:16:06.051667+08:00",
+  "deviceId": "1051DB398BD0",
+  "deploymentId": "ffec9784-864a-4d90-a3de-de9074e6b374",
+  "command": "display.lua.select",
+  "body": {
+    "sha256": "2e71338dee1115d331db100e5550f12251c17efd86128b0cc9333b9b57180b2f"
+  },
+  "receipt": {
+    "error": "resource_limit",
+    "state": null,
+    "storage": null,
+    "accepted": false,
+    "confirmed": false,
+    "requestId": "req-e93afac679534eb2",
+    "configuredResourceLoaded": false
+  },
+  "deploymentState": "failed",
+  "deploymentError": "Lua 配置被终端拒绝：resource_limit",
+  "subsequentAction": "Stopped; no reboot sent"
+}

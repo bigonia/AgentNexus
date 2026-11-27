@@ -28,25 +28,22 @@ class AudioLifecycleEventSinkTest {
         AudioLifecycleEventSink sink = new AudioLifecycleEventSink(
                 new AudioStreamService(new V2ProtocolProperties(), List.of(lifecycle)), consumer);
 
-        sink.onEvent(event(V2Names.AUDIO_START, "{\"direction\":\"upload\"}"));
-        sink.onEvent(event(V2Names.AUDIO_STOP, "{}"));
+        sink.onEvent(event(V2Names.AUDIO_CAPTURE_STARTED, "{\"direction\":\"upload\"}"));
+        sink.onEvent(event(V2Names.AUDIO_CAPTURE_STOPPED, "{}"));
 
         verify(consumer).onStreamStarted("dev-1");
         verify(lifecycle).onStreamEnded(eq("dev-1"), any());
     }
 
     @Test
-    void downlinkStopDoesNotCompleteAnUplinkRecording() throws Exception {
+    void playbackCommandsAreNotCaptureEvents() throws Exception {
         AudioUplinkConsumer consumer = mock(AudioUplinkConsumer.class);
         AudioStreamLifecycleListener lifecycle = mock(AudioStreamLifecycleListener.class);
         AudioLifecycleEventSink sink = new AudioLifecycleEventSink(
                 new AudioStreamService(new V2ProtocolProperties(), List.of(lifecycle)), consumer);
 
-        sink.onEvent(event(V2Names.AUDIO_START, "{\"direction\":\"downlink\"}"));
-        sink.onEvent(event(V2Names.AUDIO_STOP, "{}"));
-
+        org.junit.jupiter.api.Assertions.assertFalse(sink.names().contains(V2Names.AUDIO_STOP));
         verify(consumer, never()).onStreamStarted("dev-1");
-        verify(lifecycle).onStreamEnded(eq("dev-1"), any());
     }
 
     private V2Contexts.EventContext event(String name, String body) throws Exception {

@@ -1,7 +1,6 @@
 package com.zwbd.agentnexus.sdui.v2.display;
 
-import com.zwbd.agentnexus.sdui.section.SectionPatch;
-import com.zwbd.agentnexus.sdui.section.SectionScene;
+import com.zwbd.agentnexus.sdui.resource.device.ResourceImageDisplayService;
 import com.zwbd.agentnexus.sdui.v2.V2ProtocolProperties;
 import com.zwbd.agentnexus.sdui.v2.transport.PlatformRequestService;
 import lombok.extern.slf4j.Slf4j;
@@ -16,28 +15,25 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * 主视图发布入口：把平台侧的 UI 产物收敛成单个 Section 并通过 {@code display.section.set} 下发。
+ * 主视图发布入口：通过 {@code display.section.set} 下发一个完整 v2 Section。
  *
  * <p>业务 UI 只有这一条出口。旧实现里每个下发点自己调用
- * 各调用点自行编码场景/补丁，导致"一次下发什么"这件事散在多个调用点；
- * 现在收敛规则归 {@link SectionViewResolver}，下发归 {@link DisplayCommandService}，本类只负责把两者
- * 接起来并处理补丁缺失基底时的回退。</p>
+ * 各调用点自行管理快照，导致"平台最后下发了什么"出现多份答案；现在快照由
+ * {@link SectionViewResolver} 管理，下发归 {@link DisplayCommandService}，本类只把两者接起来。</p>
  *
  * <h2>{@code scene_id} 为什么必须从这里走</h2>
- * <p>终端的规则组不能单独激活，只能随一次视图下发原子生效（指南 §5.2）；而
- * {@code business.scenes.replace} 每次都会取消当前激活组（§5.1）。于是平台侧有两条硬要求：</p>
+ * <p>终端的规则组不能单独激活，只能随一次视图下发原子生效。视图和规则组归属因此由同一组件维护：</p>
  * <ol>
- *   <li>凡"界面没换"的下发（Patch 合成、变量更新）都要带上原来那个 {@code scene_id}，
- *       否则界面还在、按键却不再响应；</li>
- *   <li>规则被整体替换之后必须重推一次视图，见 {@link #reactivateScene}。</li>
+ *   <li>凡视图切换都显式携带目标业务的 {@code scene_id}；</li>
+ *   <li>临时业务结束后可重推主业务视图，见 {@link #reactivateScene}。</li>
  * </ol>
  * <p>两者都依赖"这块界面上正在生效哪个规则组"这一份状态，因此把它与 Section 快照存在同一处
  * （{@link SectionViewResolver}），而不是让每个调用方各自记。</p>
  *
  * <h2>同步与异步两个入口</h2>
- * <p>{@code publish*} 系列是同步的：调用方（主视图设置、模板预览、UI 变量更新）本就是同步语义，
- * 返回"是否发布成功"比返回 future 更贴合它们的用法。{@link #reactivateScene} 是异步的——它由
- * {@code business.scenes.replace} 的完成回调驱动，那个线程正是设备的 WebSocket 消息线程，
+ * <p>{@code publish*} 系列是同步的：调用方（主视图设置、UI 更新）本就是同步语义，
+ * 返回"是否发布成功"比返回 future 更贴合它们的用法。{@link #reactivateScene} 是异步的——它可能由
+ * 设备消息处理流程调用，那个线程正是设备的 WebSocket 消息线程，
  * 在那里等待本设备的下一次回包会把消息处理卡住（重了就成死等）。</p>
  */
 @Slf4j
@@ -45,66 +41,26 @@ import java.util.concurrent.TimeoutException;
 public class PrimaryViewPublisher {
 
     private final DisplayCommandService display;
+    private final DisplaySessionService sessions;
     private final SectionViewResolver resolver;
     private final V2ProtocolProperties properties;
+    private final ResourceImageDisplayService resourceImages;
 
     public PrimaryViewPublisher(DisplayCommandService display,
+                                DisplaySessionService sessions,
                                 SectionViewResolver resolver,
-                                V2ProtocolProperties properties) {
+                                V2ProtocolProperties properties,
+                                ResourceImageDisplayService resourceImages) {
         this.display = display;
+        this.sessions = sessions;
         this.resolver = resolver;
         this.properties = properties;
-    }
-
-    /**
-     * 把 Scene 的首页 Section 作为主视图下发。
-     *
-     * @return 是否发布成功
-     */
-    public boolean publish(String deviceId, SectionScene scene) {
-        return publish(deviceId, scene, null);
-    }
-
-    /**
-     * 把 Scene 的首页 Section 作为主视图下发，并原子激活规则组。
-     *
-     * @param sceneId 规则组 id；为空表示只换界面、不激活规则组
-     */
-    public boolean publish(String deviceId, SectionScene scene, String sceneId) {
-        return resolver.primaryOf(scene)
-                .map(section -> publishSection(deviceId, section, sceneId))
-                .orElseGet(() -> {
-                    log.warn("Scene 没有可发布的 Section: device={}", deviceId);
-                    return false;
-                });
-    }
-
-    /**
-     * 把 Patch 合成为完整 Section 后下发。
-     *
-     * <p>v2 没有 Section 级增量更新。平台侧缺少当前主视图快照时，补丁无从合成，此时回退为下发
-     * {@code fallbackScene} 的首页 Section——比静默失败或报错更接近调用方想要的结果（把界面切过去）。</p>
-     *
-     * <p>合成结果仍带**原来的** {@code scene_id}：只是字段变了，界面与规则组都没换。</p>
-     *
-     * @param fallbackScene 合成失败时的完整主视图来源；为 {@code null} 时直接失败
-     */
-    public boolean publishPatch(String deviceId, SectionPatch patch, SectionScene fallbackScene) {
-        return resolver.applyPatch(deviceId, patch)
-                .map(section -> publishSection(deviceId, section, resolver.currentSceneId(deviceId).orElse(null)))
-                .orElseGet(() -> {
-                    if (fallbackScene == null) {
-                        log.warn("无可用的主视图基底，Patch 无法下发: device={}", deviceId);
-                        return false;
-                    }
-                    log.info("平台侧无主视图快照，Patch 回退为完整 Section 下发: device={}", deviceId);
-                    return publish(deviceId, fallbackScene);
-                });
+        this.resourceImages = resourceImages;
     }
 
     /** 直接发布一个已收敛的 Section；规则组归属不变。 */
     public boolean publishSection(String deviceId, Map<String, Object> section) {
-        return publishSection(deviceId, section, resolver.currentSceneId(deviceId).orElse(null));
+        return publishSection(deviceId, section, currentSceneId(deviceId).orElse(null));
     }
 
     /**
@@ -134,19 +90,26 @@ public class PrimaryViewPublisher {
     /**
      * 用当前的界面重新激活一个规则组，不阻塞调用方。
      *
-     * <p>这是 {@code business.scenes.replace} 的必要收尾：替换会把终端的激活组清掉（指南 §5.1），
-     * 而规则组只能随视图下发才能生效，所以平台必须把"现在屏幕上是什么"再推一遍，只换
-     * {@code scene_id}。屏幕外观不变、规则换掉——这正是"沿用当前界面"的语义
-     * （见 BUSINESS_MODEL §8）。</p>
+     * <p>用于临时业务结束后恢复主业务交互，或业务切换时将目标规则组与视图一起激活。</p>
      *
      * <p>没有主视图快照时<b>不猜也不造</b>：没有界面就没有规则组能挂靠的对象，如实失败并记日志。
      * 这里刻意不下发一份自造的占位界面——界面内容属于界面资源域，伪造一份会掩盖"这台设备根本没配
      * 界面"这个真实问题。</p>
      *
-     * <p>返回 future 而不是 {@code boolean}：调用方是 {@code scenes.replace} 的完成回调，跑在设备的
+     * <p>返回 future 而不是 {@code boolean}：调用方可能跑在设备的
      * WebSocket 消息线程上，在那里等本设备的下一次回包会把该连接的消息处理卡住。结果只用于记日志。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> reactivateScene(String deviceId, String sceneId) {
+        var localImage = sessions.resourceImageSnapshot(deviceId);
+        if (localImage.isPresent()) return resourceImages.show(deviceId, localImage.get(), sceneId);
+        Optional<DisplaySessionService.ImageSnapshot> image = sessions.imageSnapshot(deviceId);
+        if (image.isPresent()) {
+            return replayImage(deviceId, sceneId, image.get());
+        }
+        Optional<DisplaySessionService.CanvasSnapshot> canvas = sessions.canvasSnapshot(deviceId);
+        if (canvas.isPresent()) {
+            return replayCanvas(deviceId, sceneId, canvas.get());
+        }
         Optional<Map<String, Object>> current = resolver.current(deviceId);
         if (current.isEmpty()) {
             log.warn("无当前主视图快照，规则组无法激活（规则组必须随视图下发）: device={}, sceneId={}",
@@ -169,9 +132,44 @@ public class PrimaryViewPublisher {
                 });
     }
 
+    /** In-memory snapshot for restoring an Agent page after a temporary business/debug page. */
+    public record SavedView(Map<String, Object> section, DisplaySessionService.ImageSnapshot image,
+                            DisplaySessionService.CanvasSnapshot canvas, DisplaySessionService.ResourceImageSnapshot resourceImage) { }
+
+    public SavedView capture(String deviceId) {
+        return new SavedView(resolver.current(deviceId).orElse(null), sessions.imageSnapshot(deviceId).orElse(null),
+                sessions.canvasSnapshot(deviceId).orElse(null), sessions.resourceImageSnapshot(deviceId).orElse(null));
+    }
+
+    public CompletableFuture<PlatformRequestService.Outcome> restore(String deviceId, String ruleId, SavedView view) {
+        if (view.resourceImage() != null) return resourceImages.show(deviceId, view.resourceImage(), ruleId);
+        if (view.image() != null) return replayImage(deviceId, ruleId, view.image());
+        if (view.canvas() != null) return replayCanvas(deviceId, ruleId, view.canvas());
+        if (view.section() != null) return sendAndRemember(deviceId, view.section(), ruleId);
+        return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("no_primary_view"));
+    }
+
+    private CompletableFuture<PlatformRequestService.Outcome> replayImage(String deviceId, String sceneId,
+                                                                           DisplaySessionService.ImageSnapshot image) {
+        return display.showImage(deviceId, image.frame(), sceneId, true);
+    }
+
+    private CompletableFuture<PlatformRequestService.Outcome> replayCanvas(String deviceId, String sceneId,
+                                                                            DisplaySessionService.CanvasSnapshot canvas) {
+        DisplaySessionService.CanvasSpec spec = canvas.spec();
+        return display.openCanvas(deviceId, spec.width(), spec.height(), spec.paletteSize(), spec.maxFps(),
+                        canvas.paletteRgb565(), sceneId)
+                .thenApply(open -> {
+                    if (open.ok() && !display.sendCanvasFrame(deviceId, canvas.frame())) {
+                        return PlatformRequestService.Outcome.failure("not_connected");
+                    }
+                    return open;
+                });
+    }
+
     /** 当前主视图上生效的规则组 id；无视图或未绑定规则组时为空。 */
     public Optional<String> currentSceneId(String deviceId) {
-        return resolver.currentSceneId(deviceId);
+        return sessions.currentSceneId(deviceId).or(() -> resolver.currentSceneId(deviceId));
     }
 
     /**
@@ -191,7 +189,7 @@ public class PrimaryViewPublisher {
      * "这台设备根本没配界面"这个真实问题。</p>
      */
     public CompletableFuture<PlatformRequestService.Outcome> republish(String deviceId) {
-        return reactivateScene(deviceId, resolver.currentSceneId(deviceId).orElse(null));
+        return reactivateScene(deviceId, currentSceneId(deviceId).orElse(null));
     }
 
     /**
@@ -209,11 +207,11 @@ public class PrimaryViewPublisher {
     /**
      * 下发并记住快照。
      *
-     * <p>快照只在<b>下发成功</b>后写入：失败时终端上没有新界面，记下来会让后续 Patch 在一个不存在的
-     * 基底上合成。</p>
+     * <p>快照只在<b>下发成功</b>后写入：失败时终端上没有新界面，持久化一个未生效的视图会让后续重推
+     * 与设备实际状态脱节。</p>
      *
-     * <p>{@code section} 不是 Map 时照常下发但不记快照——快照是要被 Patch 合成的，非 Map 的形态
-     * 合成不了，记下来只会让后续 Patch 在错误的基底上操作。</p>
+     * <p>{@code section} 不是 Map 时照常下发但不记快照——快照只保存可重推的完整 Section，非 Map
+     * 形态无法按 Section 结构规范化。</p>
      */
     private CompletableFuture<PlatformRequestService.Outcome> sendAndRemember(String deviceId, Object section,
                                                                               String sceneId) {
@@ -226,7 +224,7 @@ public class PrimaryViewPublisher {
                 raw.forEach((key, value) -> plain.put(String.valueOf(key), value));
                 resolver.remember(deviceId, plain, sceneId);
             } else {
-                log.debug("非 Map 形态的主视图不进入快照，后续 Patch 将无基底: device={}", deviceId);
+                log.debug("非 Map 形态的主视图不进入 Section 快照: device={}", deviceId);
             }
             return outcome;
         });

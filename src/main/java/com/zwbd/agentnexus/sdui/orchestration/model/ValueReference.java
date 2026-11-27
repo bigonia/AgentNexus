@@ -14,8 +14,7 @@ package com.zwbd.agentnexus.sdui.orchestration.model;
  *       环节内可写 {@code @peer.say.value}。</li>
  * </ul>
  *
- * <p>可被引用**不等于**是资源：转换步骤的产出（如 {@code @say.audio}）只在本次交互内可见，
- * 不进资源抽屉（业务模型 §5.5）。</p>
+ * <p>产物只属于本次环节执行，生成后可供后续步骤跨设备使用；不读取其他执行的历史结果。</p>
  *
  * @param name 引用名，**不含前导 {@code @}**，形如 {@code capture.audio} / {@code peer.say.value}
  */

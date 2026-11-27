@@ -41,10 +41,13 @@ import time
 import urllib.error
 import urllib.request
 
+from sdui_acceptance_common import ensure_device_claimed
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SIMULATOR = os.path.join(REPO_ROOT, "docs", "sdui", "terminal", "lcd085_platform_simulator.py")
 
-DEFAULT_TENANT = "default"
+DEFAULT_TENANT = "sdui-acceptance"
 BUSINESS_ID = "biz_m6_acceptance"
 
 
@@ -80,7 +83,7 @@ def http(base: str, method: str, path: str, body: dict | None = None,
     if tenant:
         request.add_header("X-Space-Id", tenant)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
             return response.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as error:
@@ -136,7 +139,7 @@ def definition(business_id: str) -> dict:
         "devices": {"local": {}},
         "uis": [
             {"key": "local_main", "owner": "local", "template": "text_section",
-             "fields": {"title": "M6", "body": "待机"}},
+             "fields": {"title": "M6", "text": "待机"}},
         ],
         "flows": [
             {"key": "initial", "steps": [
@@ -170,13 +173,13 @@ def continue_flow(base: str, deployment_id: str, device: str, flow_key: str,
 def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float) -> None:
     print(f"== M6 对拍 device={device} tenant={DEFAULT_TENANT} base={base} ==", flush=True)
 
-    status, _ = http(base, "GET", "/api/v1/sdui/events/catalog")
+    status, _ = http(base, "GET", "/api/v1/sdui/catalog")
     if not check.add("平台就绪", status == 200, f"HTTP {status}"):
         return
 
     # ── 1. 建定义并保存 ────────────────────────────────────────────────────
     status, body = http(base, "PUT",
-                        f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}",
+                        f"/api/v1/sdui/businesses/{BUSINESS_ID}",
                         definition(BUSINESS_ID))
     if not check.add("1. 定义保存成功", status == 200 and body.get("code") == 20000,
                      f"HTTP {status} body={body}"):
@@ -189,10 +192,15 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
         if not check.add("2. 模拟终端完成协商并 device.ready", ready is True,
                          f"online={_online(base, device)}"):
             return
+        claimed, claim_detail = ensure_device_claimed(
+            lambda method, path, body=None: http(base, method, path, body),
+            device, terminal.log_path, "M6 acceptance simulator")
+        if not check.add("2a. 模拟终端已属于验收租户", claimed, claim_detail):
+            return
 
         # ── 3. 冻结（编译产物 + uis 固化进冻结计划）────────────────────────
         status, freeze_body = http(base, "POST",
-                                   f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}/freeze",
+                                   f"/api/v1/sdui/businesses/{BUSINESS_ID}/deployments",
                                    {"localDeviceId": device})
         frozen = freeze_body.get("data") or {}
         deployment_id = frozen.get("deploymentId") or frozen.get("id")
@@ -209,10 +217,10 @@ def run(base: str, ws: str, device: str, check: Check, handshake_timeout: float)
                   status == 200 and data.get("status") == "passed",
                   f"HTTP {status} data={data}")
 
-        # stepSummaries 按步骤 index 记录：index 0 = ai.tts，index 1 = audio.play
-        summaries = data.get("stepSummaries") or {}
-        step0 = summaries.get("0") or {}
-        step1 = summaries.get("1") or {}
+        # stepSummaries 是带 index 的结构化列表：0 = ai.tts，1 = audio.play
+        summaries = data.get("stepSummaries") or []
+        step0 = next((item for item in summaries if item.get("index") == 0), {})
+        step1 = next((item for item in summaries if item.get("index") == 1), {})
         check.add("5. 平台步骤按顺序执行（ai.tts → audio.play，各一步）",
                   step0.get("action") == "ai.tts" and step1.get("action") == "audio.play",
                   f"step0={step0} step1={step1}")

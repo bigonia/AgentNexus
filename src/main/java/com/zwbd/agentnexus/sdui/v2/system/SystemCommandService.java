@@ -58,9 +58,15 @@ public class SystemCommandService {
             return CompletableFuture.completedFuture(
                     PlatformRequestService.Outcome.failure(ProtocolErrors.INVALID_VALUE));
         }
-        desiredStates.merge(deviceId, new DesiredSystemState(value, null),
-                (existing, incoming) -> existing.withVolume(incoming.volume()));
-        return requests.send(deviceId, V2Names.SYSTEM_VOLUME_SET, Map.of("value", value));
+        return withResultLog(deviceId, V2Names.SYSTEM_VOLUME_SET, value,
+                requests.send(deviceId, V2Names.SYSTEM_VOLUME_SET, Map.of("value", value)))
+                .thenApply(outcome -> {
+                    if (outcome.ok()) {
+                        desiredStates.merge(deviceId, new DesiredSystemState(value, null),
+                                (existing, incoming) -> existing.withVolume(incoming.volume()));
+                    }
+                    return outcome;
+                });
     }
 
     public CompletableFuture<PlatformRequestService.Outcome> setBrightness(String deviceId, int value) {
@@ -68,17 +74,25 @@ public class SystemCommandService {
             return CompletableFuture.completedFuture(
                     PlatformRequestService.Outcome.failure(ProtocolErrors.INVALID_VALUE));
         }
-        desiredStates.merge(deviceId, new DesiredSystemState(null, value),
-                (existing, incoming) -> existing.withBrightness(incoming.brightness()));
-        return requests.send(deviceId, V2Names.SYSTEM_BRIGHTNESS_SET, Map.of("value", value));
+        return withResultLog(deviceId, V2Names.SYSTEM_BRIGHTNESS_SET, value,
+                requests.send(deviceId, V2Names.SYSTEM_BRIGHTNESS_SET, Map.of("value", value)))
+                .thenApply(outcome -> {
+                    if (outcome.ok()) {
+                        desiredStates.merge(deviceId, new DesiredSystemState(null, value),
+                                (existing, incoming) -> existing.withBrightness(incoming.brightness()));
+                    }
+                    return outcome;
+                });
     }
 
     public CompletableFuture<PlatformRequestService.Outcome> reboot(String deviceId) {
-        return requests.send(deviceId, V2Names.SYSTEM_REBOOT, Map.of());
+        return withResultLog(deviceId, V2Names.SYSTEM_REBOOT, null,
+                requests.send(deviceId, V2Names.SYSTEM_REBOOT, Map.of()));
     }
 
     public CompletableFuture<PlatformRequestService.Outcome> startProvisioning(String deviceId) {
-        return requests.send(deviceId, V2Names.SYSTEM_PROVISIONING_START, Map.of());
+        return withResultLog(deviceId, V2Names.SYSTEM_PROVISIONING_START, null,
+                requests.send(deviceId, V2Names.SYSTEM_PROVISIONING_START, Map.of()));
     }
 
     /**
@@ -93,11 +107,13 @@ public class SystemCommandService {
         }
         List<CompletableFuture<PlatformRequestService.Outcome>> futures = new ArrayList<>(2);
         if (desired.volume() != null) {
-            futures.add(requests.send(deviceId, V2Names.SYSTEM_VOLUME_SET, Map.of("value", desired.volume())));
+            futures.add(withResultLog(deviceId, V2Names.SYSTEM_VOLUME_SET, desired.volume(),
+                    requests.send(deviceId, V2Names.SYSTEM_VOLUME_SET, Map.of("value", desired.volume()))));
         }
         if (desired.brightness() != null) {
-            futures.add(requests.send(deviceId, V2Names.SYSTEM_BRIGHTNESS_SET,
-                    Map.of("value", desired.brightness())));
+            futures.add(withResultLog(deviceId, V2Names.SYSTEM_BRIGHTNESS_SET, desired.brightness(),
+                    requests.send(deviceId, V2Names.SYSTEM_BRIGHTNESS_SET,
+                            Map.of("value", desired.brightness()))));
         }
         log.info("连接接管后重发系统期望值: device={}, volume={}, brightness={}",
                 deviceId, desired.volume(), desired.brightness());
@@ -111,5 +127,20 @@ public class SystemCommandService {
 
     public void forgetDevice(String deviceId) {
         desiredStates.remove(deviceId);
+    }
+
+    private CompletableFuture<PlatformRequestService.Outcome> withResultLog(
+            String deviceId, String command, Integer value,
+            CompletableFuture<PlatformRequestService.Outcome> request) {
+        return request.thenApply(outcome -> {
+            if (outcome.ok()) {
+                log.info("系统命令完成: device={}, command={}, value={}, result=success",
+                        deviceId, command, value);
+            } else {
+                log.warn("系统命令未成功: device={}, command={}, value={}, error={}",
+                        deviceId, command, value, outcome.error());
+            }
+            return outcome;
+        });
     }
 }

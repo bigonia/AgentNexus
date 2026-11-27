@@ -11,9 +11,11 @@ public enum ValueType {
 
     TEXT("text"),
     NUMBER("number"),
+    BOOLEAN("boolean"),
     SERIES("series"),
     IMAGE("image"),
-    AUDIO("audio");
+    AUDIO("audio"),
+    PRODUCT("product");
 
     private final String id;
 
@@ -33,7 +35,7 @@ public enum ValueType {
         if (id == null) {
             return null;
         }
-        String normalized = id.trim().toLowerCase();
+        String normalized = id.trim().toLowerCase(java.util.Locale.ROOT);
         for (ValueType type : values()) {
             if (type.id.equals(normalized)) {
                 return type;

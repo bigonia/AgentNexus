@@ -1,14 +1,19 @@
 package com.zwbd.agentnexus.sdui.v2.transport;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
 import com.zwbd.agentnexus.sdui.v2.V2TestSupport;
-import com.zwbd.agentnexus.sdui.v2.business.BusinessConfigService;
+import com.zwbd.agentnexus.sdui.orchestration.contract.DeviceDeploymentRecovery;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityRegistryV2;
 import com.zwbd.agentnexus.sdui.v2.capability.InMemoryCapabilitySnapshotStore;
+import com.zwbd.agentnexus.sdui.v2.capability.InMemoryDeviceCapabilityLinkStore;
 import com.zwbd.agentnexus.sdui.v2.capability.SchemaKind;
 import com.zwbd.agentnexus.sdui.v2.capability.SchemaStreamAssembler;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
+import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
+import com.zwbd.agentnexus.sdui.v2.display.V2SystemViews;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionTakenOverEvent;
+import com.zwbd.agentnexus.sdui.v2.session.DevicePresenceService;
 import com.zwbd.agentnexus.sdui.v2.sim.SimulatedLcd085Device;
 import com.zwbd.agentnexus.sdui.v2.system.SystemCommandService;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +35,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * 初始化与 Schema 协商的顺序。
@@ -45,22 +51,42 @@ class V2SessionBootstrapServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private CapabilityRegistryV2 capabilities;
-    private BusinessConfigService businessConfigService;
+    private DeviceDeploymentRecovery deploymentRecovery;
     private SystemCommandService systemCommandService;
     private PlatformRequestService requests;
+    private DevicePresenceService presence;
+    private DeviceTaskExecutor deviceTasks;
+    private DeviceTenantScope tenantScope;
+    private PrimaryViewPublisher primaryViews;
     private V2SessionBootstrapService bootstrap;
+    private Runnable readyInitialization;
 
     @BeforeEach
     void setUp() {
-        capabilities = new CapabilityRegistryV2(new InMemoryCapabilitySnapshotStore());
-        businessConfigService = mock(BusinessConfigService.class);
+        capabilities = new CapabilityRegistryV2(new InMemoryCapabilitySnapshotStore(),
+                new InMemoryDeviceCapabilityLinkStore());
+        deploymentRecovery = mock(DeviceDeploymentRecovery.class);
         systemCommandService = mock(SystemCommandService.class);
         requests = mock(PlatformRequestService.class);
+        presence = mock(DevicePresenceService.class);
+        deviceTasks = mock(DeviceTaskExecutor.class);
+        tenantScope = mock(DeviceTenantScope.class);
+        primaryViews = mock(PrimaryViewPublisher.class);
+        readyInitialization = null;
+        when(deviceTasks.execute(eq(DEVICE), eq("device.ready"), any())).thenAnswer(invocation -> {
+            readyInitialization = invocation.getArgument(2);
+            return true;
+        });
+        org.mockito.Mockito.doAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(1)).run();
+            return null;
+        }).when(tenantScope).runWith(eq(DEVICE), any());
         when(requests.send(anyString(), anyString(), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
 
         bootstrap = new V2SessionBootstrapService(capabilities, new SchemaStreamAssembler(objectMapper),
-                businessConfigService, systemCommandService, requests);
+                deploymentRecovery, systemCommandService, requests, presence, deviceTasks, tenantScope,
+                primaryViews);
     }
 
     // ── 接管 ────────────────────────────────────────────────────────────────
@@ -76,7 +102,7 @@ class V2SessionBootstrapServiceTest {
 
         assertEquals(CapabilityRegistryV2.Readiness.HELLO_PENDING, capabilities.readinessOf(DEVICE));
         // 新连接必须重新走完整 handshake，业务恢复只在 device.ready 之后
-        verify(businessConfigService, never()).resendIfActive(anyString());
+        verify(deploymentRecovery, never()).recover(anyString());
     }
 
     // ── 请求缺失的 Schema ───────────────────────────────────────────────────
@@ -111,7 +137,7 @@ class V2SessionBootstrapServiceTest {
 
         assertEquals(CapabilityRegistryV2.Readiness.READY_SENT, capabilities.readinessOf(DEVICE));
         assertFalse(capabilities.businessAllowed(DEVICE), "平台发出 ready ≠ 终端确认");
-        verify(businessConfigService, never()).resendIfActive(anyString());
+        verify(deploymentRecovery, never()).recover(anyString());
     }
 
     @Test
@@ -143,11 +169,31 @@ class V2SessionBootstrapServiceTest {
         verify(requests, times(1)).send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMAS_READY), any());
     }
 
+    @Test
+    @DisplayName("未认领设备 ready 后展示认领码，不恢复已部署业务")
+    void unclaimedDeviceGetsClaimScreenInsteadOfBusinessRestore() {
+        warmCache();
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+        when(presence.showClaimCodeIfUnclaimed(DEVICE)).thenReturn(true);
+
+        bootstrap.onDeviceReady(DEVICE);
+
+        assertTrue(capabilities.businessAllowed(DEVICE));
+        verify(presence, never()).showClaimCodeIfUnclaimed(DEVICE);
+        runReadyInitialization();
+        verify(presence).showClaimCodeIfUnclaimed(DEVICE);
+        verify(deploymentRecovery, never()).recover(anyString());
+        verify(systemCommandService, never()).resendDesired(anyString());
+    }
+
     // ── 业务可用边界 ────────────────────────────────────────────────────────
 
     @Test
     @DisplayName("device.ready 之后才恢复业务配置与系统期望值")
     void businessResumedOnlyAfterDeviceReady() {
+        when(deploymentRecovery.recover(DEVICE))
+                .thenReturn(true);
         warmCache();
         bootstrap.onHello(DEVICE, "lcd085.v2",
                 SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
@@ -155,8 +201,55 @@ class V2SessionBootstrapServiceTest {
         bootstrap.onDeviceReady(DEVICE);
 
         assertEquals(CapabilityRegistryV2.Readiness.READY, capabilities.readinessOf(DEVICE));
-        verify(businessConfigService).resendIfActive(DEVICE);
+        verify(deploymentRecovery, never()).recover(anyString());
+        runReadyInitialization();
+        verify(deploymentRecovery).recover(DEVICE);
+        verifyNoInteractions(primaryViews);
         verify(systemCommandService).resendDesired(DEVICE);
+    }
+
+    @Test
+    @DisplayName("重复 device.ready 不重复排队业务初始化")
+    void duplicateDeviceReadyIsIgnored() {
+        warmCache();
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+
+        bootstrap.onDeviceReady(DEVICE);
+        bootstrap.onDeviceReady(DEVICE);
+
+        verify(deviceTasks, times(1)).execute(eq(DEVICE), eq("device.ready"), any());
+    }
+
+    @Test
+    @DisplayName("已认领设备 ready 后若无生效业务则显示平台默认页")
+    void claimedDeviceWithoutBusinessGetsDefaultPage() {
+        warmCache();
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+        when(presence.showClaimCodeIfUnclaimed(DEVICE)).thenReturn(false);
+        when(deploymentRecovery.recover(DEVICE)).thenReturn(false);
+
+        bootstrap.onDeviceReady(DEVICE);
+        runReadyInitialization();
+
+        verify(primaryViews).publishSection(DEVICE, V2SystemViews.deviceDefault(), null);
+        verify(deploymentRecovery).recover(DEVICE);
+        verify(systemCommandService).resendDesired(DEVICE);
+    }
+
+    @Test
+    @DisplayName("device.ready 初始化排队失败时关闭设备业务准入")
+    void initializationQueueRejectionFailsReadinessClosed() {
+        warmCache();
+        bootstrap.onHello(DEVICE, "lcd085.v2",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
+        when(deviceTasks.execute(eq(DEVICE), eq("device.ready"), any())).thenReturn(false);
+
+        bootstrap.onDeviceReady(DEVICE);
+
+        assertEquals(CapabilityRegistryV2.Readiness.FAILED, capabilities.readinessOf(DEVICE));
+        verify(presence, never()).showClaimCodeIfUnclaimed(anyString());
     }
 
     @Test
@@ -167,7 +260,8 @@ class V2SessionBootstrapServiceTest {
         bootstrap.onDeviceReady(DEVICE);
 
         assertEquals(CapabilityRegistryV2.Readiness.FAILED, capabilities.readinessOf(DEVICE));
-        verify(businessConfigService, never()).resendIfActive(anyString());
+        verify(presence, never()).showClaimCodeIfUnclaimed(anyString());
+        verify(deploymentRecovery, never()).recover(anyString());
         verify(systemCommandService, never()).resendDesired(anyString());
     }
 
@@ -205,5 +299,10 @@ class V2SessionBootstrapServiceTest {
         V2TestSupport.bootstrapCapability(capabilities, WARMUP);
         assertTrue(capabilities.isKnown(SchemaKind.COMMAND, SimulatedLcd085Device.COMMAND_SCHEMA_HASH));
         assertTrue(capabilities.isKnown(SchemaKind.UI, SimulatedLcd085Device.UI_SCHEMA_HASH));
+    }
+
+    private void runReadyInitialization() {
+        assertTrue(readyInitialization != null, "ready side effects should be queued");
+        readyInitialization.run();
     }
 }

@@ -1,0 +1,22 @@
+{
+  "name": "对讲机",
+  "roles": ["local", "target"],
+  "views": {
+    "ready": {"title": "语音对讲", "text": "开始录音"},
+    "reply": {"title": "语音已播放", "text": "录音回复"}
+  },
+  "operations": {"record": [{"action": "audio.capture_toggle"}]},
+  "handlers": {
+    "open": [{"action": "display.view", "view": "ready"}],
+    "ready.confirm": [{"operation": "record"}],
+    "reply.confirm": [{"operation": "record"}],
+    "capture.completed": [
+      {"action": "interaction.send", "audio": {"ref": "event.audio"}},
+      {"action": "view.return"}
+    ],
+    "receive": [
+      {"action": "audio.play", "audio": {"ref": "event.audio"}},
+      {"action": "display.view", "view": "reply"}
+    ]
+  }
+}

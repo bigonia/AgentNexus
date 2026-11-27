@@ -16,11 +16,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 业务定义（**当前版本**）——R9 落库清单的第一项。
+ * 当前可编辑业务定义；已部署运行内容保存在独立部署快照中。
  *
- * <p>取代旧节点图实体 {@code NodeWorkflowDefinitionEntity}：形态从"节点 + 边 + 任意多槽位"换成
- * 环节模型的 {@code devices / uis / flows / mirror}（见 {@code BusinessDefinition}）。
- * 编排列仍是一份通用 JSON，理由与旧实体相同——模型还在演进，把它拆成关系列会让每次字段调整
+ * <p>当前配置使用环节模型的 {@code devices / uis / flows / mirror}（见 {@code BusinessDefinition}）。
+ * 编排列仍是一份通用 JSON——模型还在演进，把它拆成关系列会让每次字段调整
  * 都变成一次迁移。</p>
  *
  */
@@ -36,8 +35,8 @@ public class BusinessDefinitionEntity {
     /**
      * 主键**就是业务标识**（配置里的 {@code "id"}，如 {@code biz_walkie}），不是代理键。
      *
-     * <p>为什么不生成 UUID：部署记录与版本快照都按 {@code businessId} 引用定义
-     * （{@code sdui_business_definition_version.business_id}、{@code sdui_business_deployment.business_id}），
+     * <p>为什么不生成 UUID：部署记录按 {@code businessId} 关联来源定义
+     * （{@code sdui_business_deployment.business_id}），
      * 再插一个代理键只会让每次"按业务 id 找定义"多一次索引跳转，并且给同一份定义造出两个名字
      * ——两个名字迟早会被其中一条路径写成不一致。</p>
      *
@@ -51,25 +50,22 @@ public class BusinessDefinitionEntity {
     @Column(nullable = false, length = 128)
     private String name;
 
-    /** 定义状态：{@code draft} / {@code published}。部署读的是**版本快照**，不是这里。 */
+    /** 定义状态：{@code draft} / {@code published}。部署运行不回读当前定义。 */
     @Column(nullable = false, length = 24)
     private String status = "draft";
 
     /**
-     * 当前版本号，从 1 开始，每次保存自增。
-     *
-     * <p>部署记录冻结的是 {@code (businessId, version)}（D3），因此这个号必须**单调递增且不被复用**：
-     * 一旦复用，"这份部署当时跑的是哪一版定义"就再也答不出来。</p>
+     * 内部编辑修订号，仅用于乐观并发保护；部署快照不引用它，也不保留其历史。
      */
-    @Column(nullable = false)
-    private Integer version = 1;
+    @Column(name = "version", nullable = false)
+    private Integer editRevision = 1;
 
     /** 环节模型的配置 JSON，形态见 {@code BusinessDefinitionCodec}。 */
     @Convert(converter = JsonMapConverter.class)
     @Column(nullable = false, columnDefinition = "text")
     private Map<String, Object> definition = new LinkedHashMap<>();
 
-    /** 来源：{@code api} / {@code migrate}（旧模型迁移而来）。 */
+    /** 来源：{@code api}（调试 API）/ {@code editor}（结构化编辑器）。 */
     @Column(nullable = false, length = 32)
     private String source = "api";
 

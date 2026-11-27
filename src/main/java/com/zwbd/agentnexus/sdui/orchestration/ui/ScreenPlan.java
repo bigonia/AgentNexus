@@ -130,7 +130,7 @@ public final class ScreenPlan {
      *
      * <p>优先取设备触发器挂着的界面：它是"长在界面上的规则"的另一半——R11 已裁决规则与 UI 成对切换、
      * 按键语义天然按 UI 区分，因此"按哪个键"本身就说明了屏幕在哪。步骤里的 {@code ui.show}
-     * 只在这个环节没有设备触发器（外部触发、首环节）时才是入口屏幕。</p>
+     * 只在这个环节没有设备触发器（外部触发、初始化环节）时才是入口屏幕。</p>
      */
     private static String declaredUi(Flow flow, List<FlowStep> shows) {
         if (flow.entry() != null && flow.entry().isDevice()

@@ -1,0 +1,1034 @@
+{
+  "deviceId": "1051DB398BD0",
+  "audio": "volume=0, newly generated PCM samples all zero; no capture/TTS/tone",
+  "receipts": [
+    {
+      "test": "mute",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "75df534a-d230-4b1b-b859-1b1feec046f4",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-image",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-47c439b33db74f06",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": true,
+            "state": "displayed",
+            "error": null,
+            "event": {
+              "request_id": "req-47c439b33db74f06",
+              "sha256": "ab2c7cfe0fc1cd08580a1270e3eab0ab9c784599b9916ac93cfe1e1e636386f4",
+              "source": "sd_resource",
+              "origin_request_id": "req-47c439b33db74f06",
+              "state": "displayed"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "silent-resource-upload",
+      "result": {
+        "id": "c7496ab0-c451-42fc-8d4f-1116ad2968b5",
+        "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+        "type": "pcm_s16le",
+        "size": 264664,
+        "title": "silent-integration-6s.wav",
+        "artist": null,
+        "tags": [],
+        "technicalMetadata": {
+          "type": "pcm_s16le",
+          "channels": 1,
+          "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+          "sampleRate": 22050,
+          "size": 264664
+        },
+        "createdAt": "2026-11-06T10:13:01.510027"
+      }
+    },
+    {
+      "test": "silent-resource-import",
+      "result": {
+        "jobId": "d18ffb10-10d0-433e-b099-a44cbbf0946d",
+        "deviceId": "1051DB398BD0",
+        "resourceId": "c7496ab0-c451-42fc-8d4f-1116ad2968b5",
+        "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+        "type": "pcm_s16le",
+        "size": 264664,
+        "state": "succeeded",
+        "phase": "complete",
+        "safeOffset": 264664,
+        "progressPercent": 100,
+        "cancelRequested": false,
+        "cleanupPending": false,
+        "cancelOutcome": null,
+        "nextAttemptAt": null,
+        "error": null,
+        "createdAt": "2026-11-06T10:13:01.526284",
+        "updatedAt": "2026-11-06T10:13:35.772931"
+      }
+    },
+    {
+      "test": "inventory-refresh",
+      "result": {
+        "complete": true,
+        "generation": 2983669391,
+        "resourceCount": 11
+      }
+    },
+    {
+      "test": "sd-play-start",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-f5fdaef607db4951",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": false,
+            "state": "accepted",
+            "error": null,
+            "event": null,
+            "jobId": "a6440847-5eb0-4daa-8973-e8f1e6a0a823"
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-play-before-replace",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-3cfa01eef14949f9",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": true,
+            "state": "playing",
+            "error": null,
+            "event": {
+              "request_id": "req-3cfa01eef14949f9",
+              "origin_request_id": "req-f5fdaef607db4951",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "playing"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-to-network",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "deviceId": "1051DB398BD0",
+            "ok": true,
+            "bytesSent": 88200,
+            "framesSent": 100,
+            "errorCode": null,
+            "error": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-state-after-network",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-817ca293d6d34c37",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": true,
+            "state": "stopped",
+            "error": null,
+            "event": {
+              "request_id": "req-817ca293d6d34c37",
+              "origin_request_id": "req-f5fdaef607db4951",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "stopped"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "network-after-drain",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "8e51f460-912b-4b88-8e8f-7150c6652730",
+            "name": "debug.playback.status",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {
+              "originRequestId": "req-338a3f2dd58449ef",
+              "playbackState": {
+                "request_id": "req-338a3f2dd58449ef",
+                "state": "idle"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "test": "network-to-sd",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-c4d0fe7c5de94296",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": false,
+            "state": "accepted",
+            "error": null,
+            "event": null,
+            "jobId": "89df94c4-1540-4d3e-8d1e-615f02e71f05"
+          }
+        }
+      ]
+    },
+    {
+      "test": "network-old-result",
+      "result": [
+        200,
+        {
+          "code": 40000,
+          "message": "音频被调试操作替换",
+          "data": null
+        }
+      ]
+    },
+    {
+      "test": "sd-active-after-replace",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-7124d863371e43be",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": true,
+            "state": "starting",
+            "error": null,
+            "event": {
+              "request_id": "req-7124d863371e43be",
+              "origin_request_id": "req-c4d0fe7c5de94296",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "starting"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-stop",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-afa4b0669a234a07",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": true,
+            "state": "stopped",
+            "error": null,
+            "event": {
+              "request_id": "req-afa4b0669a234a07",
+              "origin_request_id": "req-c4d0fe7c5de94296",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "stopped"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-final-state",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-d0171208f4cb4cca",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": true,
+            "state": "stopped",
+            "error": null,
+            "event": {
+              "request_id": "req-d0171208f4cb4cca",
+              "origin_request_id": "req-c4d0fe7c5de94296",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "stopped"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "mute-final",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "c2398b52-70b3-45be-9a42-f3ff5ccc6241",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-play-confirm-playing-start",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-648e98b4dfa3434d",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": false,
+            "state": "accepted",
+            "error": null,
+            "event": null,
+            "jobId": "a5baa424-c021-4761-9c89-72c1e88192d1"
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-play-confirm-playing-status",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-cac59150d7094c23",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": true,
+            "state": "playing",
+            "error": null,
+            "event": {
+              "request_id": "req-cac59150d7094c23",
+              "origin_request_id": "req-648e98b4dfa3434d",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "playing"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-stop-after-playing",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-bb90b3c8cd464720",
+            "connectionGeneration": 5,
+            "accepted": true,
+            "confirmed": true,
+            "state": "stopped",
+            "error": null,
+            "event": {
+              "request_id": "req-bb90b3c8cd464720",
+              "origin_request_id": "req-648e98b4dfa3434d",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "stopped"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "network-png-on-sd-device",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "dec9e53c-7bc1-4d36-8bfc-afc7a2e81f60",
+            "name": "view.image",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "lua-before-selection",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-3b8609a1bde843ca",
+            "accepted": false,
+            "confirmed": false,
+            "error": "not_connected",
+            "state": null,
+            "storage": null,
+            "configuredResourceLoaded": false
+          }
+        }
+      ]
+    },
+    {
+      "test": "lua-select",
+      "result": [
+        500,
+        {
+          "timestamp": "2026-11-06T02:14:15.718+00:00",
+          "status": 500,
+          "error": "Internal Server Error",
+          "path": "/api/v1/sdui/devices/1051DB398BD0/lua-ui/select"
+        }
+      ]
+    },
+    {
+      "test": "mute-ready",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "3fb2a1b1-ca12-43f6-b4b4-889f92e91a7f",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "inventory-refresh",
+      "result": {
+        "complete": true,
+        "generation": 2327198689,
+        "resourceCount": 11
+      }
+    },
+    {
+      "test": "lua-select",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-f4b56f1754364f31",
+            "accepted": true,
+            "confirmed": true,
+            "error": null,
+            "state": {
+              "request_id": "req-f4b56f1754364f31",
+              "state": "selected",
+              "sha256": "aeb47dc6bb97a9cc07dfae44afe478c9c602c48c5bcabcdc5bb6bef2b158b755"
+            },
+            "storage": null,
+            "configuredResourceLoaded": false
+          }
+        }
+      ]
+    },
+    {
+      "test": "explicit-restart",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "618ad464-2fa3-4285-a7f9-c6a3ceae7fba",
+            "name": "debug.device.restart",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "mute-ready",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "9fac494c-7c26-455f-8a46-f4fd589ae64b",
+            "name": "debug.volume.set",
+            "ok": false,
+            "error": "not_connected",
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "mute-ready",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "9d3df828-29f7-4b5c-94e9-22a335fdbd46",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "boot-summary",
+      "result": {
+        "status": "ONLINE",
+        "capabilitySyncState": "READY",
+        "connectionCount": 62,
+        "sessionId": "cd8ce56e-e0f7-49bb-b4cf-2f5537e93be9"
+      }
+    },
+    {
+      "test": "lua-loaded-status",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-28f0178790ab4a3b",
+            "accepted": false,
+            "confirmed": false,
+            "error": "not_connected",
+            "state": null,
+            "storage": null,
+            "configuredResourceLoaded": false
+          }
+        }
+      ]
+    },
+    {
+      "test": "mute-final",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "2ae7630d-75f2-4593-86e4-158152753cd1",
+            "name": "debug.volume.set",
+            "ok": false,
+            "error": "not_connected",
+            "declared": false,
+            "reachable": false,
+            "extra": {
+              "reason": "device is offline"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "test": "mute",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "e98e9229-c642-4fa5-ac75-58c0ef3860a9",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "disable-test-lua",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-e9c1574868514794",
+            "accepted": false,
+            "confirmed": false,
+            "error": "resource_limit",
+            "state": null,
+            "storage": null,
+            "configuredResourceLoaded": false
+          }
+        }
+      ]
+    },
+    {
+      "test": "mute-retry",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "e6257ac5-3a53-487a-ab7f-28d1e75499dc",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "disable-retry",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-ad26def7063a48bb",
+            "accepted": true,
+            "confirmed": true,
+            "error": null,
+            "state": {
+              "request_id": "req-ad26def7063a48bb",
+              "state": "selected",
+              "sha256": null
+            },
+            "storage": null,
+            "configuredResourceLoaded": false
+          }
+        }
+      ]
+    },
+    {
+      "test": "restart-disabled-selection",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "e96b802a-dd88-4818-abaf-d14c6548cc46",
+            "name": "debug.device.restart",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "mute-after-native-reboot",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "8546bd8f-ea81-4585-b9c2-2215f2f82f97",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "network-to-sd-repeat",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-edebb4f9ed284637",
+            "connectionGeneration": 2,
+            "accepted": true,
+            "confirmed": false,
+            "state": "accepted",
+            "error": null,
+            "event": null,
+            "jobId": "98f60c63-cbf6-4be1-8bc8-fb2204f20780"
+          }
+        }
+      ]
+    },
+    {
+      "test": "old-network-interrupted",
+      "result": [
+        200,
+        {
+          "code": 40000,
+          "message": "开始播放失败: cancelled",
+          "data": null
+        }
+      ]
+    },
+    {
+      "test": "replacement-sd-status",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-733e172a970e443e",
+            "connectionGeneration": 2,
+            "accepted": true,
+            "confirmed": true,
+            "state": "playing",
+            "error": null,
+            "event": {
+              "request_id": "req-733e172a970e443e",
+              "origin_request_id": "req-edebb4f9ed284637",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "playing"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-stop-final",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-7887d9faa1624e14",
+            "connectionGeneration": 2,
+            "accepted": true,
+            "confirmed": true,
+            "state": "stopped",
+            "error": null,
+            "event": {
+              "request_id": "req-7887d9faa1624e14",
+              "origin_request_id": "req-edebb4f9ed284637",
+              "sha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18",
+              "state": "stopped"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "final-playback",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "00435a17-9623-4e05-b932-d2cece305c04",
+            "name": "debug.playback.status",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {
+              "originRequestId": "req-57f6b73d92f145ca",
+              "playbackState": {
+                "request_id": "req-57f6b73d92f145ca",
+                "state": "idle"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "test": "final-mute",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "0f581760-cf2b-4163-a34f-9f350bb61f7a",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "final-transport",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "deviceId": "1051DB398BD0",
+            "counterWindow": "current_connection",
+            "online": true,
+            "pendingRequests": 0,
+            "inFlightControl": 0,
+            "rejectedEnvelopes": 0,
+            "droppedBinaryFrames": 0,
+            "droppedCanvasFrames": 0
+          }
+        }
+      ]
+    },
+    {
+      "test": "final-device-summary",
+      "result": {
+        "status": "ONLINE",
+        "sync": "READY",
+        "connectionCount": 66,
+        "sessionId": "1ebadb83-d5e0-e3cd-4c5a-760914c7c9d1",
+        "uptimeS": 8,
+        "memory": {
+          "freeHeapInternal": 41167,
+          "largestHeapInternal": 17408,
+          "freeHeapDma": 33379,
+          "largestHeapDma": 17408,
+          "freeHeapPsram": 6989652,
+          "largestHeapPsram": 6946816,
+          "freeHeapTotal": 7025120,
+          "fragInternalPct": 57,
+          "fragDmaPct": 47,
+          "fragPsramPct": 0
+        }
+      }
+    },
+    {
+      "test": "network-jpeg",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "5c3c29b9-1d3d-4db0-a4be-7854dd401e43",
+            "name": "view.image",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "network-multiblock-png",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "5b30f5ca-10eb-44f7-802c-3fcd602604d0",
+            "name": "view.image",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    },
+    {
+      "test": "sd-jpeg-upload",
+      "result": {
+        "id": "3c5dbbb6-a538-4c7c-a209-7f4434ad7774",
+        "sha256": "69e1350bc91cbda1811483f86ff85d09818c50e093269e56f238026e150c968c",
+        "type": "jpeg",
+        "size": 948,
+        "title": "silent-integration-image.jpg",
+        "artist": null,
+        "tags": [],
+        "technicalMetadata": {
+          "type": "jpeg",
+          "height": 128,
+          "sha256": "69e1350bc91cbda1811483f86ff85d09818c50e093269e56f238026e150c968c",
+          "width": 128,
+          "size": 948
+        },
+        "createdAt": "2026-11-06T10:17:23.337068"
+      }
+    },
+    {
+      "test": "sd-jpeg-import",
+      "result": {
+        "jobId": "7cb414cd-8555-4ccf-a745-383e7f0c9364",
+        "deviceId": "1051DB398BD0",
+        "resourceId": "3c5dbbb6-a538-4c7c-a209-7f4434ad7774",
+        "sha256": "69e1350bc91cbda1811483f86ff85d09818c50e093269e56f238026e150c968c",
+        "type": "jpeg",
+        "size": 948,
+        "state": "succeeded",
+        "phase": "complete",
+        "safeOffset": 948,
+        "progressPercent": 100,
+        "cancelRequested": false,
+        "cleanupPending": false,
+        "cancelOutcome": null,
+        "nextAttemptAt": null,
+        "error": null,
+        "createdAt": "2026-11-06T10:17:23.367992",
+        "updatedAt": "2026-11-06T10:17:25.806657"
+      }
+    },
+    {
+      "test": "sd-refresh",
+      "result": {
+        "complete": true,
+        "generation": 1455833056,
+        "resourceCount": 12
+      }
+    },
+    {
+      "test": "sd-jpeg-display",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "req-767e681e344044cc",
+            "connectionGeneration": 2,
+            "accepted": true,
+            "confirmed": true,
+            "state": "displayed",
+            "error": null,
+            "event": {
+              "request_id": "req-767e681e344044cc",
+              "sha256": "69e1350bc91cbda1811483f86ff85d09818c50e093269e56f238026e150c968c",
+              "source": "sd_resource",
+              "origin_request_id": "req-767e681e344044cc",
+              "state": "displayed"
+            },
+            "jobId": null
+          }
+        }
+      ]
+    },
+    {
+      "test": "final-mute",
+      "result": [
+        200,
+        {
+          "code": 20000,
+          "message": "Success",
+          "data": {
+            "requestId": "f52aa8d8-dc37-453f-b0ba-8918801c4d0a",
+            "name": "debug.volume.set",
+            "ok": true,
+            "error": null,
+            "declared": true,
+            "reachable": true,
+            "extra": {}
+          }
+        }
+      ]
+    }
+  ],
+  "silentResourceSha256": "d0a378bdd49c0375869e9ad0940d9cef4f17a53157391c7d2c75483f89e50d18"
+}

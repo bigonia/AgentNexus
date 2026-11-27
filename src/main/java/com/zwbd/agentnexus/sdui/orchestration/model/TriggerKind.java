@@ -3,7 +3,7 @@ package com.zwbd.agentnexus.sdui.orchestration.model;
 /**
  * 触发器类型。三种触发器的**唯一区别是"谁激活环节"**（业务模型 §3.1）。
  *
- * <p>本期只提供前两种：{@code platform_source}（定时任务这类）目前没有业务需要，只留方向、不写进配置。</p>
+ * <p>支持设备、外部调用和初始化；{@code platform_source}（定时任务这类）目前没有业务需要，不写进配置。</p>
  */
 public enum TriggerKind {
 
@@ -21,7 +21,10 @@ public enum TriggerKind {
      * <p>平台隐含的续接触发也属于这一类，但它**不对用户暴露**，
      * 编译为 {@code platform.callback} 步骤而不是触发器定义（业务模型 §5.2）。</p>
      */
-    EXTERNAL("external");
+    EXTERNAL("external"),
+
+    /** 首次部署、设为主业务与重连恢复时由平台触发；可选且业务内唯一。 */
+    INITIALIZATION("initialization");
 
     private final String id;
 
@@ -33,8 +36,16 @@ public enum TriggerKind {
         return id;
     }
 
-    /** 未知 / 空值一律按 {@link #DEVICE}，与旧配置只支持按键的现状一致。 */
+    /** 配置中的触发器种类必须明确且受支持；未知值不得被误解释为设备触发器。 */
     public static TriggerKind fromId(String id) {
-        return EXTERNAL.id.equalsIgnoreCase(id == null ? null : id.trim()) ? EXTERNAL : DEVICE;
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("触发器 kind 不能为空");
+        }
+        return switch (id.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "device" -> DEVICE;
+            case "external" -> EXTERNAL;
+            case "initialization" -> INITIALIZATION;
+            default -> throw new IllegalArgumentException("不支持的触发器 kind: " + id);
+        };
     }
 }

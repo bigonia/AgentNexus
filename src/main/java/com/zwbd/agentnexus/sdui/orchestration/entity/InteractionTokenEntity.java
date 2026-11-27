@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
  *
  * <h2>为什么这张表是**全局表**，而且不带 {@code @TenantId}</h2>
  * <p>因为<b>解析 token 的时候还不知道租户是谁</b>——租户信息本身就是从设备行里读出来的
- * （见 {@code DeviceTenantContext} 的类注释）：</p>
+ * （见 {@code DeviceTenantScope} 的应用契约）：</p>
  *
  * <pre>
  * 设备线程（无租户）--token--> 本表（全局）--得到 deviceId--> 查 sdui_device 归属--> 建立租户
@@ -26,7 +26,7 @@ import java.time.LocalDateTime;
  * 这类"只在设备线程上坏掉"的缺陷不会在单测里暴露，必须靠端到端对拍发现。</p>
  *
  * <h2>为什么本表**不复制**一份 {@code user_id}</h2>
- * <p>租户的权威来源是 {@code sdui_device.owner_user_id}（经 {@code DeviceTenantContext} 解析）。
+ * <p>租户的权威来源是 {@code sdui_device.owner_user_id}（经 {@code DeviceTenantScope} 解析）。
  * 在这里再存一列 {@code user_id}，就等于给同一个事实造了第二份拷贝：设备被改归属、或被重新认领之后，
  * 两份不一致，而按 token 建租户的路径会用到<b>那一份过期的</b>。
  * 这类"双份真值"是租户错乱的常见来源，所以宁可不存。</p>
@@ -55,18 +55,9 @@ public class InteractionTokenEntity {
     @Column(name = "device_id", nullable = false, length = 64)
     private String deviceId;
 
-    /** 平台侧标识：新模型里是环节 key（旧模型是 triggerId）。 */
+    /** 平台侧触发源标识，便于日志与审计。 */
     @Column(name = "trigger_id", length = 128)
     private String triggerId;
-
-    /**
-     * 运行时恢复上下文用的引用：{@code wf:<businessId>:<flowKey>}。
-     *
-     * <p>决策 D3 要求 token 能定位到 {@code (deploymentId, 环节)}，因此真正参与恢复的是
-     * {@link #deploymentId} + {@link #flowKey}；本列保留是为了兼容旧格式的表达与日志排查。</p>
-     */
-    @Column(name = "context_ref", length = 256)
-    private String contextRef;
 
     /** 冻结的部署 id——重部署即作废旧 token（D3），作废的依据就在这里。 */
     @Column(name = "deployment_id", length = 64)

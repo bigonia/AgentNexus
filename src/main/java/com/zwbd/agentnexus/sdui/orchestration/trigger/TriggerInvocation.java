@@ -118,12 +118,14 @@ public final class TriggerInvocation {
         }
         return switch (type) {
             case TEXT -> value instanceof String ? null : "期望文本，实际是 " + kind(value);
+            case BOOLEAN -> value instanceof Boolean ? null : "期望布尔值，实际是 " + kind(value);
             case NUMBER -> value instanceof Number ? null : "期望数字，实际是 " + kind(value);
             case SERIES -> value instanceof List<?> list && list.stream().allMatch(Number.class::isInstance)
                     ? null : "期望数字序列，实际是 " + kind(value);
-            // 图像与音频按"资源句柄"传入（字符串）。句柄的具体载体格式（artifact id / URL / base64）
+            // 图像与音频按"资源句柄"传入（字符串）；二进制内容通过 artifact ID 或受控 URL 引用。
             // 随资源模型一起定，属于 M7 的能力与契约；在那之前先如实接受字符串并保留原样，
             // 而不是伪造一种格式——伪造的格式会在 M7 落地时变成需要兼容的历史包袱。
+            case PRODUCT -> "采集产物只能由业务步骤生成";
             case IMAGE, AUDIO -> value instanceof String ? null : "期望资源句柄（字符串），实际是 " + kind(value);
         };
     }

@@ -1,14 +1,11 @@
 package com.zwbd.agentnexus.sdui.orchestration.contract;
 
 import com.zwbd.agentnexus.sdui.orchestration.validate.PlatformActionContracts;
-import com.zwbd.agentnexus.sdui.service.audio.SttProvider;
-import com.zwbd.agentnexus.sdui.service.audio.TtsProvider;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -69,34 +66,23 @@ public class ProviderRegistry {
      * <p>这是"同一模型可切换 provider"的**外部可观测面**——切换 provider 后，这里应如实反映
      * 新的实现类，而不是停留在旧名字上。当前实现的类名来自 Spring 装配的 bean，不硬编码。</p>
      */
-    public Map<String, Object> overview() {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put(PlatformActionContracts.AI_TTS, describeTts());
-        map.put(PlatformActionContracts.AI_STT, describeStt());
-        return map;
+    public record ProviderInfo(boolean available, String implementation) { }
+
+    public record ProviderOverview(
+            @JsonProperty(PlatformActionContracts.AI_TTS) ProviderInfo tts,
+            @JsonProperty(PlatformActionContracts.AI_STT) ProviderInfo stt) { }
+
+    public ProviderOverview overview() {
+        return new ProviderOverview(describeTts(), describeStt());
     }
 
-    private Map<String, Object> describeTts() {
-        Map<String, Object> entry = new LinkedHashMap<>();
-        tts().ifPresentOrElse(provider -> {
-            entry.put("available", true);
-            entry.put("implementation", provider.getClass().getName());
-        }, () -> {
-            entry.put("available", false);
-            entry.put("implementation", null);
-        });
-        return entry;
+    private ProviderInfo describeTts() {
+        return tts().map(provider -> new ProviderInfo(true, provider.getClass().getName()))
+                .orElseGet(() -> new ProviderInfo(false, null));
     }
 
-    private Map<String, Object> describeStt() {
-        Map<String, Object> entry = new LinkedHashMap<>();
-        stt().ifPresentOrElse(provider -> {
-            entry.put("available", true);
-            entry.put("implementation", provider.getClass().getName());
-        }, () -> {
-            entry.put("available", false);
-            entry.put("implementation", null);
-        });
-        return entry;
+    private ProviderInfo describeStt() {
+        return stt().map(provider -> new ProviderInfo(true, provider.getClass().getName()))
+                .orElseGet(() -> new ProviderInfo(false, null));
     }
 }

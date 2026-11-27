@@ -1,20 +1,12 @@
 package com.zwbd.agentnexus.sdui.controller;
 
 import com.zwbd.agentnexus.common.web.ApiResponse;
-import com.zwbd.agentnexus.sdui.orchestration.contract.ActionCatalogService;
-import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
-import com.zwbd.agentnexus.sdui.v2.capability.CapabilitySchemaV2;
+import com.zwbd.agentnexus.sdui.capability.contract.CapabilityManagementQuery;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Map;
-import java.util.Optional;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
 
 /**
  * 能力查询 API。
@@ -32,25 +24,24 @@ import java.util.List;
 @RequiredArgsConstructor
 public class CapabilityController {
 
-    private final CapabilityQueryService capabilities;
-    private final ActionCatalogService actionCatalog;
+    private final CapabilityManagementQuery capabilities;
 
     /** 全平台能力概览：设备数、在线数、已完成能力同步的设备数、板型分布。 */
     @GetMapping("/catalog")
-    public ApiResponse<Map<String, Object>> catalog() {
+    public ApiResponse<CapabilityManagementQuery.OverviewProjection> catalog() {
         return ApiResponse.ok(capabilities.overview());
     }
 
     /** 单设备能力摘要。不返回完整 Schema，避免详情接口随 Schema 体积膨胀。 */
     @GetMapping("/{deviceId}")
-    public ApiResponse<Map<String, Object>> summary(@PathVariable String deviceId) {
+    public ApiResponse<CapabilityManagementQuery.SummaryProjection> summary(@PathVariable String deviceId) {
         return ApiResponse.ok(capabilities.summary(deviceId));
     }
 
     /** 完整能力 Schema。 */
     @GetMapping("/{deviceId}/schema")
-    public ApiResponse<CapabilitySchemaV2> schema(@PathVariable String deviceId) {
-        Optional<CapabilitySchemaV2> schema = capabilities.schemaOf(deviceId);
+    public ApiResponse<CapabilityManagementQuery.SchemaDocument> schema(@PathVariable String deviceId) {
+        var schema = capabilities.schema(deviceId);
         return schema.map(ApiResponse::ok)
                 .orElseGet(() -> ApiResponse.error(40400,
                         "capability schema not synced for device: " + deviceId));
@@ -58,37 +49,21 @@ public class CapabilityController {
 
     /** 动作目录，含 {@code usableIn} 与参数约束。 */
     @GetMapping("/{deviceId}/actions")
-    public ApiResponse<Map<String, Object>> actions(@PathVariable String deviceId) {
-        CapabilitySchemaV2 schema = capabilities.schemaOf(deviceId).orElse(null);
-        List<Map<String, Object>> actions = new ArrayList<>();
-        for (Map<String, Object> capabilityAction : capabilities.actions(deviceId)) {
-            Map<String, Object> action = new LinkedHashMap<>(capabilityAction);
-            String name = String.valueOf(action.get("name"));
-            actionCatalog.entryOf(schema, name).ifPresent(entry -> {
-                Map<String, Object> documentation = actionCatalog.documentation(schema, entry);
-                action.put("description", documentation.get("description"));
-                action.put("parameters", documentation.get("parameters"));
-            });
-            actions.add(action);
-        }
-        return ApiResponse.ok(Map.of(
-                "deviceId", deviceId,
-                "online", capabilities.online(deviceId),
-                "actions", actions));
+    public ApiResponse<CapabilityManagementQuery.ActionCatalogProjection> actions(@PathVariable String deviceId) {
+        return ApiResponse.ok(new CapabilityManagementQuery.ActionCatalogProjection(deviceId,
+                capabilities.online(deviceId), capabilities.documentedActions(deviceId)));
     }
 
     /** 可配置触发源目录。 */
     @GetMapping("/{deviceId}/triggers")
-    public ApiResponse<Map<String, Object>> triggers(@PathVariable String deviceId) {
-        return ApiResponse.ok(Map.of(
-                "deviceId", deviceId,
-                "online", capabilities.online(deviceId),
-                "triggers", capabilities.triggers(deviceId)));
+    public ApiResponse<CapabilityManagementQuery.TriggerCatalogProjection> triggers(@PathVariable String deviceId) {
+        return ApiResponse.ok(new CapabilityManagementQuery.TriggerCatalogProjection(deviceId,
+                capabilities.online(deviceId), capabilities.triggers(deviceId)));
     }
 
     /** 能力同步进度：定位"为什么这台设备还不能接业务"。 */
     @GetMapping("/{deviceId}/sync")
-    public ApiResponse<Map<String, Object>> sync(@PathVariable String deviceId) {
+    public ApiResponse<CapabilityManagementQuery.SyncProjection> sync(@PathVariable String deviceId) {
         return ApiResponse.ok(capabilities.sync(deviceId));
     }
 }

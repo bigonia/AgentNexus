@@ -15,6 +15,9 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 音频流状态：方向互斥、异常终止与超时兜底。
@@ -82,6 +85,15 @@ class AudioStreamServiceTest {
     void sameDirectionStartIsIdempotent() {
         service.start("dev-1", AudioStreamService.Direction.UPLINK);
         assertTrue(service.start("dev-1", AudioStreamService.Direction.UPLINK).ok());
+    }
+
+    @Test
+    @DisplayName("录音开始替换播放，录音期间拒绝新播放")
+    void concurrentOppositeStartsRemainMutuallyExclusive() {
+        assertTrue(service.start("device", AudioStreamService.Direction.DOWNLINK).ok());
+        assertTrue(service.start("device", AudioStreamService.Direction.UPLINK).ok());
+        assertEquals(AudioStreamService.Direction.UPLINK, service.directionOf("device"));
+        assertFalse(service.start("device", AudioStreamService.Direction.DOWNLINK).ok());
     }
 
     @Test

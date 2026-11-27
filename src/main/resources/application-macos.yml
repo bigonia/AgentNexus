@@ -4,6 +4,8 @@ spring:
   ai:
     mcp:
       client:
+        # 外部 Playwright 客户端按需开启，避免 npx 下载或握手阻塞基础服务启动。
+        enabled: ${SPRING_AI_MCP_CLIENT_ENABLED:false}
         stdio:
           connections:
             playwright:
@@ -13,7 +15,7 @@ spring:
                 - npx -y @playwright/mcp@latest
 
 sdui:
-  tts:
+  audio:
     ffmpeg-path: ffmpeg
   stt:
     whisper-path: /opt/homebrew/bin/whisper-cli

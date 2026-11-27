@@ -2,8 +2,8 @@ package com.zwbd.agentnexus.sdui.orchestration.store;
 
 import com.zwbd.agentnexus.sdui.orchestration.entity.PrimaryViewSnapshotEntity;
 import com.zwbd.agentnexus.sdui.orchestration.repo.PrimaryViewSnapshotRepository;
-import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewStore;
-import com.zwbd.agentnexus.sdui.v2.session.DeviceTenantContext;
+import com.zwbd.agentnexus.sdui.orchestration.contract.PrimaryViewSnapshotPort;
+import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,30 +21,31 @@ import java.util.Optional;
  *
  * <h2>租户怎么处理</h2>
  * <p>本表**不是租户表**（只有 {@code deviceId} 一个键，且写入方是设备线程）。归属列
- * {@code user_id} 在**新建行时**由 {@link DeviceTenantContext#ownerOf} 填上——
+ * {@code user_id} 在**新建行时**由 {@code DeviceTenantScope.ownerOf} 填上——
  * 与 {@code sdui_device.owner_user_id} 的语义一致。读取路径完全不涉及租户，
  * 因此设备线程与 HTTP 线程拿到的是同一份答案。</p>
  */
 @Slf4j
 @Component
-public class JpaPrimaryViewStore implements PrimaryViewStore {
+public class JpaPrimaryViewStore implements PrimaryViewSnapshotPort {
 
     private final PrimaryViewSnapshotRepository repository;
-    private final DeviceTenantContext deviceTenant;
+    private final DeviceTenantScope deviceTenant;
 
-    public JpaPrimaryViewStore(PrimaryViewSnapshotRepository repository, DeviceTenantContext deviceTenant) {
+    public JpaPrimaryViewStore(PrimaryViewSnapshotRepository repository, DeviceTenantScope deviceTenant) {
         this.repository = repository;
         this.deviceTenant = deviceTenant;
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<Snapshot> find(String deviceId) {
+    public Optional<PrimaryViewSnapshotPort.Snapshot> find(String deviceId) {
         if (deviceId == null || deviceId.isBlank()) {
             return Optional.empty();
         }
         return repository.findById(deviceId)
-                .map(entity -> new Snapshot(new LinkedHashMap<>(entity.getSection()), entity.getSceneId()));
+                .map(entity -> new PrimaryViewSnapshotPort.Snapshot(
+                        new LinkedHashMap<>(entity.getSection()), entity.getSceneId()));
     }
 
     @Override

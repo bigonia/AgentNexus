@@ -1,7 +1,11 @@
 package com.zwbd.agentnexus.sdui.v2.business;
 
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionToken;
+import com.zwbd.agentnexus.sdui.orchestration.contract.InteractionTokenStore;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -51,12 +55,16 @@ public class InteractionTokenService {
         this.store = store;
     }
 
-    public String issueTriggerToken(String deviceId, String triggerId, String contextRef) {
-        return issue(InteractionToken.Domain.TRIGGER, deviceId, triggerId, contextRef, null, null);
+    public String issueTriggerToken(String deviceId, String triggerId) {
+        return issue(InteractionToken.Domain.TRIGGER, deviceId, triggerId, null, null);
     }
 
-    public String issueReportToken(String deviceId, String triggerId, String contextRef) {
-        return issue(InteractionToken.Domain.REPORT, deviceId, triggerId, contextRef, null, null);
+    public String issueTriggerToken(String deviceId, String triggerId, String deploymentId) {
+        return issue(InteractionToken.Domain.TRIGGER, deviceId, triggerId, deploymentId, null);
+    }
+
+    public String issueReportToken(String deviceId, String triggerId, String deploymentId, String flowKey) {
+        return issue(InteractionToken.Domain.REPORT, deviceId, triggerId, deploymentId, flowKey);
     }
 
     /**
@@ -72,8 +80,14 @@ public class InteractionTokenService {
      * @param businessId 部署的业务；记进 {@code triggerId} 便于排查"这枚凭据属于哪个业务"
      */
     public String issueExternalCredential(String deviceId, String businessId, String deploymentId) {
-        return issue(InteractionToken.Domain.EXTERNAL, deviceId, businessId,
-                "deployment:" + deploymentId, deploymentId, null);
+        return issue(InteractionToken.Domain.EXTERNAL, deviceId, businessId, deploymentId, null);
+    }
+
+    /** Issue a fresh external credential and atomically revoke the deployment's previous external credentials. */
+    @Transactional
+    public String rotateExternalCredential(String deviceId, String businessId, String deploymentId) {
+        store.revokeExternalOfDeployment(deploymentId);
+        return issueExternalCredential(deviceId, businessId, deploymentId);
     }
 
     /**
@@ -83,10 +97,10 @@ public class InteractionTokenService {
      * {@code (deploymentId, 环节)}）。在知道之前留空是**如实的**——不猜一个占位值，
      * 那会让"token 指向哪个环节"看起来已经确定，实际是编的。</p>
      */
-    public String issue(InteractionToken.Domain domain, String deviceId, String triggerId, String contextRef,
+    public String issue(InteractionToken.Domain domain, String deviceId, String triggerId,
                         String deploymentId, String flowKey) {
         String token = generate(domain);
-        store.save(new InteractionToken(domain, token, deviceId, triggerId, contextRef,
+        store.save(new InteractionToken(domain, token, deviceId, triggerId,
                 deploymentId, flowKey, java.time.LocalDateTime.now(), null));
         return token;
     }
@@ -145,6 +159,10 @@ public class InteractionTokenService {
     /** 撤销某个部署签发的全部 token。D3：重部署即作废旧 token。 */
     public List<String> revokeAllOfDeployment(String deploymentId) {
         return store.revokeAllOfDeployment(deploymentId);
+    }
+
+    public List<String> retainOnlyOfDeployment(String deploymentId, List<String> keepTokens) {
+        return store.revokeAllOfDeploymentExcept(deploymentId, keepTokens == null ? List.of() : keepTokens);
     }
 
     public int triggerTokenCount() {

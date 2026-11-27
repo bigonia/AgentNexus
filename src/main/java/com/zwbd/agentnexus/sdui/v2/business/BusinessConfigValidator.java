@@ -151,18 +151,18 @@ public class BusinessConfigValidator {
     private void validateResponses(CapabilitySchemaV2 schema, TriggerBinding binding, String path, List<String> errors) {
         List<ResponseStep> responses = binding.responses();
         if (responses.size() < ResponseStep.MIN_PER_BINDING) {
-            errors.add(path + ".responses 不能为空（终端要求 1～"
+            errors.add(path + ".steps 不能为空（终端要求 1～"
                     + ResponseStep.MAX_PER_BINDING + " 个动作）");
             return;
         }
         if (responses.size() > properties.getMaxResponsesPerBinding()) {
-            errors.add(path + ".responses 数量 " + responses.size()
+            errors.add(path + ".steps 数量 " + responses.size()
                     + " 超过上限 " + properties.getMaxResponsesPerBinding());
         }
 
         int maxResponses = resolveMaxResponses(schema, binding);
         if (maxResponses > 0 && responses.size() > maxResponses) {
-            errors.add(path + ".responses 数量 " + responses.size()
+            errors.add(path + ".steps 数量 " + responses.size()
                     + " 超过终端为该 Trigger 声明的上限 " + maxResponses);
         }
 
@@ -178,7 +178,7 @@ public class BusinessConfigValidator {
         }
 
         for (int i = 0; i < responses.size(); i++) {
-            validateStep(schema, responses.get(i), path + ".responses[" + i + "]", errors);
+            validateStep(schema, responses.get(i), path + ".steps[" + i + "]", errors);
         }
     }
 
@@ -188,11 +188,11 @@ public class BusinessConfigValidator {
             errors.add(path + ".action 不能为空");
             return;
         }
-        // platform.interaction.report 是平台定义的专用 Response，终端能力 Schema 中未必声明为可绑定动作
+        // business.interaction 是 do:emit 事件，终端能力 Schema 中未必声明为可绑定动作
         if (V2Names.ACTION_PLATFORM_REPORT.equals(action)) {
             Object token = step.params().get("token");
             if (token == null || String.valueOf(token).isBlank()) {
-                errors.add(path + " platform.interaction.report 必须携带 token");
+                errors.add(path + " business.interaction 必须携带 token");
             } else {
                 int bytes = String.valueOf(token).getBytes(StandardCharsets.UTF_8).length;
                 if (bytes > TriggerBinding.REPORT_TOKEN_MAX_BYTES) {
@@ -213,6 +213,13 @@ public class BusinessConfigValidator {
         }
         if (!actionSpec.usableInBinding()) {
             errors.add(path + ".action 不允许用于本地绑定: " + action);
+        }
+        if ("feedback.rgb.set".equals(action) && step.params().containsKey("mode")) {
+            Object mode = step.params().get("mode");
+            if (!(mode instanceof String text)
+                    || !Set.of("solid", "blink", "breathe", "rainbow", "chase").contains(text)) {
+                errors.add(path + " 参数 mode 必须为 solid/blink/breathe/rainbow/chase");
+            }
         }
         validateParams(actionSpec, step.params(), path, errors);
     }

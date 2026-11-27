@@ -19,7 +19,7 @@ M10 的验收标准（BUSINESS_BUILDING §6 M10）：
       → ② 加界面资源（POST /editor/.../uis）→ 返回版本 + 校验结论
       → ③ 加环节（POST /editor/.../flows）→ 校验通过
       → ④ 加步骤（POST /editor/.../flows/{key}/steps）→ 校验通过
-      → ⑤ 资源抽屉（GET /editor/.../resources）→ 界面 + 值资源都列出、带产生位置
+      → ⑤ 资源抽屉（GET /editor/.../resources）→ 界面 + 触发值列出、带产生位置
       → ⑥ 类型不符一键插转换：构造 text→audio 不匹配 → validate 报 type_mismatch + converter
       → ⑦ 插转换步骤（POST /editor/.../convert）→ 校验通过
       → ⑧ 设初始界面（POST /editor/.../uis/{key}/initial）
@@ -41,6 +41,7 @@ import sys
 import urllib.error
 import urllib.request
 
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 BUSINESS_ID = "biz_m10_acceptance"
 
 
@@ -74,7 +75,7 @@ def http(base: str, method: str, path: str, body: dict | None = None) -> tuple[i
         request.add_header("Content-Type", "application/json")
     request.add_header("X-Space-Id", "default")
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with DIRECT_OPENER.open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
             return response.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as error:
@@ -103,7 +104,7 @@ def definition(business_id: str, dual: bool = False) -> dict:
         "devices": devices,
         "uis": [
             {"key": "local_main", "owner": "local", "template": "text_section",
-             "fields": {"title": "M10", "body": "待机"}},
+             "fields": {"title": "M10", "text": "待机"}},
         ],
         "flows": [],
         "mirror": False,
@@ -114,13 +115,13 @@ def run(base: str, check: Check) -> None:
     print(f"== M10 对拍 base={base} ==", flush=True)
     EDIT = "/api/v1/sdui/editor/businesses"
 
-    status, _ = http(base, "GET", "/api/v1/sdui/events/catalog")
+    status, _ = http(base, "GET", "/api/v1/sdui/catalog")
     if not check.add("平台就绪", status == 200, f"HTTP {status}"):
         return
 
     # ── 1. 建定义（编辑器打开前的已有草稿）────────────────────────────────
     status, body = http(base, "PUT",
-                        f"/api/v1/sdui/debug/business-definitions/{BUSINESS_ID}",
+                        f"/api/v1/sdui/businesses/{BUSINESS_ID}",
                         definition(BUSINESS_ID))
     if not check.add("1. 初始定义保存成功", status == 200 and body.get("code") == 20000,
                      f"HTTP {status} body={body}"):
@@ -129,7 +130,7 @@ def run(base: str, check: Check) -> None:
     # ── 2. 加界面资源 ──────────────────────────────────────────────────────
     status, body = http(base, "POST", f"{EDIT}/{BUSINESS_ID}/uis",
                         {"key": "peer_main", "owner": "local", "template": "text_section",
-                         "fields": {"title": "对端", "body": "..."}})
+                         "fields": {"title": "对端", "text": "..."}})
     d = _data(body)
     check.add("2. 加界面资源成功（版本 + 校验结论一起返回）",
               status == 200 and d.get("ok") is True and d.get("version", 0) >= 2,
@@ -184,17 +185,48 @@ def run(base: str, check: Check) -> None:
               status == 200 and bool(type_problems) and conv in ("ai.stt", "ai.tts"),
               f"HTTP {status} problems={type_problems}")
 
+    status, body = http(base, "GET", f"{EDIT}/{BUSINESS_ID}/resources")
+    d = _data(body)
+    resource_values = d.get("values") or []
+    trigger_value = next((value for value in resource_values
+                          if value.get("name") == "@transcribe.say"), None)
+    check.add("6a. 资源抽屉列出外部触发值及来源位置",
+              status == 200 and trigger_value is not None
+              and trigger_value.get("origin") == "flows[1].entry.values.say",
+              f"HTTP {status} values={resource_values}")
+
     # ── 7. 一键插转换步骤 ─────────────────────────────────────────────────
     #     上面那个环节里 ai.stt 要 audio 却给了 text（@transcribe.say），
-    #     正确修法是先插一步 ai.tts 把 text 转成 audio。这里验证 convert 端点本身：
-    #     在 blink 环节第 0 步前插一步 ai.tts。
+    #     正确修法是插入 ai.tts，并自动接好转换输入与 ai.stt 的 audio 入参。
     status, body = http(base, "POST",
-                        f"{EDIT}/{BUSINESS_ID}/flows/blink/convert?beforeStepIndex=0",
-                        {"converter": "ai.tts"})
+                        f"{EDIT}/{BUSINESS_ID}/flows/transcribe/convert?beforeStepIndex=0",
+                        {"converter": "ai.tts", "sourceReference": "@transcribe.say",
+                         "targetKind": "with", "targetName": "audio"})
     d = _data(body)
     check.add("7. 一键插入转换步骤成功（ai.tts，可删可换）",
-              status == 200 and d.get("ok") is True,
+              status == 200 and d.get("ok") is True
+              and (d.get("validation") or {}).get("ok") is True,
               f"HTTP {status} body={body}")
+    _, definition_body = http(base, "GET", f"/api/v1/sdui/businesses/{BUSINESS_ID}")
+    saved_definition = (_data(definition_body).get("definition") or {})
+    transcribe_flow = next((flow for flow in (saved_definition.get("flows") or [])
+                            if flow.get("key") == "transcribe"), {})
+    converter_names = ["@" + name.lstrip("@") for step in (transcribe_flow.get("steps") or [])
+                       if step.get("action") == "ai.tts"
+                       for name in (step.get("produces") or {}).values()]
+    _, resources_body = http(base, "GET", f"{EDIT}/{BUSINESS_ID}/resources")
+    resource_names = [value.get("name") for value in (_data(resources_body).get("values") or [])]
+    check.add("7a. AI 转换临时产物可留在定义中但不进入资源抽屉",
+              bool(converter_names) and all(name not in resource_names for name in converter_names),
+              f"converter={converter_names} resources={resource_names}")
+    converted_steps = transcribe_flow.get("steps") or []
+    check.add("7b. 转换动作输入/产出槽与消费步骤均自动接线",
+              len(converted_steps) >= 2
+              and converted_steps[0].get("with", {}).get("text") == "@transcribe.say"
+              and bool(converted_steps[0].get("produces", {}).get("audio"))
+              and converted_steps[1].get("with", {}).get("audio")
+              == "@" + str(converted_steps[0].get("produces", {}).get("audio", "")).lstrip("@"),
+              f"steps={converted_steps[:2]}")
     # 非法 converter 应拒绝
     status, body = http(base, "POST",
                         f"{EDIT}/{BUSINESS_ID}/flows/blink/convert?beforeStepIndex=0",
@@ -251,7 +283,7 @@ def run(base: str, check: Check) -> None:
     # ── 13. 双设备镜像成功 ────────────────────────────────────────────────
     dual_id = BUSINESS_ID + "_dual"
     status, body = http(base, "PUT",
-                        f"/api/v1/sdui/debug/business-definitions/{dual_id}",
+                        f"/api/v1/sdui/businesses/{dual_id}",
                         definition(dual_id, dual=True))
     if check.add("16. 双设备定义保存成功", status == 200 and body.get("code") == 20000,
                  f"HTTP {status}"):

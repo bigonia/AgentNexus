@@ -1,4 +1,4 @@
-"""sdui 旧协议簇引用图分析（P5c 前置）。
+"""SDUI 非 v2 主代码的引用图分析，用于旧路径清理审计。
 
 目的：把 §7「待清除模块清单」从粗估变成经引用图验证的可执行清单。
 
@@ -6,13 +6,18 @@
   f 可删 <=> f 的所有引用者也都可删         （引用者留在主代码就编译不过）
         且 f 没有实现"删除集外的工程内契约" （否则该契约会失去实现）
         且 f 不是接线 / 配置根             （否则被它注册的东西会静默消失）
-保留方 -> 可删集 的类型依赖 = P5c 必须逐条处理的改造点。
+保留方 -> 候选池的类型依赖 = 清理前必须逐条处理的改造点。
+
+当前目标架构的 orchestration、device 与 v2 包都是保留核心；controller/debug 仍作为
+迁移边界单独投影，确认其前端/验收脚本消费者后再裁剪。不要把 orchestration 加回待删池，
+否则新的业务域模型会被误报成旧路径候选。
 
 接线根的必要性（2026-09-18 修正）：
   `WebSocketConfig` 被 `@Configuration` 装配后自身零显式引用者，但它**注册了 `/ws/sdui/v2`**。
   只按前两条判定会把它归入 A 类，照着删就会把 v2 接入端点点掉——而且编译、测试都不会报错。
   框架回调（`WebSocketConfigurer` 等）与 `@Configuration` 类必须当作根：它们的作用是"把别人接上"，
   删除它们的后果不体现在引用图上。
+  同理，`@Scheduled` / `@EventListener` 等框架方法回调也使其宿主类成为根。
 """
 import os
 import re
@@ -34,6 +39,10 @@ FRAMEWORK_CALLBACKS = {
     'SchedulingConfigurer', 'WebServerFactoryCustomizer', 'ServletContextInitializer',
     'ApplicationContextInitializer', 'ApplicationListener', 'CommandLineRunner',
     'ApplicationRunner', 'BeanPostProcessor', 'BeanFactoryPostProcessor', 'Filter',
+}
+FRAMEWORK_METHOD_CALLBACKS = {
+    '@Scheduled', '@EventListener', '@JmsListener', '@KafkaListener',
+    '@RabbitListener', '@PostConstruct', '@PreDestroy',
 }
 
 
@@ -130,6 +139,8 @@ def is_wiring_root(fqcn):
     """接线 / 配置根：删除后果不体现在引用图上，不可作为可删候选。"""
     if CONFIG_ANNOTATION in info[fqcn]['body']:
         return True
+    if any(annotation in info[fqcn]['body'] for annotation in FRAMEWORK_METHOD_CALLBACKS):
+        return True
     return bool(extern_supertypes(fqcn) & FRAMEWORK_CALLBACKS)
 
 
@@ -146,9 +157,11 @@ non_v2 = {f for f in main_path if f.startswith(SDUI + '.')
 v2 = {f for f in main_path if f == V2 or f.startswith(V2 + '.')}
 outside = {f for f in main_path if not f.startswith(SDUI + '.')}
 
-KEEP_PKG = (V2, SDUI + '.ui', SDUI + '.workflow', SDUI + '.artifact',
+KEEP_PKG = (V2, SDUI + '.ui', SDUI + '.artifact',
             SDUI + '.repo', SDUI + '.model', SDUI + '.dto',
-            SDUI + '.controller', SDUI + '.debug', SDUI + '.resources')
+            SDUI + '.controller', SDUI + '.debug', SDUI + '.resources',
+            SDUI + '.orchestration', SDUI + '.capability',
+            SDUI + '.device')
 
 
 def in_keep(f):
@@ -163,7 +176,7 @@ def kind(f):
     if f in WIRING:
         return 'wire'
     if any(f == p or f.startswith(p + '.') for p in
-           (V2, SDUI + '.ui', SDUI + '.workflow', SDUI + '.artifact',
+           (V2, SDUI + '.ui', SDUI + '.artifact',
             SDUI + '.repo', SDUI + '.model', SDUI + '.dto', SDUI + '.resources')):
         return 'ui'
     if f.startswith(SDUI + '.controller'):
@@ -221,7 +234,7 @@ for f in v2:
 for t, users in sorted(hb.items()):
     print(f'  {t.replace(SDUI + ".", ""):44s} <- '
           + ', '.join(u.rsplit('.', 1)[1] for u in sorted(users)))
-print(f'  共 {len(hb)} 个，P5c 必须保留')
+print(f'  共 {len(hb)} 个，清理前必须保留')
 out_ref = {t for f in outside for t in refs[f] if t in non_v2}
 print(f'\n=== sdui 之外的主代码引用的 sdui 非 v2 类: {len(out_ref)} ===')
 for t in sorted(out_ref):
@@ -233,7 +246,7 @@ for pkg in sorted(by_pkg):
     for n in sorted(by_pkg[pkg]):
         print(f'     {n}')
 
-print(f'\n=== B 类：保留方 -> A 类的类型依赖（P5c 改造点）===')
+print(f'\n=== B 类：保留方 -> A 类的类型依赖（清理前改造点）===')
 edges = defaultdict(set)
 for f in sorted(KEEP | (POOL - DEL)):
     src = f if f in KEEP else f
@@ -268,7 +281,7 @@ for t in test_path:
             if m in DEL}
     if hits:
         test_refs[t] = hits
-print(f'\n=== 释放容量：裁掉某个控制层类能释放多少待删类（P5c 执行顺序依据）===')
+print(f'\n=== 释放容量：裁掉某个控制层类能释放多少待删类（改造顺序依据）===')
 print('  口径：把该类视为已删除后重跑收敛，看 A 类增量。')
 print('  "引用 N 个"只是它碰到多少滞留类，不等于能释放——那些类可能另有保留方引用。')
 stuck = POOL - DEL
@@ -295,14 +308,13 @@ if WIRING:
         print(f'  {f.replace(SDUI + ".", ""):42s} 依据 {why:24s} '
               f'引用 {len(blocked)} 个池内类: {", ".join(blocked)[:44]}')
 
-print(f'\n=== 保留闭包：KEEP 沿类型引用可达的候选池类（P5c 的不可删清单）===')
-print('  为什么不用"直接引用者是不是 ui / workflow"来筛：那会漏掉被保留方**间接**依赖的类。')
-print('  例：ui.SduiUiTemplateService -> section.SectionTypeCatalog -> event.EventCatalogLoader'
-      ' -> event.EventDefinition。')
-print('  EventDefinition 的直接引用者全在候选池，但它实际上删不掉。')
+print(f'\n=== 保留闭包：KEEP 沿类型引用可达的候选池类（不可删清单）===')
+print('  为什么不用"直接引用者是不是 UI / 业务编排"来筛：那会漏掉被保留方**间接**依赖的类。')
+print('  例：保留方经界面目录引用模板目录，再由模板目录引用事件元数据。')
+print('  逐层闭包可以避免只看直接引用而误删间接依赖。')
 print('  保留闭包 = 从 KEEP 出发沿 refs / supers 可达的池内类；它们出现在可删集里即为误判。')
 print('  种子要排除"已知待裁剪层"：① 接线根（WebSocketConfig 只留 v2 端点注册，把它当种子会')
-print('  将 SduiWebSocketHandler -> MessageRouter -> DeviceSessionManager 整条旧链误判为保留）；')
+print('  把待删控制层的引用当成保留根，会将整条待清理链误判为保留）；')
 print('  ② controller / debug 层（§7.2 已列为待裁，它们当前的引用是改造点而非保护）。')
 
 CUT_LAYERS = {f for f in KEEP
@@ -341,7 +353,7 @@ POOL2 = non_v2 - KEEP2
 DEL2 = converge(POOL2, KEEP2)
 print(f'\n=== 推演：控制层（controller / debug）裁剪完成后 ===')
 print(f'  可整文件删: {len(DEL2)}（当前 {len(DEL)}，增加 {len(DEL2) - len(DEL)}）')
-print('  注意：推演把 controller / debug 整体视为已移除，但 P5c 实际是"改写为读 v2"而非删除；')
+print('  注意：推演把 controller / debug 整体视为已移除，实际应逐个改写到当前 v2 服务，而非整体删除；')
 print('        端点是否仍被前端调用由 scripts/sdui-front-paths.py 判定（引用图判断不了）。')
 extra = sorted(DEL2 - DEL)
 by_pkg2 = defaultdict(list)
@@ -357,7 +369,7 @@ still = sorted(POOL2 - DEL2)
 def protectors_of(t):
     """把 t 拖住的**保留层入口**：从 t 沿反引用上溯（限定在候选池内），收口到 KEEP2 成员。
 
-    t 常常不是被保留方**直接**引用，而是陷在旧协议簇的内部循环里——循环本身不是保护，
+    t 常常不是被保留方**直接**引用，而是陷在非 v2 代码内部循环里——循环本身不是保护，
     真正需要逐条处理的是那个把循环挂到保留层上的入口。返回空集表示它已无保留层引用者
     （纯内部循环或已彻底孤立），这类随循环一起消失，不需要单独改造。
     """
@@ -383,8 +395,8 @@ for f in still:
         orphans.append(f)
 
 print(f'\n  推演后仍留在池中: {len(still)}')
-print('  它们不是"被 ui / v2 引用"——多数陷在旧协议簇的内部循环里。下方给出把每一类')
-print('  拖住的**保留层入口**，这才是 P5c 必须逐条处理的阻塞源（按拖住的类数排序）：')
+print('  它们不是"被 UI / v2 引用"——多数陷在非 v2 代码内部循环里。下方给出把每一类')
+print('  拖住的**保留层入口**，这是逐项改造时需处理的阻塞源（按拖住的类数排序）：')
 for r in sorted(by_root, key=lambda x: (-len(by_root[x]), x)):
     names = sorted(t.replace(SDUI + '.', '') for t in by_root[r])
     more = '' if len(names) <= 5 else f' … 另 {len(names) - 5} 个'
