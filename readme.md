@@ -4,7 +4,7 @@ AgentNexus 是面向智能终端的 Server-Driven UI（SDUI）后端。终端仅
 
 ## 快速开始
 
-运行环境：JDK 17、PostgreSQL 15+（使用 RAG 时需 pgvector）。开发默认配置可直接启动：连接本机 `rag_db`，使用配置文件中的本地开发凭据和仅供本地使用的 JWT key；Flyway 启动时按 `src/main/resources/db/migration/` 执行增量迁移（当前至 V48），随后 Hibernate `validate` 检查映射。PostgreSQL 需预装 pgvector，数据库用户需有创建扩展的权限。bootstrap 只创建/补齐当前应用 schema 和索引，不执行旧表/旧列 cutover；旧数据清理仍须单独备份、核对和执行。生产环境不得沿用开发凭据或 JWT key，应通过部署环境的安全配置覆盖。
+运行环境：JDK 17、PostgreSQL 15+（使用 RAG 时需 pgvector）。开发默认配置可直接启动：连接本机 `rag_db`，使用配置文件中的本地开发凭据和仅供本地使用的 JWT key；Flyway 启动时按 `src/main/resources/db/migration/` 执行增量迁移（当前至 V50），随后 Hibernate `validate` 检查映射。PostgreSQL 需预装 pgvector，数据库用户需有创建扩展的权限。bootstrap 只创建/补齐当前应用 schema 和索引，不执行旧表/旧列 cutover；旧数据清理仍须单独备份、核对和执行。生产环境不得沿用开发凭据或 JWT key，应通过部署环境的安全配置覆盖。
 
 基础 Web/API 启动不依赖外部 MCP stdio 服务；macOS 配置也默认关闭可选客户端，平台自身提供给 Agent 的 MCP 接口不受影响。需要内置 Playwright MCP 客户端时，设置 `SPRING_AI_MCP_CLIENT_ENABLED=true`，使用对应平台配置，并确保本机 `npx` 命令及服务可用。
 

@@ -1,5 +1,7 @@
 # Agent 优先的统一业务内核设计
 
+实施进展：用户已要求开始代码调整，统一创作基础首轮已落码，安装运行和旧体系切换尚未完成，详见[实施记录](UNIFIED_APP_IMPLEMENTATION.md)。下文仍是整体目标设计，未实现项不得当作当前功能。
+
 日期：2026-11-27。状态：讨论中、待实施设计；本文不代表现有接口或功能已经变更。整体取舍、最终讨论口径与未决事项以[平台整体功能裁剪记录](PLATFORM_FEATURE_REDUCTION.md)为入口；具体工具、表结构与限额为设计建议。当前实现仍以[项目实现基线](../PROJECT_BASELINE_GUIDE.md)为准。
 
 ## 1. 目标与取舍
@@ -34,7 +36,7 @@
 
 - `name`、`description`：用途说明。
 - `roles`：逻辑设备角色，不包含真实设备 ID；首版最多 8 个。
-- `views`：命名页面，模板与字段；字段支持类型化绑定。
+- `views`：命名页面，模板与字段；字段支持类型化绑定。原生模板按本轮裁剪收敛为文本、指标卡、菜单，使用固定外观；Canvas 仅保留静态作品。具体范围见[整体裁剪记录第 5 节](PLATFORM_FEATURE_REDUCTION.md#五原生-ui-与-canvas-裁剪)。本轮不调整 Lua 的定义、引用和部署机制。
 - `operations`：具名操作，每个操作声明 inputSchema、outputSchema 和顺序 steps。
 - `entries`：按钮、菜单、external、open 等入口，指定调用的操作及输入映射。external 明确列出允许导出的操作。
 - `stateSchema`：可选的安装实例状态与初始值。

@@ -36,6 +36,8 @@ Studio 业务包含名称、用途、设备角色、页面、触发环节、有�
 
 ## Studio、工作流 V2 与事件互动
 
+统一业务已新增 `app_contract/app_review/app_save/app_list/app_get`、安装 `app_install/app_status/app_control` 与运行 `app_invoke/app_run`，通过 MCP `apps` 分组发现。新模型按逻辑角色、命名页面、具名操作和入口组织，支持草稿校验、持久保存、安装（冻结修订、角色绑定设备、归属与页面模板能力校验、逐设备就绪状态）与运行（FIFO 串行、ref/literal 求值、state.set 写回实例状态、if、operation 调用、page.open、设备动作）。产物侧已落地元数据、字节上传与引用保留（按 sha256 去重落盘、归属校验、引用保留、过期回收）。处理器等待经 `process` 步骤建立检查点，`app_run` 报 result_ready 后 `app_resume` 续接。**尚未完成**：终端规则下发（terminalRulesInstalled=false）、外部调用文件授权与凭据；不能与下述现行 Studio/V2 标识和 JSON 混用。范围及验证见[实施记录](../../implementation/2026-11-27/UNIFIED_APP_IMPLEMENTATION.md)。
+
 Studio 业务继续提供人工编辑、Agent HTTP/MCP 创作和部署。MCP 使用统一四入口，studio_* 操作按需发现。用户 Token 默认具有创作和部署权限，但仍需资源归属与有效身份检查。
 
 工作流 V2 是独立完整 JSON 模型，支持校验、保存、启用、输入、条件分支、持久应用和处理器续接，详见[V2 接入](2026-10-30/WORKFLOW_V2_ACCESS.md)。同一工作流运行 FIFO，编辑等待未结束运行及队列完成；工作流 review/save 仍接收 expectedRevision 并返回 revisionMatches，保存使用执行编辑时的最新修订，不因传入旧修订直接拒绝；启用、运行及应用配置的冻结修订检查仍保留。这不取消 Studio 保存的编辑修订检查。

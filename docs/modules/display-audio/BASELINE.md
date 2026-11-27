@@ -30,23 +30,19 @@ AgentNexus 是服务端驱动小型终端的平台：终端执行本地显示、
 
 页面主要有模板化 Section、图片和 Canvas 三种展示方式。Section 使用有限模板和字段，而不是任意网页；支持的模板和字段容量受终端能力约束。
 
-平台当前提供以下 Section 模板目录，设备实际可用项仍由能力声明限定：
+平台当前提供以下 Section 模板目录（原生模板已收敛为三类），设备实际可用项仍由能力声明限定：
 
 | 模板名 | 展示用途 |
 | --- | --- |
 | `text_section` | 文本信息、说明或结果 |
-| `status_section` | 状态信息 |
 | `metrics_section` | 多项指标 |
-| `chart_section` | 趋势图 |
-| `distribution_section` | 分布图 |
-| `gauge_section` | 仪表盘 |
 | `menu_section` | 可选择的菜单项及确认动作 |
 
-当前接入使用 Command Schema 10 / UI Schema 4，重新连接后均需完成双 Schema 协商并等待 device.ready。
+当前接入使用 Command Schema 10 / UI Schema 5，重新连接后均需完成双 Schema 协商并等待 device.ready。
 
-模板页面由 `display.section.set` 下发。普通图片先查询屏幕尺寸，再合成同尺寸、不透明的 PNG/JPEG，使用 `display.image.begin` 和带 transfer_id/offset 的 0x21 分块传输，每块等待确认，最后等待 displayed 才更新画面快照及规则组；失败保留旧视图。`display.image.end` 只用于取消接收，不再用于提交显示。Canvas 独立使用索引色 0x22 帧及 `display.canvas.open/close`，保留调色板和帧率控制。
+模板页面由 `display.section.set` 下发。普通图片先查询屏幕尺寸，再合成同尺寸、不透明的 PNG/JPEG，使用 `display.image.begin` 和带 transfer_id/offset 的 0x21 分块传输，每块等待确认，最后等待 displayed 才更新画面快照及规则组；失败保留旧视图。`display.image.end` 只用于取消接收，不再用于提交显示。Canvas 独立使用索引色 0x22 帧及 `display.canvas.open/close`，仅保留单张静态画面，不再有帧率或帧序列控制。
 
-原生主题提供背景、主要文字、次要文字和强调色，设置后需重发原生模板，重启恢复默认。可选 Lua UI 复用模板数据；上传 Lua 资源、选择脚本、显式重启、重新握手后查询实际加载状态是不同步骤。菜单、图片和 Canvas 不经过 Lua 覆盖。
+原生 UI 使用终端固定外观，不再提供主题、色调或自定义配色配置；屏幕亮度仍作为设备控制能力保留。可选 Lua UI 复用模板数据；上传 Lua 资源、选择脚本、显式重启、重新握手后查询实际加载状态是不同步骤。菜单、图片和 Canvas 不经过 Lua 覆盖。
 
 新的网络或 SD 播放直接替换旧播放。平台先停止旧 PCM 生产者，再发送新 start，旧生产者和迟到回执不能停止或覆盖新会话。录音准备、录制和上传收尾仍由终端以 busy 拒绝冲突。网络 stop 默认排空输入，取消使用 immediate=true，排空请求成功不等于扬声器已播完。
 

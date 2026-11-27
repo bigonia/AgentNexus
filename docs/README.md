@@ -22,7 +22,9 @@ Lua 页面平台化创作见 [设计方案](modules/agent/2026-11-26/LUA_AUTHORI
 
 ## 整体实现
 
-[平台整体功能裁剪记录（2026-11-27）](implementation/2026-11-27/PLATFORM_FEATURE_REDUCTION.md)：持续记录各模块保留、删除和合并方向。当前已讨论 Agent 唯一业务创作、统一编排内核、菜单页面及终端本地下沉；方案待实施，其他模块后续补充。[统一业务内核设计](implementation/2026-11-27/AGENT_BUSINESS_KERNEL_DESIGN.md)保存具体草案与终端源码评估。
+[统一业务内核实施记录（2026-11-27）](implementation/2026-11-27/UNIFIED_APP_IMPLEMENTATION.md)：首轮已接入统一定义、页面菜单与动作链校验、执行位置候选、按修订保存及 MCP apps 分组；仅草稿阶段，安装运行和旧体系切换尚未完成。
+
+[平台整体功能裁剪记录（2026-11-27）](implementation/2026-11-27/PLATFORM_FEATURE_REDUCTION.md)：持续记录各模块保留、删除和合并方向。当前已讨论 Agent 唯一业务创作、统一编排内核、菜单页面及终端本地下沉；其中「原生 UI 与 Canvas 裁剪」已在平台/终端/前端完成源码级实施（原生模板收敛为文本/指标卡/菜单、删除主题配置、Canvas 仅静态画面），旧内容切换见[切换清单](implementation/2026-11-27/UI_REDUCTION_MIGRATION_LIST.md)。其他模块后续补充。[统一业务内核设计](implementation/2026-11-27/AGENT_BUSINESS_KERNEL_DESIGN.md)保存具体草案与终端源码评估。
 
 [外部调用与部署安装状态修复（2026-11-25）](implementation/2026-11-25/EXTERNAL_INVOCATION_REPAIR.md)：部署安装状态单独展示、原部署重试指导、V2 external 后台应用启用、Studio 外部凭据认证及公网代理模板；代码检查通过，线上发布和真机联调待完成。
 
