@@ -17,7 +17,7 @@
 
 所有状态光晕在终端本地循环1600毫秒，切页销毁，不经平台逐帧下发。结果页保持到下一次内容或导航，不自动返回旧画面。首页上的 Agent 内容也持续保留，不在10秒后恢复已过期的 Thinking。其他前台页面继续使用现有展示时长控制。
 
-指示灯与状态页同色板联动：Thinking 呼吸灯（首页强调蓝）、成功闪绿、失败/中断/超时闪红；结果闪灯约4秒后熄灭，页面结果继续保留。离开首页（切应用、选择页、调试页）立即熄灯；设备未声明 `feedback.rgb.set` 时不联动。灯效同样是终端本地动画，平台只下一次颜色与模式，不逐帧下发。
+指示灯与状态页同色板联动：Thinking 呼吸灯（首页强调蓝）、成功闪绿、失败/中断/超时闪红；结果闪灯约4秒后熄灭，页面结果继续保留。离开首页（切应用、选择页、调试页）立即熄灯；设备未声明 `feedback.rgb.set` 时不联动。灯效同样是终端本地动画，平台只下一次颜色与模式，不逐帧下发。设备重连或平台重启后回到首页时补发一次关灯，避免上一轮的本地灯效残留。
 
 ## 客户端 Hook 如何上报
 
@@ -66,7 +66,7 @@ python3 scripts/agent-home-hook.py --state completed --session-id SESSION --turn
 
 DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPromptSubmit`→`started`、`Stop`→`completed`，由客户端适配器保存本轮 `startedAt` 并在结束时带回，并按会话 `cwd` 限定只对 AgentNexus 工作区上报；失败/中断没有独立钩子事件，中断轮次可能停在 Thinking 直到5分钟超时。适配器在两处受约束：钩子在客户端沙箱里运行，只能写工作区和 `/tmp`（`~/.dsh` 会被拒），所以 `startedAt` 状态与事件日志放 `/tmp/agent-home-hook/`；轮次事件由客户端给出，模型不参与。实测 `started`/`completed` 均 `displayed:true`。其他客户端适配仍待联调。
 
-脚本默认**异步派发**：把事件交给后台进程后立即返回（实测约0.1秒），HTTP 等待（最多15秒，跨公网到 sdui.wavelets.cn 单次约4秒）发生在后台，平台不可达时只丢一次状态反馈，不占用客户端轮次、也不阻断Agent的实际任务。`ANX_HOME_SYNC=1` 可切回同步发送用于调试；`ANX_HOME_LOG` 指定文件后每次上报追加一行结果（`displayed` / `reason` / `rejected` / `unavailable`），便于排查终端没反应的原因。参数或环境变量缺失、配置错误时脚本只写 stderr、**退出码恒为 0**——Codex/Claude 钩子协议把退出码 2 当作阻塞决策，不能用来报错。不要依赖钩子配置里的 `async: true`（DSH 钩子桥接会跳过异步钩子），异步由脚本自身完成。不要向模型回灌Hook输出。不要把API错误盲目转成完成上报。
+脚本默认**异步派发**：把事件交给后台进程后立即返回（实测约0.1秒），HTTP 等待（最多15秒，跨公网到 sdui.wavelets.cn 单次约4秒）发生在后台，平台不可达时只丢一次状态反馈，不占用客户端轮次、也不阻断Agent的实际任务。网关类瞬时失败（HTTP 502/503/504、连接错误、超时）会自动重试，间隔2秒、最多3次，避免一次抖动把终端留在 Doing；重复上报由平台按轮次去重。`ANX_HOME_SYNC=1` 可切回同步发送用于调试；`ANX_HOME_LOG` 指定文件后每次上报追加一行结果（`displayed` / `reason` / `rejected` / `unavailable`），便于排查终端没反应的原因。参数或环境变量缺失、配置错误时脚本只写 stderr、**退出码恒为 0**——Codex/Claude 钩子协议把退出码 2 当作阻塞决策，不能用来报错。不要依赖钩子配置里的 `async: true`（DSH 钩子桥接会跳过异步钩子），异步由脚本自身完成。不要向模型回灌Hook输出。不要把API错误盲目转成完成上报。
 
 ## 最小控制规则
 
@@ -83,6 +83,6 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 契约升级为 **Command Schema 10 / UI Schema 6**，平台与终端需一起更新；不保留UI5兼容通道，旧固件会被版本协商拒绝。不要只更新平台后将“在线但未就绪”误判为连接故障。
 
-后端编译通过；执行态覆盖旧轮/重复开始、显式结果保留、离开首页不抢屏、无开始不结束四项用例，并运行已有Schema协商与页面工具用例。Studio执行类型检查和构建。指示灯链路已实测：`doing` 呼吸 → `success` 闪绿 → 约6秒后关闭（日志 `首页状态灯已下发/已关闭`），以终端确认 `feedback.rgb.set` 为成功条件；灯光经 `RgbCommandControl` 令牌保护，避免旧轮清理覆盖新请求。上报脚本异步化已验证：指向不可达地址时 Hook 约0.1秒返回（同步模式需等满15秒超时），参数/配置错误退出码为0、不阻塞客户端。MCP 上报已实测 sd1 完成 Thinking→OK! 下发（`displayed:true`）；DeepSeek Harness 适配器已用真实 Token 走 HTTP 通道实测 `started`/`completed` 均 `displayed:true`（跨公网单次约4秒，异步不影响轮次）。按终端仓库约定未构建固件、未刷机，sd1页面/按键/音频清理、动画流畅度和资源占用均待真实平台联调。本机外部Agent的 Hook 现装在 DSH 侧（`dsh-hooks-codex` 桥接，配置在用户目录，不入仓库）。
+后端编译通过；执行态覆盖旧轮/重复开始、显式结果保留、离开首页不抢屏、无开始不结束四项用例，并运行已有Schema协商与页面工具用例。Studio执行类型检查和构建。指示灯链路已实测：`doing` 呼吸 → `success` 闪绿 → 约6秒后关闭（日志 `首页状态灯已下发/已关闭`），以终端确认 `feedback.rgb.set` 为成功条件；灯光经 `RgbCommandControl` 令牌保护，避免旧轮清理覆盖新请求。重连补齐关灯也已实测（设备断线重连后回到首页时 `首页状态灯已关闭（重连补齐）`），用于清理断线瞬间未能关闭的灯效。上报脚本异步化已验证：指向不可达地址时 Hook 约0.1秒返回（同步模式需等满15秒超时），参数/配置错误退出码为0、不阻塞客户端。MCP 上报已实测 sd1 完成 Thinking→OK! 下发（`displayed:true`）；DeepSeek Harness 适配器已用真实 Token 走 HTTP 通道实测 `started`/`completed` 均 `displayed:true`（跨公网单次约4秒，异步不影响轮次）。按终端仓库约定未构建固件、未刷机，sd1页面/按键/音频清理、动画流畅度和资源占用均待真实平台联调。本机外部Agent的 Hook 现装在 DSH 侧（`dsh-hooks-codex` 桥接，配置在用户目录，不入仓库）。
 
 字表包含首页固定文案所需汉字，但当前终端工作区缺少 `fonts/NotoSansSC-Regular.ttf` 和部署子集，尝试生成字体因缺少源文件停止。需按终端 `docs/modules/fonts/BASELINE.md` 准备源字体、生成和部署子集，并检查实机缺字；不能靠替换业务文案回避。

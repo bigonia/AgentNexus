@@ -4,6 +4,7 @@ import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
 import com.zwbd.agentnexus.sdui.v2.debug.PlatformRequestDispatcher;
 import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
+import com.zwbd.agentnexus.sdui.v2.session.DeviceRuntimeReadyEvent;
 import com.zwbd.agentnexus.sdui.v2.transport.DeviceTaskExecutor;
 import com.zwbd.agentnexus.sdui.v2.transport.RgbCommandControl;
 import lombok.RequiredArgsConstructor;
@@ -192,6 +193,26 @@ public class HomeExecutionService {
                 execution.lightDue = 0;
             }
         });
+    }
+
+    /**
+     * The terminal keeps its local light animation across a reconnect or a platform restart,
+     * so switching back to home must also stop whatever indicator an earlier turn left running.
+     */
+    @EventListener
+    public void ready(DeviceRuntimeReadyEvent event) {
+        String device = event.deviceId();
+        tasks.execute(device, "home.light.reset", () -> tenants.runWith(device, () -> {
+            var execution = executions.get(device);
+            if (execution != null && execution.lightToken != null) return;
+            if (!home(device)) return;
+            try {
+                dispatcher.ordinaryOperation(() -> dispatcher.dispatch(device, LIGHT_OFF, Map.of()));
+                log.info("首页状态灯已关闭（重连补齐）: device={}", device);
+            } catch (RuntimeException error) {
+                log.info("首页状态灯关闭失败（重连补齐）: device={}, error={}", device, error.getMessage());
+            }
+        }));
     }
 
     @EventListener

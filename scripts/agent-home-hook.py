@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -52,6 +53,11 @@ def note(message):
             pass
 
 
+ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 2
+TRANSIENT_STATUS = {502, 503, 504}
+
+
 def deliver(args):
     base, token, device = configuration()
     body = dict(deviceId=device, sessionId=args.session_id, turnId=args.turn_id,
@@ -61,29 +67,41 @@ def deliver(args):
     request = urllib.request.Request(base + '/api/v1/sdui/agent/home/execution',
                                      data=json.dumps(body).encode(), method='POST',
                                      headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
-    try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            result = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = ''
+    for attempt in range(1, ATTEMPTS + 1):
         try:
-            payload = json.load(error)
-            detail = payload.get('reason') or payload.get('error') or ''
-        except (ValueError, OSError):
-            pass
-        note(f'{args.state} {args.turn_id}: rejected HTTP {error.code} {detail}'.rstrip())
+            with urllib.request.urlopen(request, timeout=15) as response:
+                result = json.load(response)
+        except urllib.error.HTTPError as error:
+            detail = ''
+            try:
+                payload = json.load(error)
+                detail = payload.get('reason') or payload.get('error') or ''
+            except (ValueError, OSError):
+                pass
+            if error.code in TRANSIENT_STATUS and attempt < ATTEMPTS:
+                # A gateway blip must not leave the terminal stuck in "doing".
+                time.sleep(RETRY_DELAY_SECONDS)
+                continue
+            note(f'{args.state} {args.turn_id}: rejected HTTP {error.code} {detail}'.rstrip())
+            return
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt < ATTEMPTS:
+                time.sleep(RETRY_DELAY_SECONDS)
+                continue
+            # Status feedback is best effort and must not block the user's actual Agent task.
+            note(f'{args.state} {args.turn_id}: unavailable ({error})')
+            return
+        except ValueError as error:
+            note(f'{args.state} {args.turn_id}: invalid response ({error})')
+            return
+        if result.get('ok') is False:
+            note(f'{args.state} {args.turn_id}: rejected ({result.get("reason") or result.get("error")})')
+            return
+        detail = f'displayed={bool(result.get("displayed"))}'
+        if result.get('reason'):
+            detail += f' reason={result.get("reason")}'
+        note(f'{args.state} {args.turn_id}: {detail}')
         return
-    except (urllib.error.URLError, TimeoutError, ValueError) as error:
-        # Status feedback is best effort and must not block the user's actual Agent task.
-        note(f'{args.state} {args.turn_id}: unavailable ({error})')
-        return
-    if result.get('ok') is False:
-        note(f'{args.state} {args.turn_id}: rejected ({result.get("reason") or result.get("error")})')
-        return
-    detail = f'displayed={bool(result.get("displayed"))}'
-    if result.get('reason'):
-        detail += f' reason={result.get("reason")}'
-    note(f'{args.state} {args.turn_id}: {detail}')
 
 
 def launch(argv):

@@ -2,8 +2,11 @@ package com.zwbd.agentnexus.sdui.scene;
 
 import com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
+import com.zwbd.agentnexus.sdui.v2.capability.CapabilitySchemaV2;
 import com.zwbd.agentnexus.sdui.v2.debug.PlatformRequestDispatcher;
 import com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher;
+import com.zwbd.agentnexus.sdui.v2.session.DeviceDisconnectedEvent;
+import com.zwbd.agentnexus.sdui.v2.session.DeviceRuntimeReadyEvent;
 import com.zwbd.agentnexus.sdui.v2.transport.DeviceTaskExecutor;
 import com.zwbd.agentnexus.sdui.v2.transport.PlatformRequestService;
 import com.zwbd.agentnexus.sdui.v2.transport.RgbCommandControl;
@@ -27,8 +30,10 @@ class HomeExecutionServiceTest {
     private final PlatformRequestDispatcher dispatcher = mock(PlatformRequestDispatcher.class);
     private final RgbCommandControl rgb = mock(RgbCommandControl.class);
     private final CapabilityQueryService capabilities = mock(CapabilityQueryService.class);
+    private final DeviceTaskExecutor tasks = mock(DeviceTaskExecutor.class);
+    private final DeviceTenantScope tenants = mock(DeviceTenantScope.class);
     private final HomeExecutionService service = new HomeExecutionService(scenes, registry, views,
-            mock(DeviceTaskExecutor.class), mock(DeviceTenantScope.class), dispatcher, rgb, capabilities);
+            tasks, tenants, dispatcher, rgb, capabilities);
     private final AtomicLong revision = new AtomicLong();
     private long started;
 
@@ -78,5 +83,27 @@ class HomeExecutionServiceTest {
     @Test void missingStartCannotTurnAnUnrelatedPageIntoSuccess() {
         assertThat(report("turn", started, "completed")).containsEntry("displayed", false);
         verify(views, never()).deliver(anyString(), any(), anyString());
+    }
+
+    @Test void reconnectClearsTheIndicatorLeftRunningByThePreviousTurn() {
+        when(capabilities.actions("device")).thenReturn(List.of(
+                new CapabilitySchemaV2.ActionSpec("feedback.rgb.set", List.of(), List.of("request"))));
+        when(dispatcher.ordinaryOperation(any())).thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get());
+        when(dispatcher.dispatch(eq("device"), anyString(), any())).thenReturn(
+                new PlatformRequestDispatcher.Result("id", "feedback.rgb.set", true, null, true, true, Map.of()));
+        when(rgb.capture(any())).thenAnswer(invocation -> new RgbCommandControl.Captured<>(
+                ((Supplier<?>) invocation.getArgument(0)).get(), "light-token"));
+        when(tasks.execute(anyString(), anyString(), any())).thenAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(2)).run();
+            return true;
+        });
+        doAnswer(invocation -> { ((Runnable) invocation.getArgument(1)).run(); return null; })
+                .when(tenants).runWith(anyString(), any());
+
+        report("turn", started, "started");
+        service.disconnected(new DeviceDisconnectedEvent("device"));
+        service.ready(new DeviceRuntimeReadyEvent("device", true));
+
+        verify(dispatcher, atLeastOnce()).dispatch(eq("device"), eq("feedback.rgb.off"), any());
     }
 }
