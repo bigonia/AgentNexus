@@ -60,9 +60,11 @@ python3 scripts/agent-home-hook.py --state started --session-id SESSION --turn-i
 python3 scripts/agent-home-hook.py --state completed --session-id SESSION --turn-id TURN --started-at START_MILLISECONDS
 ```
 
-上面参数是客户端运行时替换的占位符，不是可直接使用的值。脚本只接收标准化参数，不猜测各家Hook原始输入格式，也不改写本机Codex或其他客户端配置。客户端需从实际Hook事件中取到会话和本轮ID，保存本轮开始时间，并在结束时带回；若客户端没有稳定turnId，需要在开始事件生成唯一ID并由该轮运行上下文传递。不能在结束时随便读取“最近一轮”文件，否则旧轮结束会误结束新轮。不同客户端具体适配仍待联调。
+上面参数是客户端运行时替换的占位符，不是可直接使用的值。脚本只接收标准化参数，不猜测各家Hook原始输入格式，也不改写本机Codex或其他客户端配置。客户端需从实际Hook事件中取到会话和本轮ID，保存本轮开始时间，并在结束时带回；若客户端没有稳定turnId，需要在开始事件生成唯一ID并由该轮运行上下文传递。不能在结束时随便读取“最近一轮”文件，否则旧轮结束会误结束新轮。
 
-脚本默认**异步派发**：把事件交给后台进程后立即返回（实测约0.1秒），HTTP 等待（最多5秒）发生在后台，平台不可达时只丢一次状态反馈，不占用客户端轮次、也不阻断Agent的实际任务。`ANX_HOME_SYNC=1` 可切回同步发送用于调试；`ANX_HOME_LOG` 指定文件后每次上报追加一行结果（`displayed` / `rejected` / `unavailable`），便于排查终端没反应的原因。参数或环境变量缺失、配置错误时脚本只写 stderr、**退出码恒为 0**——Codex/Claude 钩子协议把退出码 2 当作阻塞决策，不能用来报错。不要依赖钩子配置里的 `async: true`（DSH 钩子桥接会跳过异步钩子），异步由脚本自身完成。不要向模型回灌Hook输出。不要把API错误盲目转成完成上报。
+DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPromptSubmit`→`started`、`Stop`→`completed`，由客户端适配器保存本轮 `startedAt` 并在结束时带回，并按会话 `cwd` 限定只对 AgentNexus 工作区上报；失败/中断没有独立钩子事件，中断轮次可能停在 Thinking 直到5分钟超时。其他客户端适配仍待联调。
+
+脚本默认**异步派发**：把事件交给后台进程后立即返回（实测约0.1秒），HTTP 等待（最多15秒，跨公网到 sdui.wavelets.cn 单次约4秒）发生在后台，平台不可达时只丢一次状态反馈，不占用客户端轮次、也不阻断Agent的实际任务。`ANX_HOME_SYNC=1` 可切回同步发送用于调试；`ANX_HOME_LOG` 指定文件后每次上报追加一行结果（`displayed` / `reason` / `rejected` / `unavailable`），便于排查终端没反应的原因。参数或环境变量缺失、配置错误时脚本只写 stderr、**退出码恒为 0**——Codex/Claude 钩子协议把退出码 2 当作阻塞决策，不能用来报错。不要依赖钩子配置里的 `async: true`（DSH 钩子桥接会跳过异步钩子），异步由脚本自身完成。不要向模型回灌Hook输出。不要把API错误盲目转成完成上报。
 
 ## 最小控制规则
 
@@ -79,6 +81,6 @@ python3 scripts/agent-home-hook.py --state completed --session-id SESSION --turn
 
 契约升级为 **Command Schema 10 / UI Schema 6**，平台与终端需一起更新；不保留UI5兼容通道，旧固件会被版本协商拒绝。不要只更新平台后将“在线但未就绪”误判为连接故障。
 
-后端编译通过；执行态覆盖旧轮/重复开始、显式结果保留、离开首页不抢屏、无开始不结束四项用例，并运行已有Schema协商与页面工具用例。Studio执行类型检查和构建。上报脚本异步化已验证：指向不可达地址时 Hook 约0.1秒返回（同步模式需等满5秒超时），参数/配置错误退出码为0、不阻塞客户端。MCP 上报已实测 sd1 完成 Thinking→OK! 下发（`displayed:true`）；脚本 HTTP 路径尚需设备归属用户的 Agent Token 做一次真实下发核对（用管理员登录凭据会被设备归属校验拒绝）。按终端仓库约定未构建固件、未刷机，sd1页面/按键/音频清理、动画流畅度和资源占用均待真实平台联调。没有给本机外部Agent安装Hook。
+后端编译通过；执行态覆盖旧轮/重复开始、显式结果保留、离开首页不抢屏、无开始不结束四项用例，并运行已有Schema协商与页面工具用例。Studio执行类型检查和构建。上报脚本异步化已验证：指向不可达地址时 Hook 约0.1秒返回（同步模式需等满15秒超时），参数/配置错误退出码为0、不阻塞客户端。MCP 上报已实测 sd1 完成 Thinking→OK! 下发（`displayed:true`）；DeepSeek Harness 适配器已用真实 Token 走 HTTP 通道实测 `started`/`completed` 均 `displayed:true`（跨公网单次约4秒，异步不影响轮次）。按终端仓库约定未构建固件、未刷机，sd1页面/按键/音频清理、动画流畅度和资源占用均待真实平台联调。本机外部Agent的 Hook 现装在 DSH 侧（`dsh-hooks-codex` 桥接，配置在用户目录，不入仓库）。
 
 字表包含首页固定文案所需汉字，但当前终端工作区缺少 `fonts/NotoSansSC-Regular.ttf` 和部署子集，尝试生成字体因缺少源文件停止。需按终端 `docs/modules/fonts/BASELINE.md` 准备源字体、生成和部署子集，并检查实机缺字；不能靠替换业务文案回避。

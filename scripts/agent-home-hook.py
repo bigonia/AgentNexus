@@ -62,7 +62,7 @@ def deliver(args):
                                      data=json.dumps(body).encode(), method='POST',
                                      headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=15) as response:
             result = json.load(response)
     except urllib.error.HTTPError as error:
         detail = ''
@@ -80,7 +80,10 @@ def deliver(args):
     if result.get('ok') is False:
         note(f'{args.state} {args.turn_id}: rejected ({result.get("reason") or result.get("error")})')
         return
-    note(f'{args.state} {args.turn_id}: displayed={bool(result.get("displayed"))}')
+    detail = f'displayed={bool(result.get("displayed"))}'
+    if result.get('reason'):
+        detail += f' reason={result.get("reason")}'
+    note(f'{args.state} {args.turn_id}: {detail}')
 
 
 def launch(argv):
