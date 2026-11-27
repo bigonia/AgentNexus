@@ -62,7 +62,7 @@ python3 scripts/agent-home-hook.py --state completed --session-id SESSION --turn
 
 上面参数是客户端运行时替换的占位符，不是可直接使用的值。脚本只接收标准化参数，不猜测各家Hook原始输入格式，也不改写本机Codex或其他客户端配置。客户端需从实际Hook事件中取到会话和本轮ID，保存本轮开始时间，并在结束时带回；若客户端没有稳定turnId，需要在开始事件生成唯一ID并由该轮运行上下文传递。不能在结束时随便读取“最近一轮”文件，否则旧轮结束会误结束新轮。
 
-DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPromptSubmit`→`started`、`Stop`→`completed`，由客户端适配器保存本轮 `startedAt` 并在结束时带回，并按会话 `cwd` 限定只对 AgentNexus 工作区上报；失败/中断没有独立钩子事件，中断轮次可能停在 Thinking 直到5分钟超时。其他客户端适配仍待联调。
+DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPromptSubmit`→`started`、`Stop`→`completed`，由客户端适配器保存本轮 `startedAt` 并在结束时带回，并按会话 `cwd` 限定只对 AgentNexus 工作区上报；失败/中断没有独立钩子事件，中断轮次可能停在 Thinking 直到5分钟超时。适配器在两处受约束：钩子在客户端沙箱里运行，只能写工作区和 `/tmp`（`~/.dsh` 会被拒），所以 `startedAt` 状态与事件日志放 `/tmp/agent-home-hook/`；轮次事件由客户端给出，模型不参与。实测 `started`/`completed` 均 `displayed:true`。其他客户端适配仍待联调。
 
 脚本默认**异步派发**：把事件交给后台进程后立即返回（实测约0.1秒），HTTP 等待（最多15秒，跨公网到 sdui.wavelets.cn 单次约4秒）发生在后台，平台不可达时只丢一次状态反馈，不占用客户端轮次、也不阻断Agent的实际任务。`ANX_HOME_SYNC=1` 可切回同步发送用于调试；`ANX_HOME_LOG` 指定文件后每次上报追加一行结果（`displayed` / `reason` / `rejected` / `unavailable`），便于排查终端没反应的原因。参数或环境变量缺失、配置错误时脚本只写 stderr、**退出码恒为 0**——Codex/Claude 钩子协议把退出码 2 当作阻塞决策，不能用来报错。不要依赖钩子配置里的 `async: true`（DSH 钩子桥接会跳过异步钩子），异步由脚本自身完成。不要向模型回灌Hook输出。不要把API错误盲目转成完成上报。
 
