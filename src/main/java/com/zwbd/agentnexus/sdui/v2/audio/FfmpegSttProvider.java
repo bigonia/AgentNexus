@@ -47,8 +47,10 @@ public class FfmpegSttProvider implements SttProvider {
     private final String whisperModel;
     private final String whisperLanguage;
 
-    private volatile boolean checked;
+    private static final long RETRY_MS = 30_000;
     private volatile boolean available;
+    /** A transient failure must not disable STT until restart. */
+    private volatile long nextCheck;
 
     public FfmpegSttProvider(
             AudioConversionService conversionService,
@@ -173,11 +175,13 @@ public class FfmpegSttProvider implements SttProvider {
      * Check whether both ffmpeg and whisper are available.
      */
     public boolean isAvailable() {
-        if (checked) return available;
-        checked = true;
+        if (available) return true;
+        long now = System.currentTimeMillis();
+        if (now < nextCheck) return false;
+        nextCheck = now + RETRY_MS;
 
         if (!conversionService.isFfmpegAvailable()) {
-            log.info("ffmpeg not available — STT disabled");
+            log.info("ffmpeg not available — STT disabled (recheck in 30s)");
             return false;
         }
 

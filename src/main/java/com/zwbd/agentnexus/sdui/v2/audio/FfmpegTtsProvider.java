@@ -38,8 +38,10 @@ public class FfmpegTtsProvider implements TtsProvider {
     private final AudioConversionService conversionService;
     private final MacOsTtsEngine macOsEngine;
 
-    private volatile boolean checked;
+    private static final long RETRY_MS = 30_000;
     private volatile boolean available;
+    /** A transient failure (fork/pause/timeout) must not disable TTS until restart. */
+    private volatile long nextCheck;
 
     private final Map<String, byte[]> cache = new LinkedHashMap<>(64, 0.75f, true);
     private long cachedBytes;
@@ -145,11 +147,13 @@ public class FfmpegTtsProvider implements TtsProvider {
     }
 
     private boolean checkAvailable() {
-        if (checked) return available;
-        checked = true;
+        if (available) return true;
+        long now = System.currentTimeMillis();
+        if (now < nextCheck) return false;
+        nextCheck = now + RETRY_MS;
 
         if (!conversionService.isFfmpegAvailable()) {
-            log.warn("ffmpeg not available — TTS disabled");
+            log.warn("ffmpeg not available — TTS disabled (recheck in 30s)");
             return false;
         }
 
@@ -158,7 +162,7 @@ public class FfmpegTtsProvider implements TtsProvider {
                 available = true;
                 log.info("ffmpeg TTS provider ready (macOS say + ffmpeg)");
             } else {
-                log.warn("macOS say command not available — TTS disabled");
+                log.warn("macOS say command not available — TTS disabled (recheck in 30s)");
             }
             return available;
         }

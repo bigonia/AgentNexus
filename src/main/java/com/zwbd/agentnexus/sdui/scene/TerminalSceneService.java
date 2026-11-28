@@ -240,9 +240,7 @@ public class TerminalSceneService {
     }
 
     public void beginTemporary(String deviceId) {
-        var current = registry.foreground(deviceId);
-        // Home is the agent's persistent workspace; never restore an old Thinking page over its result.
-        if (current != null && HOME.equals(current.scene) && views.currentSceneId(deviceId).filter(HOME_RULE::equals).isPresent()) return;
+        // Temporary displays over home are restored to the default page, never to a stale status page.
         temporaryPages.computeIfAbsent(deviceId, key -> new TemporaryPage(
                 views.capture(key), views.currentSceneId(key).orElse(null), registry.foreground(key)));
     }
@@ -526,8 +524,8 @@ public class TerminalSceneService {
                 try {
                     boolean saved = page.view != null && (page.view.section() != null || page.view.image() != null
                             || page.view.canvas() != null || page.view.resourceImage() != null);
-                    if (saved && (page.rule == null || HOME_RULE.equals(page.rule)
-                            || page.foreground != null && displayable(device, page.foreground.scene)
+                    boolean overHome = page.foreground == null || HOME.equals(page.foreground.scene) || HOME_RULE.equals(page.rule);
+                    if (!overHome && saved && (page.rule == null || displayable(device, page.foreground.scene)
                             || configs.effectiveDeviceState(device).stream().anyMatch(state -> state.config().scenes().stream().anyMatch(scene -> Objects.equals(scene.id(), page.rule))))) {
                         require(views.restore(device, page.rule, page.view).join());
                         registry.foreground(device, page.foreground);

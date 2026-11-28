@@ -100,5 +100,14 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 - 状态页按状态给缺省：Thinking 非临时（保持到结束/超时），结果临时（默认10秒后回默认页）；客户端声明字段的具体协议后续确认。
 - 结果到期回退条件：仍在前台且页面未被替换，否则放弃回退、不抢屏。
+- 覆盖首页的临时展示（show_content / notify 的 display 通道）到期也回默认页；之前实现会跳过首页导致内容常驻，已修正。
 - 指示灯长亮兜底：点亮超过10分钟主动关闭。
 - 首页渲染保持平台内部默认页，不做首页编辑。
+
+### 本轮真机测试（2026-11-28）
+
+- 执行态：started 显示 Thinking 且超过临时时长仍保持（15秒后仍在）；completed 显示 OK!，10秒后回默认页；灯 doing 呼吸 → success 闪绿 → 约6秒熄灭。
+- UI：文字页、metrics_section 正常显示；menu_section 被拒（菜单选择需 menu_select 工作流，符合平台规则）。
+- 音频：speak 成功（102 帧 / 89790 字节，`audio_received`）；set_volume(60) 获终端确认；notify 的 display/speech/light 通道均成功，light 提示后自动关灯。
+- 修复：TTS/STT 的 ffmpeg 可用性原先只检查一次且失败永久缓存，曾导致 TTS 一次性禁用；改为 30 秒后重试。
+- 待查：notify 的 display 通道契约写“默认3秒恢复主页面”，实测恢复时机与 show_content 一致（约10秒），需对齐实现或改契约文本。
