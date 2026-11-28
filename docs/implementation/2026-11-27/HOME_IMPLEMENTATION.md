@@ -129,3 +129,4 @@ scene 记账已修正并双侧对齐（`41e127e` + `7540f71`）：终端的 scen
 - 单元测试通过：PlatformStepExecutor / FlowRuntimeServiceUiShow / Recording / MirrorDeployment / HomeExecutionService。
 - 真机组件验证：dash 显示、菜单 token 替换、灯效播放、音频播放（小星星）、麦克风采集（debug 录音归档 508928 字节 / 11.5 秒）均已在设备上确认。
 - 待真机：物理按键点选菜单项（平台无输入注入），逐项跑通 UI/灯光/录音回放/播放音乐。
+- STT 转写：已安装多语言 whisper 模型（`ggml-tiny.bin`）并实测 whisper-cli 中文转写可用；但「录音转写」环节含平台转换步骤（ai.stt）+ 结果页时，部署 scene 计数变 9 超过 8（菜单项归并未覆盖含平台步骤的环节），故转写暂未进演示，记为后续 scene 归并待修项。
