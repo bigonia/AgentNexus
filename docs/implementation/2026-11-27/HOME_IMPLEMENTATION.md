@@ -127,4 +127,5 @@ scene 记账已修正并双侧对齐（`41e127e` + `7540f71`）：终端的 scen
 
 - 业务已部署：设备重连后 init 显示 dash 仪表盘（view state 确认），菜单项 token 在渲染时替换为 `rt_…` 上报 token。
 - 单元测试通过：PlatformStepExecutor / FlowRuntimeServiceUiShow / Recording / MirrorDeployment / HomeExecutionService。
-- 待真机：物理按键点选菜单项，逐项跑通 UI/灯光/录音回放/播放音乐。
+- 真机组件验证：dash 显示、菜单 token 替换、灯效播放、音频播放（小星星）、麦克风采集（debug 录音归档 508928 字节 / 11.5 秒）均已在设备上确认。
+- 待真机：物理按键点选菜单项（平台无输入注入），逐项跑通 UI/灯光/录音回放/播放音乐。
