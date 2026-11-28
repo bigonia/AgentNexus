@@ -114,7 +114,7 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 ## 真实复杂首页（首页演示业务，2026-11-28）
 
-以业务定义实现"复杂首页"样例，兼作能力验证与设计指导。业务 `home_demo`（revision 3）已部署到 sd1：落地页即功能菜单（menu_section，5 项）→ UI 文本 / 灯光·呼吸 / 灯光·彩虹 / 录音回放 / 播放音乐。
+以业务定义实现"复杂首页"样例，兼作能力验证与设计指导。业务 `home_demo`（revision 5）已部署到 sd1：开机/重连进入 **dash 仪表盘**（metrics）→ B 键进入 **功能菜单**（menu_section，4 项）→ UI 文本 / 灯光秀（呼吸蓝+彩虹跑马）/ 录音回放 / 播放音乐。scene 占用 7/8。
 
 ### 踩到的两处平台约束（设计指导）
 
@@ -123,6 +123,6 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 ### 验证状态
 
-- 业务已部署：设备重连后 init 显示功能菜单，菜单项 token 已替换为 `rt_…` 上报 token（view state 确认）。
+- 业务已部署：设备重连后 init 显示 dash 仪表盘（view state 确认），菜单项 token 在渲染时替换为 `rt_…` 上报 token。
 - 单元测试通过：PlatformStepExecutor / FlowRuntimeServiceUiShow / Recording / MirrorDeployment / HomeExecutionService。
 - 待真机：物理按键点选菜单项，逐项跑通 UI/灯光/录音回放/播放音乐。
