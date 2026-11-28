@@ -46,7 +46,8 @@ public record FrozenScenePlan(TriggerCatalog triggers,
         scenes.forEach(scene -> {
             var entry = triggers.entries().stream().filter(value -> scene.name().equals(value.flowKey()))
                     .findFirst().orElse(null);
-            ids.add(entry != null && entry.isDevice() && !MenuInteraction.isMenu(entry.interaction())
+            // Device entries (buttons and menu confirmations) all bind to their page's scene.
+            ids.add(entry != null && entry.isDevice()
                     ? SceneIdentity.idForUi(triggers.businessId(), entry.ui()) : scene.id());
         });
         return ids.size();

@@ -86,8 +86,10 @@ public class V2DeploymentRuntimeAdapter implements DeploymentRuntimePort {
 
     private BusinessConfig groupPageBindings(BusinessConfig prepared, FrozenScenePlan plan) {
         java.util.Map<String, String> pages = new java.util.LinkedHashMap<>();
+        // Menu confirmations also land on their menu page's scene; the terminal reports the item token
+        // natively and does not need a rule group per item. Grouping them here keeps one scene per menu.
         plan.triggers().entries().stream()
-                .filter(entry -> entry.isDevice() && !MenuInteraction.isMenu(entry.interaction()))
+                .filter(entry -> entry.isDevice())
                 .forEach(entry -> pages.put(entry.flowKey(), entry.ui()));
         java.util.Map<String, BusinessScene> grouped = new java.util.LinkedHashMap<>();
         for (BusinessScene scene : prepared.scenes()) {
