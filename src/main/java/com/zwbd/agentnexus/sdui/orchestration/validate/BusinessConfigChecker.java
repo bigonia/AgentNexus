@@ -119,7 +119,7 @@ public class BusinessConfigChecker implements ConfigGate {
      * @param facts    可判定的事实：各槽位占几格、值名字空间、是否用到对端……
      *                 它们不是"校验结论"而是"校验依据"，编辑器预览与排障都要用
      */
-    public record SceneRoleFacts(List<String> flows, int count, int occupiedByOthers, int total, int limit) { }
+    public record SceneRoleFacts(List<String> pages, int count, int occupiedByOthers, int total, int limit) { }
 
     public record SceneFacts(@JsonProperty("local") SceneRoleFacts local,
                              @JsonProperty("target") SceneRoleFacts target) { }
@@ -202,10 +202,10 @@ public class BusinessConfigChecker implements ConfigGate {
         problems.addAll(checkSlots(definition));
 
         // 4. scene 额度与菜单冲突（M4.3）
-        Map<DeviceRole, List<String>> sceneFlows = SceneBudget.sceneFlows(definition);
-        problems.addAll(checkScenes(definition, uis.catalog(), sceneFlows, effective));
+        Map<DeviceRole, List<String>> scenePages = SceneBudget.scenePages(definition);
+        problems.addAll(checkScenes(definition, uis.catalog(), scenePages, effective));
 
-        return new Result(problems, facts(definition, values, sceneFlows, effective));
+        return new Result(problems, facts(definition, values, scenePages, effective));
     }
 
     private List<ConfigProblem> checkDisplayedUiFields(BusinessDefinition definition, UiCatalog catalog) {
@@ -620,14 +620,14 @@ public class BusinessConfigChecker implements ConfigGate {
     // ── M4.3 scene 额度与菜单冲突 ────────────────────────────────────────────
 
     private List<ConfigProblem> checkScenes(BusinessDefinition definition, UiCatalog uiCatalog,
-                                            Map<DeviceRole, List<String>> sceneFlows, Context context) {
+                                            Map<DeviceRole, List<String>> scenePages, Context context) {
         List<ConfigProblem> problems = new ArrayList<>(checkMenu(definition, uiCatalog, context));
 
         if (definition.devices().declaresLocal()) {
-            problems.addAll(quota(DeviceRole.LOCAL, sceneFlows, context.occupiedLocal()));
+            problems.addAll(quota(DeviceRole.LOCAL, scenePages, context.occupiedLocal()));
         }
         if (definition.devices().declaresTarget()) {
-            problems.addAll(quota(DeviceRole.TARGET, sceneFlows, context.occupiedTarget()));
+            problems.addAll(quota(DeviceRole.TARGET, scenePages, context.occupiedTarget()));
         }
         return problems;
     }
@@ -636,10 +636,10 @@ public class BusinessConfigChecker implements ConfigGate {
      * 整机记账：**已占用 + 本业务 ≤ 8**。
      *
      * <p>只报总数不够用，所以 {@code actual} 把"本业务占了几格、别的业务占了几格"写清楚——
-     * 用户要决定的通常是"是我少配一个环节，还是先把别的业务卸掉"。</p>
+     * 用户要决定的通常是"是我少配一个页面，还是先把别的业务卸掉"。</p>
      */
-    private List<ConfigProblem> quota(DeviceRole role, Map<DeviceRole, List<String>> sceneFlows, int occupied) {
-        int mine = SceneBudget.count(sceneFlows, role);
+    private List<ConfigProblem> quota(DeviceRole role, Map<DeviceRole, List<String>> scenePages, int occupied) {
+        int mine = SceneBudget.count(scenePages, role);
         if (mine + occupied <= SCENE_QUOTA) {
             return List.of();
         }
@@ -647,8 +647,8 @@ public class BusinessConfigChecker implements ConfigGate {
                 "整机上 ≤ " + SCENE_QUOTA + " 个 scene（当前已占用 " + occupied + "，本业务可用 "
                         + Math.max(0, SCENE_QUOTA - occupied) + "）",
                 role.id() + " 上本业务占 " + mine + " + 已占用 " + occupied + " = " + (mine + occupied),
-                "带规则的每个环节在设备上占一格 scene（§15.7）：减少这个业务在"
-                        + role.id() + " 上的环节，或先卸掉同机其他业务"));
+                "每个页面在设备上占一格 scene（菜单项/按键归并到页面）：减少这个业务在"
+                        + role.id() + " 上的页面，或先卸掉同机其他业务"));
     }
 
     /**
@@ -715,18 +715,18 @@ public class BusinessConfigChecker implements ConfigGate {
     // ── 事实 ───────────────────────────────────────────────────────────────
 
     private Facts facts(BusinessDefinition definition, ValueTable values,
-                        Map<DeviceRole, List<String>> sceneFlows, Context context) {
+                        Map<DeviceRole, List<String>> scenePages, Context context) {
         return new Facts(definition.id(), definition.flows().stream().map(Flow::key).toList(),
                 definition.uis().stream().map(UiResource::key).toList(),
-                new SceneFacts(sceneFact(sceneFlows, DeviceRole.LOCAL, context.occupiedLocal()),
-                        sceneFact(sceneFlows, DeviceRole.TARGET, context.occupiedTarget())),
+                new SceneFacts(sceneFact(scenePages, DeviceRole.LOCAL, context.occupiedLocal()),
+                        sceneFact(scenePages, DeviceRole.TARGET, context.occupiedTarget())),
                 SCENE_QUOTA, definition.usesTarget(), definition.mirror(), definition.mirrorEffective(),
                 List.copyOf(context.menuNativeKeys()), values.factsByFlow());
     }
 
-    private SceneRoleFacts sceneFact(Map<DeviceRole, List<String>> sceneFlows, DeviceRole role, int occupied) {
-        List<String> flows = sceneFlows.getOrDefault(role, List.of());
-        return new SceneRoleFacts(flows, flows.size(), occupied, flows.size() + occupied, SCENE_QUOTA);
+    private SceneRoleFacts sceneFact(Map<DeviceRole, List<String>> scenePages, DeviceRole role, int occupied) {
+        List<String> pages = scenePages.getOrDefault(role, List.of());
+        return new SceneRoleFacts(pages, pages.size(), occupied, pages.size() + occupied, SCENE_QUOTA);
     }
 
     /** Section 字段类型 → 值契约类型。**只有这三种能对上**，其余字段不接受运行期值。 */
