@@ -154,8 +154,9 @@ public class V2DeploymentRuntimeAdapter implements DeploymentRuntimePort {
                             // deployment-scoped report token; physical navigation stays native.
                             boolean menu = MenuInteraction.isMenu(binding.name());
                             boolean external = binding.kind() == SceneDraft.TriggerKind.EXTERNAL;
-                            String wireTrigger = menu ? V2Names.TRIGGER_PLATFORM_PREFIX + ".menu"
-                                    : external ? V2Names.TRIGGER_PLATFORM_PREFIX : binding.name();
+                            // Menu selection reports via platform.interaction.report; the binding keeps the
+                            // logical platform.trigger id (the Schema normalizes platform.trigger.* to it).
+                            String wireTrigger = external || menu ? V2Names.TRIGGER_PLATFORM_PREFIX : binding.name();
                             TriggerSource source = external || menu ? TriggerSource.PLATFORM : TriggerSource.PHYSICAL;
                             List<ResponseStep> responses = binding.responses().stream()
                                     .map(response -> new ResponseStep(
