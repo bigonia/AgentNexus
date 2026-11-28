@@ -111,3 +111,18 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 - 音频：speak 成功（102 帧 / 89790 字节，`audio_received`）；set_volume(60) 获终端确认；notify 的 display/speech/light 通道均成功，light 提示后自动关灯。
 - 修复：TTS/STT 的 ffmpeg 可用性原先只检查一次且失败永久缓存，曾导致 TTS 一次性禁用；改为 30 秒后重试。
 - 待查：notify 的 display 通道契约写“默认3秒恢复主页面”，实测恢复时机与 show_content 一致（约10秒），需对齐实现或改契约文本。
+
+## 真实复杂首页（首页演示业务，2026-11-28）
+
+以业务定义实现"复杂首页"样例，兼作能力验证与设计指导。业务 `home_demo`（revision 3）已部署到 sd1：落地页即功能菜单（menu_section，5 项）→ UI 文本 / 灯光·呼吸 / 灯光·彩虹 / 录音回放 / 播放音乐。
+
+### 踩到的两处平台约束（设计指导）
+
+1. **scene 上限 8**（`application.yml max-scenes` 与终端 `LCD085_MAX_SCENES=8` 一致），按「环节数 + 页面数」计，每台设备整机共享。多级菜单 / 多页面在单一业务里装不下；要更复杂需放开固件+平台上限或换记账方式。
+2. **菜单业务原本部署不过去**：菜单绑定 trigger 被编译成硬编码 `platform.trigger.menu`，与设备 Schema 规范化的逻辑 id `platform.trigger` 精确匹配失败。已修（`438a1bd`）；随后菜单项 token（`@flowKey`）在渲染时替换成部署签发的上报 token（`cce62b3`），打通「终端上报 → 反查环节 → 跑流程」。
+
+### 验证状态
+
+- 业务已部署：设备重连后 init 显示功能菜单，菜单项 token 已替换为 `rt_…` 上报 token（view state 确认）。
+- 单元测试通过：PlatformStepExecutor / FlowRuntimeServiceUiShow / Recording / MirrorDeployment / HomeExecutionService。
+- 待真机：物理按键点选菜单项，逐项跑通 UI/灯光/录音回放/播放音乐。
