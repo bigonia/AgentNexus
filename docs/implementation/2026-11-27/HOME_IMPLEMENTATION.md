@@ -114,19 +114,19 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 ## 真实复杂首页（首页演示业务，2026-11-28）
 
-以业务定义实现"复杂首页"样例，兼作能力验证与设计指导。业务 `home_demo`（revision 7）已部署到 sd1：开机/重连进入 **dash 仪表盘**（metrics）→ B 键进入 **功能菜单** → UI 样例 / 灯光秀 / 录音回放 / 播放音乐；「UI 样例」是二级菜单，含文本 / 指标 / 状态 / 骰子 / 返回（4 种模板）。
+以业务定义实现"复杂首页"样例，兼作能力验证与设计指导。业务 `home_demo`（revision 12）已部署到 sd1：开机/重连进入 **dash 仪表盘**（metrics）→ B 键进入 **功能菜单** → UI 样例 / 灯光秀 / 录音回放 / 录音转写 / 播放音乐；「UI 样例」是二级菜单，含文本 / 状态 / 骰子 / 返回（多种模板）。
 
-scene 记账已修正并双侧对齐（`41e127e` + `7540f71`）：终端的 scene = 页面（菜单项/按键归并到页面），部署侧与评审侧都改按页面记账。本业务 11 个环节归并到 7 页，scene 占用 7/8，绑定 15/16。这使"多级菜单 + 多页样例"在单一业务里可落地。
+scene 记账已修正并双侧对齐（`41e127e` + `7540f71`）：终端的 scene = 页面（菜单项/按键归并到页面），部署侧与评审侧都改按页面记账。本业务 11 个环节归并到 7 页（dash + 功能菜单 + UI 样例子菜单 + 文本/状态/骰子/录音转写 4 个结果页），scene 占用 7/8，绑定 15/16。这使"多级菜单 + 多页样例"在单一业务里可落地。
 
 ### 踩到的两处平台约束（设计指导）
 
-1. **scene 上限 8**（`application.yml max-scenes` 与终端 `LCD085_MAX_SCENES=8` 一致），按「环节数 + 页面数」计，每台设备整机共享。多级菜单 / 多页面在单一业务里装不下；要更复杂需放开固件+平台上限或换记账方式。
+1. **scene 上限 8**（`application.yml max-scenes` 与终端 `LCD085_MAX_SCENES=8` 一致），每台设备整机共享。平台首页（`nexus-home`，`TerminalSceneRegistry` 场景管理默认开启）恒占 1 格，故**业务可用 7 格**——额度校验（`SceneBudget.businessSceneLimit()`）已预留这 1 格，否则 8 个业务页会以「规则组数量 9 超过上限 8」的下游投影错误失败，而非在配额检查处给出可定位错误。多级菜单 / 多页面在单一业务里装不下；要更复杂需放开固件+平台上限或换记账方式。
 2. **菜单业务原本部署不过去**：菜单绑定 trigger 被编译成硬编码 `platform.trigger.menu`，与设备 Schema 规范化的逻辑 id `platform.trigger` 精确匹配失败。已修（`438a1bd`）；随后菜单项 token（`@flowKey`）在渲染时替换成部署签发的上报 token（`cce62b3`），打通「终端上报 → 反查环节 → 跑流程」。
 
 ### 验证状态
 
 - 业务已部署：设备重连后 init 显示 dash 仪表盘（view state 确认），菜单项 token 在渲染时替换为 `rt_…` 上报 token。
-- 单元测试通过：PlatformStepExecutor / FlowRuntimeServiceUiShow / Recording / MirrorDeployment / HomeExecutionService。
+- 单元测试通过：PlatformStepExecutor / FlowRuntimeServiceUiShow / Recording / MirrorDeployment / HomeExecutionService / BusinessConfigChecker。
 - 真机组件验证：dash 显示、菜单 token 替换、灯效播放、音频播放（小星星）、麦克风采集（debug 录音归档 508928 字节 / 11.5 秒）均已在设备上确认。
-- 待真机：物理按键点选菜单项（平台无输入注入），逐项跑通 UI/灯光/录音回放/播放音乐。
-- STT 转写：已安装多语言 whisper 模型（`ggml-tiny.bin`）并实测 whisper-cli 中文转写可用；但「录音转写」环节含平台转换步骤（ai.stt）+ 结果页时，部署 scene 计数变 9 超过 8（菜单项归并未覆盖含平台步骤的环节），故转写暂未进演示，记为后续 scene 归并待修项。
+- 待真机：物理按键点选菜单项（平台无输入注入），逐项跑通 UI/灯光/录音回放/录音转写/播放音乐。
+- STT 转写：已安装多语言 whisper 模型（`ggml-tiny.bin`）并实测 whisper-cli 中文转写可用；「录音转写」环节（menu.item.4 → ui.show 录音页 → audio.record → ai.stt 平台转换 → ui.show 结果页绑 text）已进演示。此前部署报「规则组数量 9 超过上限 8」的根因**不是**菜单项归并（调试日志确认 11 个环节全部正确归并到 7 页），而是平台首页 `nexus-home` 恒占 1 格未在额度校验中预留——已修（`SceneBudget.PLATFORM_HOME_SCENES`，三处额度校验统一预留），并把演示从 8 页压到 7 页（指标模板已由 dash 仪表盘演示，`page_metrics` 让位给 `page_stt`）。

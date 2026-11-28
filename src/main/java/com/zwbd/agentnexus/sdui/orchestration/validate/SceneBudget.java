@@ -32,6 +32,19 @@ public final class SceneBudget {
 
     public static final int DEVICE_SCENE_LIMIT = 8;
 
+    /**
+     * 平台首页（{@code nexus-home}）恒占一格 scene：{@code TerminalSceneRegistry.project} 在每次
+     * 下发投影里都会追加这格（场景管理默认开启），用于承载 Agent 首页状态页。因此业务页面
+     * 可用额度 = 终端上限 − 1。额度校验若不预留这格，8 个业务页会以「规则组数量 9 超过上限 8」
+     * 这种下游投影错误的形式失败，而不是在配额检查处给出可定位的错误。
+     */
+    public static final int PLATFORM_HOME_SCENES = 1;
+
+    /** 业务页面可用 scene 数：终端上限扣除平台首页占用。 */
+    public static int businessSceneLimit() {
+        return DEVICE_SCENE_LIMIT - PLATFORM_HOME_SCENES;
+    }
+
     private SceneBudget() {
     }
 

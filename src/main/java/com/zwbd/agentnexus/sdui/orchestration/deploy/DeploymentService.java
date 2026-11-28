@@ -746,10 +746,11 @@ public class DeploymentService {
                 .mapToInt(installed -> installed.planOf(deviceId)
                         .map(plan -> plan.projectedSceneCount()).orElse(0))
                 .sum();
-        if (occupied + requested <= SceneBudget.DEVICE_SCENE_LIMIT) return null;
+        if (occupied + requested <= SceneBudget.businessSceneLimit()) return null;
         return "scene_quota_exceeded: device uses " + (occupied + requested) + "/"
                 + SceneBudget.DEVICE_SCENE_LIMIT + " scenes (installed=" + occupied
-                + ", requested=" + requested + ")";
+                + ", requested=" + requested + ", platform home=" + SceneBudget.PLATFORM_HOME_SCENES
+                + ", business limit=" + SceneBudget.businessSceneLimit() + ")";
     }
 
     /** Returns the primary-first device order when an explicit user order has already been saved. */

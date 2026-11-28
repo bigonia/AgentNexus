@@ -69,8 +69,8 @@ import java.util.Set;
 @Component
 public class BusinessConfigChecker implements ConfigGate {
 
-    /** 终端整机上同时只有一套主视图生效，scene 上限 8（R12）。 */
-    public static final int SCENE_QUOTA = SceneBudget.DEVICE_SCENE_LIMIT;
+    /** 业务页面可用 scene 上限：终端上限 8 扣除平台首页恒占的 1 格（R12）。 */
+    public static final int SCENE_QUOTA = SceneBudget.businessSceneLimit();
 
     private final UiTemplateCatalog sectionTypes;
     private final ActionContractSource contracts;
@@ -644,7 +644,8 @@ public class BusinessConfigChecker implements ConfigGate {
             return List.of();
         }
         return List.of(ConfigProblem.error(ConfigProblem.Codes.SCENE_QUOTA_EXCEEDED, "flows",
-                "整机上 ≤ " + SCENE_QUOTA + " 个 scene（当前已占用 " + occupied + "，本业务可用 "
+                "整机 ≤ " + SceneBudget.DEVICE_SCENE_LIMIT + " 个 scene，其中平台首页占 " + SceneBudget.PLATFORM_HOME_SCENES
+                        + " 格，业务可用 " + SCENE_QUOTA + "（当前已占用 " + occupied + "，本业务可用 "
                         + Math.max(0, SCENE_QUOTA - occupied) + "）",
                 role.id() + " 上本业务占 " + mine + " + 已占用 " + occupied + " = " + (mine + occupied),
                 "每个页面在设备上占一格 scene（菜单项/按键归并到页面）：减少这个业务在"

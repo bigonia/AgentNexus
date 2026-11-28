@@ -244,10 +244,12 @@ public class DeploymentFreezeService {
 
     private static void addCapacityBlocker(List<ConfigProblem> blockers, String device,
                                           int occupied, int requested) {
-        if (occupied + requested <= SceneBudget.DEVICE_SCENE_LIMIT) return;
+        if (occupied + requested <= SceneBudget.businessSceneLimit()) return;
         blockers.add(ConfigProblem.error(ConfigProblem.Codes.SCENE_QUOTA_EXCEEDED, "flows",
-                "整机上 ≤ " + SceneBudget.DEVICE_SCENE_LIMIT + " 个 scene（" + device + " 已占 " + occupied
-                        + "，本业务可用 " + Math.max(0, SceneBudget.DEVICE_SCENE_LIMIT - occupied) + "）",
+                "整机 ≤ " + SceneBudget.DEVICE_SCENE_LIMIT + " 个 scene，平台首页占 "
+                        + SceneBudget.PLATFORM_HOME_SCENES + " 格，业务可用 " + SceneBudget.businessSceneLimit()
+                        + "（" + device + " 已占 " + occupied + "，本业务可用 "
+                        + Math.max(0, SceneBudget.businessSceneLimit() - occupied) + "）",
                 device + " 上本业务占 " + requested + " + 已占用 " + occupied + " = " + (occupied + requested),
                 "减少该设备上的环节，或先卸载同机其他业务"));
     }
