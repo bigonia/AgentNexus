@@ -39,6 +39,12 @@ public interface InteractionTokenStore {
     Optional<InteractionToken> findLive(String token);
 
     /**
+     * 按部署与环节正向查一枚有效上报 token，用于把菜单项的 {@code @flowKey} 占位替换成
+     * 终端会上报的 {@code platform.interaction.report} token。
+     */
+    Optional<InteractionToken> findLiveReport(String deviceId, String deploymentId, String flowKey);
+
+    /**
      * 撤销该设备除 {@code keep} 之外的全部有效 token，返回被撤销的 token。
      *
      * <p>{@code keep} 为空表示"全部撤销"。全量配置原子替换成功后走这里——旧配置的 token

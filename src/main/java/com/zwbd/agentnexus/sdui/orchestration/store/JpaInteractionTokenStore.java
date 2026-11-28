@@ -63,6 +63,18 @@ public class JpaInteractionTokenStore implements InteractionTokenStore {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Optional<InteractionToken> findLiveReport(String deviceId, String deploymentId, String flowKey) {
+        if (deviceId == null || deviceId.isBlank() || deploymentId == null || deploymentId.isBlank()
+                || flowKey == null || flowKey.isBlank()) {
+            return Optional.empty();
+        }
+        return repository.findByDeviceIdAndDeploymentIdAndFlowKeyAndDomainAndRevokedAtIsNull(
+                deviceId, deploymentId, flowKey, InteractionToken.Domain.REPORT.name())
+                .stream().map(JpaInteractionTokenStore::toToken).findFirst();
+    }
+
+    @Override
     @Transactional
     public List<String> revokeAllOfDeviceExcept(String deviceId, Collection<String> keep) {
         if (deviceId == null || deviceId.isBlank()) {

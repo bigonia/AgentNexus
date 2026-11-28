@@ -59,7 +59,7 @@ class MirrorDeploymentTest {
         assertThat(definition.uis().get(0).owner()).isEqualTo(DeviceRole.LOCAL);
         assertThat(definition.flows().get(0).steps().get(0).target()).isEqualTo(DeviceRole.LOCAL);
         var executor = mock(PlatformStepExecutor.class);
-        when(executor.execute(anyString(), any(), any(), any(), any())).thenAnswer(call -> {
+        when(executor.execute(anyString(), any(), any(), any(), any(), any())).thenAnswer(call -> {
             var step = (com.zwbd.agentnexus.sdui.orchestration.plan.PlanStep) call.getArgument(1);
             return new PlatformStepExecutor.StepExecution(true, step.step().action(), Map.of(), null);
         });
@@ -74,10 +74,10 @@ class MirrorDeploymentTest {
                     Map.of(), device + "-call", device + "-run")).status()).isEqualTo("passed");
         }
         var order = inOrder(executor);
-        order.verify(executor).execute(eq("A"), argThat(step -> step.step().action().equals("audio.record")), any(), any(), any());
-        order.verify(executor).execute(eq("B"), argThat(step -> step.step().action().equals("audio.play")), any(), any(), any());
-        order.verify(executor).execute(eq("B"), argThat(step -> step.step().action().equals("audio.record")), any(), any(), any());
-        order.verify(executor).execute(eq("A"), argThat(step -> step.step().action().equals("audio.play")), any(), any(), any());
+        order.verify(executor).execute(eq("A"), argThat(step -> step.step().action().equals("audio.record")), any(), any(), any(), any());
+        order.verify(executor).execute(eq("B"), argThat(step -> step.step().action().equals("audio.play")), any(), any(), any(), any());
+        order.verify(executor).execute(eq("B"), argThat(step -> step.step().action().equals("audio.record")), any(), any(), any(), any());
+        order.verify(executor).execute(eq("A"), argThat(step -> step.step().action().equals("audio.play")), any(), any(), any(), any());
         var oneWay = new CompilationService(capabilities).compile(definition.withMirror(false),
                 TriggerCatalog.compile(definition).catalog(), "A", List.of("B"));
         assertThat(oneWay.devices().get("B").scenes()).isEmpty();

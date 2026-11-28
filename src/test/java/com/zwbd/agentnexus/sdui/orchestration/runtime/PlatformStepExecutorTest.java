@@ -44,7 +44,7 @@ class PlatformStepExecutorTest {
         var ui = new com.zwbd.agentnexus.sdui.orchestration.model.UiResource("home", DeviceRole.LOCAL,
                 "text_section", Map.of("title", "旧标题", "text", "旧正文"));
         var result = executor.execute("device-1", PlanStep.platform(source, "show", 0, "show"),
-                scope, ui, "scene-1");
+                scope, ui, "scene-1", null);
         assertTrue(result.ok());
         Map<String, Object> expected = Map.of("sectionId", "home", "sectionType", "text_section",
                 "fields", Map.of("title", "新的标题", "text", "资源正文"));
@@ -68,7 +68,7 @@ class PlatformStepExecutorTest {
                 Map.of(), null, Map.of());
 
         PlatformStepExecutor.StepExecution result = executor.execute("device-1",
-                PlanStep.platform(step, "flow-1", 2, "after callback"), scope, null, null);
+                PlanStep.platform(step, "flow-1", 2, "after callback"), scope, null, null, null);
 
         assertTrue(result.ok());
         assertEquals("system.volume.set", result.action());
@@ -86,7 +86,7 @@ class PlatformStepExecutorTest {
                 Map.of(), null, Map.of());
 
         PlatformStepExecutor.StepExecution result = executor.execute("device-1",
-                PlanStep.platform(step, "flow-1", 2, "after callback"), new InvocationScope("inv-2"), null, null);
+                PlanStep.platform(step, "flow-1", 2, "after callback"), new InvocationScope("inv-2"), null, null, null);
 
         assertTrue(!result.ok());
         assertTrue(result.error().contains("@missing"));
@@ -114,7 +114,7 @@ class PlatformStepExecutorTest {
                 Map.of("result", ValueReference.of("capture.result")), null, Map.of());
 
         PlatformStepExecutor.StepExecution result = executor.execute("device-1",
-                PlanStep.platform(step, "capture", 0, "recording recipe"), scope, null, null);
+                PlanStep.platform(step, "capture", 0, "recording recipe"), scope, null, null, null);
 
         assertTrue(result.ok());
         assertEquals(payload, ((RecordingProduct) scope.get("capture.result").orElseThrow()).audio());
@@ -146,7 +146,7 @@ class PlatformStepExecutorTest {
                 mock(FlowRuntimePorts.RecordedAudio.class), org.mockito.Mockito.mock(com.zwbd.agentnexus.sdui.orchestration.resource.BusinessMaterialPlayer.class));
 
         var result = executor.execute("device-1", PlanStep.platform(step, "animation", 0, "canvas recipe"),
-                scope, null, "scene-1");
+                scope, null, "scene-1", null);
 
         assertTrue(result.ok());
         var order = org.mockito.Mockito.inOrder(commands);
@@ -175,11 +175,11 @@ class PlatformStepExecutorTest {
         var step = PlanStep.platform(source, "capture", 0, "toggle");
         var scope = new InvocationScope("same-invocation");
 
-        var started = executor.execute("device-1", step, scope, null, null);
+        var started = executor.execute("device-1", step, scope, null, null, null);
         assertEquals(true, started.detail().get("awaitingStop"));
         assertEquals(0, scope.size());
-        assertTrue(!executor.execute("device-1", step, new InvocationScope("other"), null, null).ok());
-        var stopped = executor.execute("device-1", step, scope, null, null);
+        assertTrue(!executor.execute("device-1", step, new InvocationScope("other"), null, null, null).ok());
+        var stopped = executor.execute("device-1", step, scope, null, null, null);
         assertTrue(stopped.ok());
         assertEquals(audio, ((RecordingProduct) scope.get("capture.result").orElseThrow()).audio());
         verify(providers, never()).stt();
@@ -205,15 +205,15 @@ class PlatformStepExecutorTest {
                 Map.of("result", ValueReference.of("capture.result")), null, Map.of());
         var step = PlanStep.platform(source, "capture", 0, "toggle");
         var scope = new InvocationScope("same-invocation");
-        executor.execute("device-1", step, scope, null, null);
-        var result = executor.execute("device-1", step, scope, null, null);
+        executor.execute("device-1", step, scope, null, null, null);
+        var result = executor.execute("device-1", step, scope, null, null, null);
         assertTrue(result.ok());
         assertTrue(scope.has("capture.result"));
         var ui = new com.zwbd.agentnexus.sdui.orchestration.model.UiResource("home", DeviceRole.LOCAL,
                 "text_section", Map.of());
         var show = new FlowStep(DeviceRole.LOCAL, "ui.show", Map.of(), Map.of(), "home",
                 Map.of("text", ValueArgument.of("@capture.result")));
-        var failedText = executor.execute("device-1", PlanStep.platform(show, "capture", 1, ""), scope, ui, "home");
+        var failedText = executor.execute("device-1", PlanStep.platform(show, "capture", 1, ""), scope, ui, "home", null);
         assertTrue(!failedText.ok());
         assertEquals(audio, ((RecordingProduct) scope.get("capture.result").orElseThrow()).audio());
     }
@@ -227,7 +227,7 @@ class PlatformStepExecutorTest {
         var source = new FlowStep(DeviceRole.LOCAL, "audio.play",
                 Map.of("text", ValueArgument.of("hello"), "tone", ValueArgument.of("short")), Map.of(), null, Map.of());
         var result = executor.execute("device-1", PlanStep.platform(source, "flow", 0, "audio"),
-                new InvocationScope(), null, null);
+                new InvocationScope(), null, null, null);
         assertTrue(!result.ok());
         verify(commands, never()).startAudio(any(), org.mockito.ArgumentMatchers.anyInt(),
                 org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
@@ -255,15 +255,15 @@ class PlatformStepExecutorTest {
         scope.put("recording", new RecordingProduct(payload));
         var play = new FlowStep(DeviceRole.TARGET, "audio.play", Map.of("source", ValueArgument.of("@recording")),
                 Map.of(), null, Map.of());
-        assertTrue(executor.execute("B", PlanStep.platform(play, "talk", 1, ""), scope, null, null).ok());
+        assertTrue(executor.execute("B", PlanStep.platform(play, "talk", 1, ""), scope, null, null, null).ok());
         verify(providers, never()).stt();
         verify(providers, never()).tts();
         var ui = new com.zwbd.agentnexus.sdui.orchestration.model.UiResource("page", DeviceRole.LOCAL,
                 "text_section", Map.of());
         var show = new FlowStep(DeviceRole.LOCAL, "ui.show", Map.of(), Map.of(), "page",
                 Map.of("text", ValueArgument.of("@recording")));
-        assertTrue(executor.execute("B", PlanStep.platform(show, "talk", 2, ""), scope, ui, "page").ok());
-        assertTrue(executor.execute("B", PlanStep.platform(show, "talk", 3, ""), scope, ui, "page").ok());
+        assertTrue(executor.execute("B", PlanStep.platform(show, "talk", 2, ""), scope, ui, "page", null).ok());
+        assertTrue(executor.execute("B", PlanStep.platform(show, "talk", 3, ""), scope, ui, "page", null).ok());
         verify(stt).transcribe(payload.pcm(), "pcm");
         verify(commands, org.mockito.Mockito.times(2)).showSection("B", Map.of("sectionId", "page",
                 "sectionType", "text_section", "fields", Map.of("text", "原声对应的文字")), "page");

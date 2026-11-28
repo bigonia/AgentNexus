@@ -740,7 +740,7 @@ public class FlowRuntimeService {
             for (String targetDevice : targets) {
                 String targetSceneId = ui == null ? sceneId : deployment.planOf(targetDevice)
                         .map(targetPlan -> targetPlan.sceneIdForUi(step.step().ui())).orElse(null);
-                PlatformStepExecutor.StepExecution execution = executor.execute(targetDevice, step, scope, ui, targetSceneId);
+                PlatformStepExecutor.StepExecution execution = executor.execute(targetDevice, step, scope, ui, targetSceneId, deployment.id());
                 summaries.add(new StepSummary(step.stepIndex(), action, targetDevice,
                         execution.ok() ? "ok" : "failed", execution.detail(), execution.error()));
                 if (!execution.ok()) errors.add(targetDevice + ": "
@@ -752,7 +752,7 @@ public class FlowRuntimeService {
 
         // 页面跳转激活目标页面的全部按钮规则，而不是来源环节的规则。
         PlatformStepExecutor.StepExecution execution =
-                executor.execute(executeDevice, step, scope, ui, sceneId);
+                executor.execute(executeDevice, step, scope, ui, sceneId, deployment.id());
 
         StepSummary summary = new StepSummary(
                 step.stepIndex(), action, executeDevice, execution.ok() ? "ok" : "failed",

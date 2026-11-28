@@ -93,8 +93,13 @@ public class PlatformStepExecutor {
     @org.springframework.beans.factory.annotation.Autowired
     public void setCreations(com.zwbd.agentnexus.sdui.resource.creation.StudioCreationService service) { this.creations = service; }
 
+    private com.zwbd.agentnexus.sdui.orchestration.contract.InteractionTokenStore tokenStore;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setTokenStore(com.zwbd.agentnexus.sdui.orchestration.contract.InteractionTokenStore store) { this.tokenStore = store; }
+
     public StepExecution execute(String deviceId, PlanStep step, InvocationScope scope,
-                                 UiResource ui, String sceneId) {
+                                 UiResource ui, String sceneId, String deploymentId) {
         FlowStep source = step.step();
         if (source == null) {
             return StepExecution.failed(stepAction(step), "平台步骤缺少原始 FlowStep，无法执行");
@@ -103,7 +108,7 @@ public class PlatformStepExecutor {
         try {
         return switch (action) {
             case FlowStep.ACTION_PLATFORM_CALLBACK -> StepExecution.skipped("续接标记，无平台动作");
-            case FlowStep.ACTION_UI_SHOW -> executeUiShow(deviceId, source, scope, ui, sceneId);
+            case FlowStep.ACTION_UI_SHOW -> executeUiShow(deviceId, source, scope, ui, sceneId, deploymentId);
             case "ai.tts" -> executeTts(source, scope);
             case "ai.stt" -> executeStt(source, scope);
             case "audio.play" -> executeAudioPlay(deviceId, source, scope);
@@ -532,7 +537,7 @@ public class PlatformStepExecutor {
     // ── 屏幕：ui.show → display.section.set ─────────────────────────────────
 
     private StepExecution executeUiShow(String deviceId, FlowStep step, InvocationScope scope,
-                                        UiResource ui, String sceneId) {
+                                        UiResource ui, String sceneId, String deploymentId) {
         if (ui == null) {
             return StepExecution.failed("ui.show", "界面资源不存在: " + step.ui());
         }
@@ -553,6 +558,10 @@ public class PlatformStepExecutor {
             }
             if (value != null) fields.put(binding.getKey(), value);
         }
+        // 菜单项 token 在定义里是 @flowKey 占位；换成该部署签发的上报 token，终端选中后平台才能反查到环节。
+        if ("menu_section".equals(ui.template())) {
+            fields = fieldsWithMenuTokens(deviceId, deploymentId, fields);
+        }
 
         Map<String, Object> section = new LinkedHashMap<>();
         section.put("sectionId", ui.key());
@@ -571,6 +580,35 @@ public class PlatformStepExecutor {
         detail.put("sectionType", ui.template());
         detail.put("sceneId", sceneId);
         return StepExecution.ok("ui.show", detail);
+    }
+
+    /** 把 menu_section 每个 item 的 {@code @flowKey} 占位换成该部署该环节签发的上报 token。 */
+    private Map<String, Object> fieldsWithMenuTokens(String deviceId, String deploymentId,
+                                                     Map<String, Object> fields) {
+        Object rawItems = fields.get("items");
+        if (!(rawItems instanceof java.util.List<?> items)) {
+            return fields;
+        }
+        java.util.List<Object> substituted = new java.util.ArrayList<>();
+        for (Object raw : items) {
+            if (!(raw instanceof Map<?, ?> item)) {
+                substituted.add(raw);
+                continue;
+            }
+            Map<String, Object> copy = new java.util.LinkedHashMap<>();
+            item.forEach((key, value) -> copy.put(String.valueOf(key), value));
+            Object token = copy.get("token");
+            if (token instanceof String text && text.startsWith("@") && tokenStore != null) {
+                String flowKey = text.substring(1);
+                tokenStore.findLiveReport(deviceId, deploymentId, flowKey)
+                        .map(com.zwbd.agentnexus.sdui.orchestration.contract.InteractionToken::token)
+                        .ifPresent(reportToken -> copy.put("token", reportToken));
+            }
+            substituted.add(copy);
+        }
+        Map<String, Object> result = new java.util.LinkedHashMap<>(fields);
+        result.put("items", substituted);
+        return result;
     }
 
     // ── 音频：audio.play 下行 ────────────────────────────────────────────────

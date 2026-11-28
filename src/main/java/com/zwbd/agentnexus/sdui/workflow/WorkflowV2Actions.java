@@ -214,7 +214,7 @@ public class WorkflowV2Actions {
             var step = new FlowStep(DeviceRole.LOCAL, "audio.record",
                     Map.of("mode", new ValueArgument.Literal("timed"), "duration_ms", new ValueArgument.Literal(duration)),
                     Map.of("result", ValueReference.of("recorded")), null, Map.of());
-            var result = media.execute(device, PlanStep.platform(step,"wf2",0,"音频处理"), scope, null, null);
+            var result = media.execute(device, PlanStep.platform(step,"wf2",0,"音频处理"), scope, null, null, null);
             return new Result(result.ok(), result.error(), result.detail(), result.ok()
                     ? Map.of("audio", scope.get("recorded").orElseThrow(() -> new IllegalStateException("录音没有产出音频"))) : Map.of());
         } finally { scope.clear(); }
@@ -226,7 +226,7 @@ public class WorkflowV2Actions {
         try {
             var step = new FlowStep(null,"ai.stt",Map.of("audio",new ValueArgument.Reference(ValueReference.of("audio"))),
                     Map.of("text",ValueReference.of("text")),null,Map.of());
-            var result = media.execute(null,PlanStep.platform(step,"wf2",0,"音频处理"),scope,null,null);
+            var result = media.execute(null,PlanStep.platform(step,"wf2",0,"音频处理"),scope,null,null,null);
             return new Result(result.ok(),result.error(),result.detail(),result.ok()
                     ? Map.of("text",scope.get("text").orElseThrow()) : Map.of());
         } finally { scope.clear(); }

@@ -52,6 +52,13 @@ public class InMemoryInteractionTokenStore implements InteractionTokenStore {
     }
 
     @Override
+    public synchronized Optional<InteractionToken> findLiveReport(String deviceId, String deploymentId, String flowKey) {
+        return liveOf(entity -> entity.domain() == InteractionToken.Domain.REPORT
+                && deviceId.equals(entity.deviceId()) && deploymentId.equals(entity.deploymentId())
+                && flowKey.equals(entity.flowKey())).stream().findFirst();
+    }
+
+    @Override
     public synchronized List<String> revokeAllOfDeviceExcept(String deviceId, Collection<String> keep) {
         if (deviceId == null || deviceId.isBlank()) {
             return List.of();

@@ -36,7 +36,7 @@ class FlowRuntimeServiceRecordingTest {
                 "stop-invocation", "running", null, null, null, List.of(), LocalDateTime.now(), null);
         when(runs.begin(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(started, stopped);
-        when(executor.execute(eq("device"), any(), any(), any(), any()))
+        when(executor.execute(eq("device"), any(), any(), any(), any(), any()))
                 .thenReturn(PlatformStepExecutor.StepExecution.ok("audio.record", Map.of("awaitingStop", true,
                         "captureId", "capture-1", "startedAtMillis", System.currentTimeMillis())),
                         PlatformStepExecutor.StepExecution.ok("audio.record", Map.of("artifactId", "audio-1")));
@@ -50,7 +50,7 @@ class FlowRuntimeServiceRecordingTest {
         verify(runs).clearContinuation("start-run", "device");
         verify(runs).complete(eq("stop-run"), eq("device"), eq("passed"), isNull(), isNull(), isNull(), anyList());
         var scopes = org.mockito.ArgumentCaptor.forClass(InvocationScope.class);
-        verify(executor, times(2)).execute(eq("device"), any(), scopes.capture(), any(), any());
+        verify(executor, times(2)).execute(eq("device"), any(), scopes.capture(), any(), any(), any());
         assertThat(scopes.getAllValues().get(1)).isSameAs(scopes.getAllValues().get(0));
     }
     @Test
@@ -72,7 +72,7 @@ class FlowRuntimeServiceRecordingTest {
                 "stop-invocation", "running", null, null, null, List.of(), LocalDateTime.now(), null);
         when(runs.begin(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(started, stopped);
-        when(executor.execute(eq("device"), any(), any(), any(), any()))
+        when(executor.execute(eq("device"), any(), any(), any(), any(), any()))
                 .thenReturn(PlatformStepExecutor.StepExecution.ok("audio.record", Map.of("awaitingStop", true,
                         "captureId", "capture-1", "startedAtMillis", System.currentTimeMillis())),
                         PlatformStepExecutor.StepExecution.ok("audio.record", Map.of("artifactId", "audio-1")));
@@ -83,7 +83,7 @@ class FlowRuntimeServiceRecordingTest {
         service.interruptDebugCapture("device");
         verify(executor).markDebugCaptureStopped("device");
         verify(executor).cancelRecording(eq("device"), anyString());
-        verify(executor, times(1)).execute(eq("device"), any(), any(), any(), any());
+        verify(executor, times(1)).execute(eq("device"), any(), any(), any(), any(), any());
         verify(runs).complete(eq("start-run"), eq("device"), eq(BusinessRunStore.STATUS_FAILED),
                 eq(0), eq("audio.record"), eq("采集被调试操作中断"), anyList());
     }

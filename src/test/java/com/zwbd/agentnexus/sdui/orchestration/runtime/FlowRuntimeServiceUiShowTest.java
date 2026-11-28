@@ -44,7 +44,7 @@ class FlowRuntimeServiceUiShowTest {
                 .thenAnswer(call -> new BusinessRunStore.Run("run-" + call.getArgument(5), "biz", "deployment",
                         "device", "off", "button.plus.short_press", call.getArgument(5), "running",
                         null, null, null, List.of(), LocalDateTime.now(), null));
-        when(executor.execute(eq("device"), any(), any(), eq(ui), eq(plan.sceneIdForUi("home"))))
+        when(executor.execute(eq("device"), any(), any(), eq(ui), eq(plan.sceneIdForUi("home")), any()))
                 .thenReturn(PlatformStepExecutor.StepExecution.ok("ui.show", Map.of()));
         var token = new InteractionTokenPort.TokenContext("device", "button.plus.short_press", "deployment", "off");
         var context = new FlowRuntimeService.FlowContext("device", deployment, "off", token, Map.of(), null, null);
@@ -56,7 +56,7 @@ class FlowRuntimeServiceUiShowTest {
             assertThat(outcome.stepSummaries()).hasSize(displayCount);
         }
         verify(executor, times(2 * displayCount)).execute(eq("device"), any(), any(), eq(ui),
-                eq(plan.sceneIdForUi("home")));
+                eq(plan.sceneIdForUi("home")), any());
         verify(runs, times(2)).begin(eq("biz"), eq("deployment"), eq("device"), eq("off"),
                 eq("button.plus.short_press"), anyString());
     }
