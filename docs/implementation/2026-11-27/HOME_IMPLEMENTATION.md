@@ -129,4 +129,5 @@ scene 记账已修正并双侧对齐（`41e127e` + `7540f71`）：终端的 scen
 - 单元测试通过：PlatformStepExecutor / FlowRuntimeServiceUiShow / Recording / MirrorDeployment / HomeExecutionService / BusinessConfigChecker。
 - 真机组件验证：dash 显示、菜单 token 替换、灯效播放、音频播放（小星星）、麦克风采集（debug 录音归档 508928 字节 / 11.5 秒）均已在设备上确认。
 - 待真机：物理按键点选菜单项（平台无输入注入），逐项跑通 UI/灯光/录音回放/录音转写/播放音乐。
+- 菜单点选链路（2026-11-30 修复）：真机串口日志确认终端**正确上报**了菜单选中（`Trigger: ... binding=menu_native` + `Interaction report: queued=1 token=<len=27>`），但平台没续接。根因是菜单项环节的 report token 在 `configOf` 里被压成 wire 上的 `platform.trigger`，与**外部触发**同 id；`FlowRuntimeService.resolveReport` 一看到 `platform.trigger` 就按「已有活动外部调用的续接」处理，菜单项找不到活动调用而被静默丢弃。已修（`d4bcf44`）：只有入口 `isExternal()` 为真的环节才走外部续接路径，菜单项按普通交互续接。
 - STT 转写：已安装多语言 whisper 模型（`ggml-tiny.bin`）并实测 whisper-cli 中文转写可用；「录音转写」环节（menu.item.4 → ui.show 录音页 → audio.record → ai.stt 平台转换 → ui.show 结果页绑 text）已进演示。此前部署报「规则组数量 9 超过上限 8」的根因**不是**菜单项归并（调试日志确认 11 个环节全部正确归并到 7 页），而是平台首页 `nexus-home` 恒占 1 格未在额度校验中预留——已修（`SceneBudget.PLATFORM_HOME_SCENES`，三处额度校验统一预留），并把演示从 8 页压到 7 页（指标模板已由 dash 仪表盘演示，`page_metrics` 让位给 `page_stt`）。
