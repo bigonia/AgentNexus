@@ -591,7 +591,9 @@ public class FlowRuntimeService {
                     deviceId, deploymentId, flowKey);
             return Optional.empty();
         }
-        if ("platform.trigger".equals(ref.triggerId())) {
+        // 外部触发与菜单项都落成 wire 上的 platform.trigger，但只有外部触发是"已有活动调用的续接"；
+        // 菜单项是设备原生上报的一次全新交互，不能走外部调用续接，否则会因找不到活动调用而被丢弃。
+        if ("platform.trigger".equals(ref.triggerId()) && isExternalEntry(deployment.get(), deviceId, flowKey)) {
             Optional<ExternalInvocationRegistry.Pending> pending =
                     externalInvocations.find(deviceId, deploymentId, flowKey);
             if (pending.isEmpty()) {
@@ -615,6 +617,14 @@ public class FlowRuntimeService {
         Optional<FlowContext> recovered = recoverSuspendedContext(deviceId, deployment.get(), flowKey, ref);
         if (recovered.isPresent()) return recovered;
         return Optional.of(new FlowContext(deviceId, deployment.get(), flowKey, ref, Map.of(), null, null));
+    }
+
+    /** 该环节的入口是否为外部触发（区别于同为 wire 上 platform.trigger 的菜单项）。 */
+    private boolean isExternalEntry(DeploymentSnapshot deployment, String deviceId, String flowKey) {
+        return deployment.planOf(deviceId)
+                .map(plan -> plan.triggers().entries().stream()
+                        .anyMatch(entry -> flowKey.equals(entry.flowKey()) && entry.isExternal()))
+                .orElse(false);
     }
 
     private Optional<FlowContext> recoverSuspendedContext(String deviceId, DeploymentSnapshot deployment,
