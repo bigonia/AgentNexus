@@ -41,6 +41,13 @@ public class V2ProtocolProperties {
      */
     private int schemaWindowChunks = 2;
 
+    /**
+     * 单个 Schema 分片窗口的等待上限（毫秒）。
+     *
+     * <p>窗口完成以分片到齐为准，这里只兜底"终端一直不发片"；公网隧道慢时留出余量。</p>
+     */
+    private long schemaWindowTimeoutMs = 30_000L;
+
     /** 单份业务配置允许的规则组（scene）数量上限。终端接入指南 §5.1：最多 8 个。 */
     private int maxScenes = 8;
 

@@ -241,7 +241,8 @@ public class V2SessionBootstrapService {
                 .put(kind, new Window(from, count));
         log.info("请求 Schema 分片窗口: device={}, kind={}, from={}, count={}", deviceId, kind, from, count);
         requests.send(deviceId, V2Names.DEVICE_SCHEMA_GET,
-                        Map.of("kind", kind.wireName(), "from", from, "count", count))
+                        Map.of("kind", kind.wireName(), "from", from, "count", count),
+                        Math.max(1L, properties.getSchemaWindowTimeoutMs()))
                 .thenAccept(outcome -> onWindowSettled(deviceId, kind, from, outcome));
     }
 

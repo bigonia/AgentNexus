@@ -42,7 +42,7 @@ Schema 由平台按窗拉取，终端只发被请求的那几片：
 - `SchemaStreamAssembler`：保留分片累计与最终校验（序号连续、片数、长度、SHA-256、JSON object），新增 `progress(deviceId, kind)` 暴露"已收/总片数"；`finish(deviceId, kind)` 不再接收 end 报文里的 hash（hash 只来自 begin）。
 - `SchemaNegotiationEventSink`：不再处理 `device.schema.end`；`device.schema.begin` 仍负责登记（重复 begin 视为从头重来）。
 - `V2Names`：删除 `DEVICE_SCHEMA_END`。
-- `V2ProtocolProperties` / `application.yml`：新增 `sdui.v2.schema-window-chunks`，默认 2。
+- `V2ProtocolProperties` / `application.yml`：新增 `sdui.v2.schema-window-chunks`（默认 2）与 `sdui.v2.schema-window-timeout-ms`（默认 30 秒，只兜底"终端一直不发片"）。
 
 ## 终端侧需要实现
 
@@ -50,12 +50,14 @@ Schema 由平台按窗拉取，终端只发被请求的那几片：
 - 首窗（`from=0`）先发 `device.schema.begin`；后续窗口不再发 begin。
 - 不再发送 `device.schema.end`。
 - 分片大小仍由终端决定（单片 ≤768 字节），但不必再把整份排进发送队列。
+- 实测 768 字节分片在这台设备上仍会在加密时分配失败，固件已把分片降到 256 字节并在片间让出 2ms：单次 TLS 写要的内部 DMA 缓冲随写入长度缩小，发送队列也不再被一次填满。平台对分片数量的约束是 ceil(length/768) ≤ chunks ≤ 86，54 片合法。
 
 ## 验证
 
 - 单测：`V2SessionBootstrapServiceTest` 新增按窗拉取用例（700 字节/片，逐窗喂给平台，校验窗口大小恒为 2、收齐后下发 `device.schemas.ready`）；`SchemaStreamAssemblerTest`、`SchemaVersionNegotiationTest` 随签名与版本调整。
 - 假终端实跑（本机 8081）：11927 字节、17 片的 command Schema 按 2 片一窗拉了 9 窗，平台逐窗推进、校验通过、下发 `device.schemas.ready`，随后 `device.ready` 进入认领码初始化。
 - 不回归执实跑：假终端按窗发片但**从不回窗口结果**，平台仍然逐窗推进并完成 9 窗、下发 `device.schemas.ready`——证实窗口完成不依赖回执。
+- 256 字节分片实跑：13813 字节按 256 字节切 54 片、每窗 2 片、共 24 窗，同样不回任何窗口结果，平台逐窗推进到底并完成 `device.schemas.ready` → `device.ready`。
 - 未验证：新固件真机；终端接入指南 `docs/terminal-interaction/lcd085/README.md` 仍描述旧的整份推送流程，需要终端侧同步更新。
 
 ## 现场失败与回执无关的修正
