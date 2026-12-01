@@ -13,7 +13,7 @@ public final class CapabilityPackaging {
 
     private static final Set<String> INTERNAL = Set.of(
             "business.scenes.replace",
-            "business.reset", "business.trigger",
+            "business.reset", "business.trigger", "display.page.show", "display.page.patch", "display.page.status",
             "device.schema.get", "device.schemas.ready", "business.interaction");
     private static final Set<String> DEBUG_ONLY = Set.of("system.reboot", "system.provisioning.start", "storage.format",
             "display.info.get", "display.image.status", "audio.playback.status",
@@ -48,9 +48,14 @@ public final class CapabilityPackaging {
         boolean libraryInput = step.with().values().stream().anyMatch(value ->
                 value instanceof ValueArgument.Catalog);
         if (!libraryInput) return supportsStreaming(schema, step.action());
+        if (schema != null && schema.action("resource.consume") != null
+                && schema.action("resource.consume").usableInBinding()
+                && Set.of("audio.play", "image.show").contains(step.action())) return true;
         return schema != null && switch (step.action()) {
             case "audio.play" -> supportsLocalAudio(schema);
             case "image.show" -> hasRequest(schema, "display.resource.show");
+            // 灯效作品折叠成资源后仍保留 creationId：设备不支持本地消费时由平台播放序列。
+            case "light.sequence" -> hasRequest(schema, "feedback.rgb.sequence.play");
             default -> false;
         };
     }

@@ -27,6 +27,7 @@ public class BusinessMaterialService {
     private final DeviceResourceService devices;
     private final CapabilityRegistryV2 capabilities;
     private final BusinessDeploymentStore deployments;
+    private final LightSequenceResourceService lightSequences;
 
     public void assertCatalogRemovable(String resourceId) {
         if (deployments.active().stream().anyMatch(deployment -> references(deployment.businessSnapshot(), resourceId))) {
@@ -63,11 +64,14 @@ public class BusinessMaterialService {
     public static String contentType(FlowStep step, String parameter) {
         if ("audio.play".equals(step.action()) && List.of("source", "audio").contains(parameter)) return "pcm_s16le";
         if ("image.show".equals(step.action()) && "image".equals(parameter)) return "image";
+        if ("light.sequence".equals(step.action()) && "resource".equals(parameter)) return "rgb_sequence";
         throw new IllegalArgumentException("这个动作参数不支持素材库输入");
     }
 
     /** Never accepts a hash or metadata supplied by the editor as deployment facts. */
     public BusinessDefinition freeze(BusinessDefinition definition) {
+        // 灯效先折叠成资源：固定引用的作品变成 rgb_sequence，编译期才有机会下沉到本地消费。
+        definition = lightSequences.materialize(definition);
         definition.flows().stream().flatMap(flow -> flow.steps().stream())
                 .flatMap(step -> java.util.stream.Stream.concat(step.with().values().stream(), step.bind().values().stream()))
                 .filter(ValueArgument.Catalog.class::isInstance).map(ValueArgument.Catalog.class::cast)
@@ -89,17 +93,24 @@ public class BusinessMaterialService {
         if (input.metadata()) throw new IllegalArgumentException("此处需要素材内容，不能选择素材信息");
         Object hash = input.frozen().get("sha256"), type = input.frozen().get("type"), size = input.frozen().get("size");
         if (!(hash instanceof String sha256) || !sha256.matches("[0-9a-f]{64}") || !(size instanceof Number bytes)
-                || !List.of("pcm_s16le", "png", "jpeg").contains(type)) {
+                || !List.of("pcm_s16le", "png", "jpeg", "rgb_sequence").contains(type)) {
             throw new IllegalArgumentException("素材尚未冻结，请重新部署");
         }
-        String command = "pcm_s16le".equals(type) ? V2Names.AUDIO_RESOURCE_PLAY : V2Names.DISPLAY_RESOURCE_SHOW;
-        String event = "pcm_s16le".equals(type) ? V2Names.AUDIO_RESOURCE_STATE_EVENT : V2Names.DISPLAY_RESOURCE_STATE_EVENT;
         var schema = capabilities.schemaFor(deviceId).orElse(null);
-        if (schema == null || schema.action(command) == null || !schema.action(command).usableInRequest()
-                || schema.events() == null || !schema.events().contains(event)) {
-            throw new IllegalArgumentException("设备不支持本地素材" + ("pcm_s16le".equals(type) ? "播放" : "显示"));
+        boolean localConsume = schema != null && schema.action("resource.consume") != null
+                && schema.action("resource.consume").usableInBinding();
+        if ("rgb_sequence".equals(type)) {
+            // 灯效资源只经本地消费；设备不支持时步骤留在平台走 creationId，不要求同步这份资源。
+            if (!localConsume) throw new IllegalArgumentException("设备不支持本地灯效资源消费");
+        } else {
+            String command = "pcm_s16le".equals(type) ? V2Names.AUDIO_RESOURCE_PLAY : V2Names.DISPLAY_RESOURCE_SHOW;
+            String event = "pcm_s16le".equals(type) ? V2Names.AUDIO_RESOURCE_STATE_EVENT : V2Names.DISPLAY_RESOURCE_STATE_EVENT;
+            if (!localConsume && (schema == null || schema.action(command) == null || !schema.action(command).usableInRequest()
+                    || schema.events() == null || !schema.events().contains(event))) {
+                throw new IllegalArgumentException("设备不支持本地素材" + ("pcm_s16le".equals(type) ? "播放" : "显示"));
+            }
         }
-        if ("pcm_s16le".equals(type) && (schema.action(V2Names.AUDIO_RESOURCE_STOP) == null
+        if (!localConsume && "pcm_s16le".equals(type) && (schema.action(V2Names.AUDIO_RESOURCE_STOP) == null
                 || !schema.action(V2Names.AUDIO_RESOURCE_STOP).usableInRequest())) {
             throw new IllegalArgumentException("设备不支持停止本地音频，无法安全中断素材播放");
         }
@@ -119,6 +130,13 @@ public class BusinessMaterialService {
     public List<Dependency> dependencies(Map<String, FrozenScenePlan> plans, DeviceBindings bindings) {
         List<Dependency> result = new java.util.ArrayList<>();
         for (var source : plans.entrySet()) {
+            for (var scene : source.getValue().scenes()) for (var binding : scene.bindings()) {
+                for (int index = 0; index < binding.responses().size(); index++) {
+                    var response = binding.responses().get(index);
+                    if (response.resource() != null)
+                        result.add(new Dependency(source.getKey(), scene.name(), index, "resource", response.resource()));
+                }
+            }
             for (var planned : source.getValue().platformSteps()) {
                 FlowStep step = planned.step();
                 List<String> consumers = step.target() == DeviceRole.LOCAL ? List.of(source.getKey())

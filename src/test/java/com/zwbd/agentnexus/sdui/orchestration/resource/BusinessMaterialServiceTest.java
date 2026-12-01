@@ -23,8 +23,13 @@ class BusinessMaterialServiceTest {
     private final SduiResourceRepository resources = mock(SduiResourceRepository.class);
     private final DeviceResourceService devices = mock(DeviceResourceService.class);
     private final CapabilityRegistryV2 capabilities = mock(CapabilityRegistryV2.class);
+    private final LightSequenceResourceService lightSequences = mock(LightSequenceResourceService.class);
     private final BusinessMaterialService service = new BusinessMaterialService(resources, devices, capabilities,
-            mock(BusinessDeploymentStore.class));
+            mock(BusinessDeploymentStore.class), lightSequences);
+
+    {
+        when(lightSequences.materialize(any())).thenAnswer(call -> call.getArgument(0));
+    }
     private final String hash = "a".repeat(64);
 
     @Test

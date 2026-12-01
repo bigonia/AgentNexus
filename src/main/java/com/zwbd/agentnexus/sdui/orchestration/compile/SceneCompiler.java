@@ -40,11 +40,10 @@ import java.util.Set;
  * <ul>
  *   <li><b>平台步骤</b>（{@code target == null}，如 {@code ai.stt} / {@code platform.callback}）→ 截断，
  *       其后全部留平台；</li>
- *   <li><b>跨设备步骤</b>（{@code target} 是另一端）→ 留平台，但<b>不截断</b>本机前缀——它属于别的设备，
- *       不需要本设备提供输入，只是平台在收到交互上报后去协调；</li>
+ *   <li><b>跨设备步骤</b>（{@code target} 是另一端）→ 留平台并截断本机前缀，保持顺序；</li>
  *   <li><b>本机设备步骤</b>：
  *     <ul>
- *       <li>{@code ui.show} → 屏幕下发，运行时执行，截断；</li>
+ *       <li>固定本机原生页面的 {@code ui.show} → 本地 page；动态页面留给平台；</li>
  *       <li>参数含 {@code @引用} → 依赖本次交互的值，截断；</li>
  *       <li>命令仅支持 {@code request} → 留平台执行；完全不在设备 Schema 中 → 编译错误；</li>
  *       <li>否则 → 下沉为编译器自有的响应草稿。</li>
@@ -58,8 +57,8 @@ import java.util.Set;
  * 猜测下沉——"部署成功 = 配置能被终端接受"，猜出来的下沉会在真机上被拒。</p>
  *
  * <h2>续接（M5.2）</h2>
- * <p>只要产生了任何平台步骤，就在本地响应序列尾部追加交互续接响应
- * （协议适配器映射为终端 wire 动作），让终端跑完本地前缀后把链路交回平台；冻结计划中的剩余步骤由
+ * <p>只要产生了任何平台步骤，就设置绑定 report_after 收尾上报属性
+ * （协议适配器映射为终端绑定收尾字段），让终端跑完本地前缀后把链路交回平台；冻结计划中的剩余步骤由
  * M6 按原序继续执行，其中目标设备动作走平台请求通道。每个环节只需要这一次隐藏上报，不重复编译或
  * 再次注入触发器。没有平台步骤时不追加，保持纯本地闭环。</p>
  *
@@ -251,33 +250,22 @@ public final class SceneCompiler {
         List<PlanStep> platformSteps = new ArrayList<>();
         List<SceneDraft.Response> responses = new ArrayList<>();
 
-        boolean platformPhase = MenuInteraction.isMenu(trigger.interaction());
+        boolean platformPhase = false;
 
         List<FlowStep> steps = flow.steps();
         for (int stepIndex = 0; stepIndex < steps.size(); stepIndex++) {
             FlowStep step = steps.get(stepIndex);
-            // Reserve start/done observations and a possible platform continuation within four binding steps.
-            if (steps.size() > 2 && !responses.isEmpty()) platformPhase = true;
+            // 四个业务动作均可用；续接不占步。
+            if (responses.size() >= 4) platformPhase = true;
             PlanStep compiled = compileStep(flow, stepIndex, step, platformPhase);
-            if (MenuInteraction.isMenu(trigger.interaction()) && step.target() == role
-                    && !step.isUiShow() && !Set.of("audio.play", "audio.record", "image.show", "canvas.play", "light.sequence", "display.canvas").contains(step.action())) {
-                DeviceCapabilities.Action spec = schema == null ? null : schema.action(step.action());
-                if (spec == null || spec.usableIn() == null || !spec.usableIn().contains("request")) {
-                    problems.add(ConfigProblem.error(ConfigProblem.Codes.ACTION_NOT_SINKABLE,
-                            "flows[" + definition.flows().indexOf(flow) + "].steps[" + stepIndex + "].action",
-                            "支持 request 调用的设备动作", step.action(),
-                            "菜单动作由平台执行，选择设备可通过 request 调用的动作"));
-                    continue;
-                }
-            }
             switch (compiled.kind()) {
-                case SINK -> responses.add(new SceneDraft.Response(compiled.action(), compiled.params()));
+                case SINK -> responses.add(new SceneDraft.Response(compiled.action(), compiled.params(),
+                        "resource.consume".equals(compiled.action()) ? step.with().values().stream()
+                                .filter(value -> value instanceof ValueArgument.Catalog input && !input.metadata())
+                                .map(value -> (ValueArgument.Catalog) value).findFirst().orElse(null) : null));
                 case PLATFORM -> {
                     platformSteps.add(compiled);
-                    if (step.target() == null || step.target() == role) {
-                        // 平台步骤和本机 Request-only 命令均截断；跨设备步骤不截断本机前缀。
-                        platformPhase = true;
-                    }
+                    platformPhase = true;
                 }
                 case REJECT -> {
                     problems.add(rejectProblem(flow, stepIndex, compiled.reason()));
@@ -286,14 +274,7 @@ public final class SceneCompiler {
             }
         }
 
-        // 只要产生平台步骤，就在本地序列尾部补上报，让终端跑完本地部分后交回平台。
-        // 注意：本地响应为空（所有步骤都留平台）也必须补——否则外部/设备触发器环节在终端侧
-        // 只有一个空响应序列，触发后终端什么都不做、平台永远等不到上报，下发时还会被
-        // "responses 不能为空"拒绝（M8 部署下发时暴露）。
-        if (!platformSteps.isEmpty()) {
-            responses.add(new SceneDraft.Response(SceneDraft.ACTION_INTERACTION_REPORT, Map.of()));
-        }
-
+        // 续接由绑定收尾上报，不占业务动作槽位。
         // 没有本地响应也没有平台步骤的环节：不产生 scene（空环节是 M4 的职责，这里如实不产出）。
         if (responses.isEmpty() && platformSteps.isEmpty()) {
             return new SceneOutcome(null, platformSteps, problems);
@@ -302,7 +283,7 @@ public final class SceneCompiler {
         SceneDraft.TriggerKind triggerKind = trigger.isExternal()
                 ? SceneDraft.TriggerKind.EXTERNAL : SceneDraft.TriggerKind.DEVICE;
         String triggerName = trigger.isExternal() ? trigger.name() : trigger.interaction();
-        SceneDraft.Binding binding = new SceneDraft.Binding(triggerKind, triggerName, responses);
+        SceneDraft.Binding binding = new SceneDraft.Binding(triggerKind, triggerName, responses, !platformSteps.isEmpty());
         SceneDraft scene = new SceneDraft(SceneIdentity.idForFlow(catalog.businessId(), trigger.flowKey()), trigger.flowKey(),
                 List.of(binding));
         return new SceneOutcome(scene, platformSteps, problems);
@@ -312,7 +293,7 @@ public final class SceneCompiler {
      * 编译单个步骤。
      *
      * <p>{@code platformPhase} 表示"已经遇到平台步骤，之后的本机步骤都留平台"。
-     * 跨设备步骤不设置 platformPhase——它不阻断本机前缀（M5 任务定义第 1 条）。</p>
+     * 跨设备步骤同样截断本地前缀，保持业务步骤顺序。</p>
      */
     private PlanStep compileStep(Flow flow, int stepIndex, FlowStep step, boolean platformPhase) {
         // 平台步骤（target == null）：ai.stt / ai.tts / platform.callback 等
@@ -334,7 +315,53 @@ public final class SceneCompiler {
                     "位于平台步骤之后，需平台在收到交互上报后再驱动");
         }
 
-        if (step.isUiShow() || java.util.Set.of("audio.play", "audio.record", "image.show", "canvas.play", "light.sequence", "display.canvas")
+        if (step.isUiShow() && step.bind().isEmpty() && catalog.entries().stream()
+                .anyMatch(entry -> entry.flowKey().equals(flow.key()) && entry.isDevice())) {
+            var ui = definition.ui(step.ui()).orElse(null);
+            if (ui != null && ui.owner() == role
+                    && com.zwbd.agentnexus.sdui.v2.business.LocalPageLayout.preloadable(ui.template(), ui.fields())) {
+                return PlanStep.sink(step, flow.key(), stepIndex, "display.page.show",
+                        Map.of("page_id", SceneIdentity.pageId(catalog.businessId(), ui.key())));
+            }
+        }
+
+        if (!containsReference(step)) {
+            ValueArgument.Catalog resource = step.with().values().stream()
+                    .filter(value -> value instanceof ValueArgument.Catalog input && !input.metadata())
+                    .map(value -> (ValueArgument.Catalog) value).findFirst().orElse(null);
+            if (Set.of("resource.consume", "audio.play", "image.show", "canvas.play", "light.sequence", "display.canvas").contains(step.action())
+                    && resource != null && resource.frozen().get("sha256") instanceof String hash
+                    && hash.matches("[0-9a-f]{64}") && schema != null
+                    && schema.action("resource.consume") != null && schema.action("resource.consume").usableInBinding()) {
+                Map<String, Object> params = new LinkedHashMap<>();
+                params.put("sha256", hash);
+                params.put("wait", true);
+                for (String key : List.of("volume", "loop", "wait", "page_id")) {
+                    if (step.with().get(key) instanceof ValueArgument.Literal value) params.put(key, value.value());
+                }
+                // 灯效的循环次数已编进资源内容，这里只表达"是否无限循环"。
+                if ("light.sequence".equals(step.action())
+                        && step.with().get("repeat") instanceof ValueArgument.Literal repeat
+                        && repeat.value() instanceof Number number && number.intValue() == 0) {
+                    params.put("loop", true);
+                }
+                return PlanStep.sink(step, flow.key(), stepIndex, "resource.consume", params);
+            }
+            // toggle 是本地按键开停；timed 必须保留平台定时与产物等待，home_demo 回放/转写依赖它。
+            if ("audio.record".equals(step.action())
+                    && definition.id().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 63
+                    && (!step.with().containsKey("mode")
+                    || "toggle".equals(step.with().get("mode").raw()))) {
+                Object operation = step.with().containsKey("operation") ? step.with().get("operation").raw() : "toggle";
+                if (Set.of("start", "toggle", "stop").contains(operation)) {
+                    String action = "audio.capture." + operation;
+                    if (schema != null && schema.action(action) != null && schema.action(action).usableInBinding())
+                        return PlanStep.sink(step, flow.key(), stepIndex, action, Map.of("context", definition.id()));
+                }
+            }
+        }
+
+        if (step.isUiShow() || java.util.Set.of("audio.play", "audio.record", "image.show", "canvas.play", "light.sequence", "display.canvas", "resource.consume")
                 .contains(step.action())) {
             return PlanStep.platform(step, flow.key(), stepIndex,
                     "包装能力由平台执行，不进入终端本地响应序列");
@@ -383,7 +410,8 @@ public final class SceneCompiler {
     }
 
     private boolean containsReference(FlowStep step) {
-        return step.with().values().stream().anyMatch(ValueArgument::isReference);
+        return java.util.stream.Stream.concat(step.with().values().stream(), step.bind().values().stream())
+                .anyMatch(ValueArgument::isReference);
     }
 
     private ConfigProblem rejectProblem(Flow flow, int stepIndex, String reason) {

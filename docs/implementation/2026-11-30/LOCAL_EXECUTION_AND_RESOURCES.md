@@ -1,17 +1,17 @@
 # 本地执行粒度与资源交互设计
 
-日期：2026-11-30。状态：**讨论定稿，未实施**。对象：一次交互里终端能连续执行到哪、以及工作流如何引用并在本地消费设备上已有的内容。
-本文是页面预载、本地切页与增量更新**落地之后**的后续设计，只记设计、不含实现记录；已实现部分见[本地页面规则重构](LOCAL_PAGE_RULES_REFACTOR.md)，两者不合并维护。另见[终端内存优化](TERMINAL_MEMORY_OPTIMIZATION.md)。
+日期：2026-11-30。状态：**平台已实现静态消费与绑定收尾上报，联机端到端未验证**。对象：一次交互里终端能连续执行到哪、以及工作流如何引用并在本地消费设备上已有的内容。
+本文记录页面预载、本地切页与增量更新之后的设计与本轮平台实现；已实现部分见[本地页面规则重构](LOCAL_PAGE_RULES_REFACTOR.md)，两者不合并维护。另见[终端内存优化](TERMINAL_MEMORY_OPTIMIZATION.md)。
 
 ## 一、执行粒度
 
 粒度的单位是一次交互，即一个触发对应的一条有序动作序列。终端能执行的是序列开头连续的一段，遇到必须由平台处理的地方交给平台，平台接着跑剩下的步骤。
 
-保留一格给续接，只发生在"后面还有要交回平台的步骤"时，不是所有场景都要留。整条链都能在本机做完时，四步可以全部用满。
+本地前缀最多四条业务动作；续接不预留动作槽。第五条及首次平台/跨设备步骤之后的步骤按原序留平台。
 
 **上报不再占步。** 上报改为绑定上的收尾属性，由终端在执行完整条本地序列后自动上报一次，需要续接的交互也能用满四步业务动作。终端要保证"恰好上报一次"，不能出现显式步骤和自动收尾两条来源；这一条与运行侧的幂等一起定。
 
-**录音改成本地开停。** 按键直接开始录音，开始事件带上业务标识，音频跟着标识走、平台按标识认领。不再保留"按一下录固定秒数自动结束"的形态，录音只由按键开始和停止，因此长时间录音（如会议纪要）不需要额外支持。未被认领的采集由平台设一个最长时长兜底，到点强制停止并告知，这是异常处理，不展开设计。
+**录音按形态分开。** toggle 可下沉为本地开停，开始事件携带业务标识 context，平台按上下文归档。timed 继续由平台发起、定时停止并等待产物；home_demo 的录音回放与录音转写依赖这条路径，本轮不删除、不改语义。未被认领的采集由平台设一个最长时长兜底，到点强制停止并告知，这是异常处理，不展开设计。
 
 跨设备步骤不作为粒度的边界类型讨论。它的本质是一次平台请求，由平台完成中继与业务包装，与"本地能连续执行几步"是两个维度。
 
@@ -49,4 +49,46 @@
 
 ## 三、待定
 
-内容标识怎么进绑定（新增字段，还是复用现有参数区）；每绑定步数上限是否提高，与内存方案的预算一起评估；上报作为收尾后的"恰好一次"与运行侧幂等的具体约定。
+动态资源选择、超过四步的内存预算和真实设备故障验证留待后续。本轮不实现动态下沉。
+
+
+## 四、2026-11-30 平台实现与契约
+
+协议为 Command Schema **13** / UI Schema **8**。`TerminalSchemaVersions` 是版本唯一常量；能力仍从协商结果投影，不假设设备支持所有动作。
+
+- `SceneCompiler`：本机连续前缀内，固定素材库内容输入（`ValueArgument.Catalog`）已有部署冻结 sha256，且设备允许绑定 `resource.consume` 时，将素材播放/显示编译为该本地动作。参数为 `sha256`、默认 `wait:true`，可指定 `volume`、`loop`、`wait`、`page_id`。运行期引用、未冻结素材、跨设备及平台边界之后均不下沉。当前素材冻结入口支持音频、图片；作品灯效/Canvas 的既有 creationId 平台路径保留，未声称已转换成 SDR 内容消费。
+- `SceneDraft` / `ScenePlanCodec`：保存绑定 `report_after`，不再生成隐藏 emit；本地响应另存资源依赖信息，不把库 ID/元数据发给终端。`BusinessMaterialService.dependencies` 同时遍历本地响应与平台步骤，供安装准备与就绪检查使用，重连仍使用冻结内容。
+- `TriggerBinding` / `BusinessConfigService` / `V2DeploymentRuntimeAdapter`：准备阶段按部署/环节签发 REPORT token；wire 为 `report_after:true` 和 `report_token`，与触发 token 独立。完整快照保存并恢复同一上报 token，卸载/替换时参与 token 清理。纯平台绑定允许空 `steps` 加收尾上报；纯本地闭环无自动续接。
+- `BusinessConfigValidator`：同绑定显式 `business.interaction` emit 与 `report_after` 互斥；收尾 token 必须为1～95 UTF-8字节，业务序列硬上限四步。冻结绑定构造也拒绝互斥与超限。显式 emit 只保留给未使用 report_after 的独立调用路径/旧快照读取，不会与新编译路径同时产生。
+- toggle `audio.record`（含省略 mode 的默认 toggle）映射为 `audio.capture.toggle`；可通过固定 `operation:start|toggle|stop` 选择本地开停命令，携带业务 ID `context`。`AudioLifecycleEventSink` 将 context 交给 `UplinkAudioCapture` 归档，timed 已预登记的采集会话优先。`PlatformStepExecutor` 的 timed 分支未修改。
+
+本轮仅验证平台源码、编译与定向测试；终端完成等待、播放互斥裁决、拔卡/损坏恢复和真实设备端到端均未在此仓库验证。用户提供终端源码已审查的前提，不等同于本轮联机验证。
+
+### 本轮验证记录
+
+- `./mvnw -q -DskipTests compile`：通过。
+- 定向测试集合：`LocalExecutionCompilerTest,SceneCompilerInitialFlowTest,ScenePlanCodecTest,LocalPageProtocolTest,LocalPageNavigationTest,TerminalSchemaProjectionTest,BusinessConfigValidatorTest,BusinessMaterialServiceTest,DeploymentMaterialPreparationServiceTest,UplinkAudioCaptureTest`，67 条中65条通过、2条断言失败，无执行错误。本轮新增的6条编译/协议用例全部通过。
+- 保留的失败：`SceneCompilerInitialFlowTest.menuConfirmationRunsEveryActionOnPlatformAndPreservesFrozenBinding` 仍期望菜单所有动作在平台，实际本地前缀包含 feedback.rgb.off；`BusinessConfigValidatorTest.wireBodyMatchesTerminalVocabulary` 仍期望顶层只有 scenes，实际页面包包含 revision/pages/scenes。未修改这两条断言掩盖失败，因此本轮不能报告专项全部通过。
+- 追加执行 `UplinkAudioCaptureTest`（6条）与 `PlatformStepExecutorTest#recordsAudioAsOneBusinessStepAndPublishesItsOutput`（1条）：全部通过；覆盖本地 context 归档、timed 预登记会话优先，以及 timed 发起/停止/产物发布路径。
+- 本机 Mockito 默认自附加 JVM 失败；测试重跑使用启动时 agent 参数：`-DargLine=-javaagent:$HOME/.m2/repository/org/mockito/mockito-core/5.17.0/mockito-core-5.17.0.jar`。未更换 mock maker、跳过用例或放宽断言。
+- 编译器原先“预留上报槽位”和“纯平台绑定含显式上报步骤”两条测试已按本轮要求重写，分别验证四步业务前缀+第五步平台续接，以及空业务序列+绑定收尾上报。这是新契约覆盖，不是保留旧语义后修改预期。
+
+### 旧契约用例更新后的重跑
+
+用户已明确上述两条失败属于旧契约断言。仅更新这两条用例，不修改产品代码、不删除用例：菜单用例改名为 `menuConfirmationSinksLocalPrefixAndReportsAfterForPlatformContinuation`，验证 rgb.off 本地下沉、ui.show 平台续接、report_after 以及冻结往返；wire 用例加入预载页与初始页，验证顶层 revision/pages/initial_page_id/scenes，并保留原有绑定与步骤字段校验。
+
+使用上述启动时 Mockito agent 参数重跑同一组10个测试类：**68条全部通过，失败0、错误0、跳过0**。数量比此前67条增加1，是上一轮追加的本地录音context/timed会话身份用例现已包含在整组重跑中，本轮未新增其他用例。此前失败记录为历史结果，不代表本次重跑结果。真实终端联机、等待/播放裁决和存储故障场景仍未覆盖；本轮未执行全量测试。
+
+## 灯效资源的平台侧补齐（2026-11-30）
+
+终端已具备 `rgb_sequence` 资源类型（编号 6）与本地消费，平台侧本轮补齐生产端，使"绑定静态引用灯效、终端本地播放"端到端成立。
+
+新增 `SdrResourceCodec.Type.RGB_SEQUENCE` 与 `encodeRgbSequence`：头偏移 12 帧数、14 像素数、15 亮度、16 repeat、18 end_action，每帧为 `duration_ms`(uint32 LE) + RGB888；限制 1～64 帧、1～8 像素、每帧 20～60000 毫秒。校验按同一布局反验，头部声明与载荷不一致时报错。
+
+新增 `LightSequenceResourceService`：冻结阶段把固定引用的灯效作品（`creationId` 字面量）编码成 `rgb_sequence` 资源，按内容 sha256 去重登记，并在步骤上补一个 `resource` 参数（与素材的 Catalog 语义一致）。**`creationId` 保留不删**，设备不支持本地消费时仍走平台播放序列，两条路径共享同一内容身份。
+
+编译侧：`resource` 参数命中已有的 Catalog 下沉分支，编成 `resource.consume`；`repeat=0` 映射为 `loop=true`，循环次数与亮度已编进资源头。`CapabilityPackaging` 对带素材输入的灯效放行，避免被包装能力校验误拒。
+
+验证：`./mvnw -q -DskipTests compile` 通过；定向 11 个测试类共 73 条全部通过，含新增的 `SdrResourceCodecRgbSequenceTest`（3 条）与 `LocalExecutionCompilerTest` 中的两条灯效用例（冻结资源下沉、未折叠时留平台）。未做真机与真实平台联调。
+
+仍未做：动态资源引用（按本方案分阶段保留在平台侧）。
