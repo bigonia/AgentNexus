@@ -18,7 +18,8 @@ class SchemaVersionNegotiationTest {
     private final CapabilityRegistryV2 capabilities = mock(CapabilityRegistryV2.class);
     private final PlatformRequestService requests = mock(PlatformRequestService.class);
     private final V2SessionBootstrapService bootstrap = new V2SessionBootstrapService(capabilities,
-            null, null, null, requests, null, null, null, null,
+            new com.zwbd.agentnexus.sdui.v2.capability.SchemaStreamAssembler(new ObjectMapper()),
+            null, null, requests, null, null, null, null,
             new com.zwbd.agentnexus.sdui.v2.V2ProtocolProperties(), null);
 
     private void declare(int command, int ui) {

@@ -32,13 +32,13 @@ Schema 由平台按窗拉取，终端只发被请求的那几片：
 
 - `from` 从 0 开始、按分片序号计；`count` 是本次请求最多允许发送的分片数。
 - `device.schema.begin` 只在 `from=0` 时发送，声明整份 Schema 的 total length、chunks 与 hash；后续窗口沿用该声明。
-- 每窗先发分片、最后回请求结果 `{id, ok}` 作为这一窗的完成屏障；平台收到 ok 才要下一窗。
+- 每窗先发分片，可再回请求结果 `{id, ok}`。**窗口完成以分片到齐为准**：平台收满本窗应发的分片就推进下一窗，回执丢了不影响；回执只用于"分片没到齐时报错"和排查。
 - 不再有 `device.schema.end`：总长与总片数由 begin 声明，平台收满 `chunks` 片即校验。
 - 终端实现上只需要"按 from/count 出片"，不需要自己的发送窗口管理——一次最多排 `count` 片的量。
 
 ## 平台侧实现
 
-- `V2SessionBootstrapService`：`requestSchema` 改为第一窗请求，新增 `advanceSchemaWindow`。每窗结果回来后核对"本窗实收片数 = min(count, 剩余片数)"，不等就丢弃半截流并失败；未收齐则请求下一窗，收齐则 `finish` 校验、绑定并推进协商。窗口推进跑在设备任务跑道（`DeviceTaskExecutor`）上，不占连接读线程。
+- `V2SessionBootstrapService`：`requestSchema` 改为第一窗请求，`advanceSchemaWindow` 由两个来源驱动——分片接收器每收一片（`onSchemaChunk`）和窗口回执——都投到设备任务跑道（`DeviceTaskExecutor`）按设备串行执行。认这一窗是否完成只看 `assembler.progress()`：收满 `min(count, 剩余片数)` 就再要一窗，收满总片数就 `finish` 校验、绑定并推进协商。回执失败时先看当前窗口是否已经推进：已推进则忽略，未推进且分片没到齐才判失败（避免上一窗的迟到超时算到下一窗头上）。
 - `SchemaStreamAssembler`：保留分片累计与最终校验（序号连续、片数、长度、SHA-256、JSON object），新增 `progress(deviceId, kind)` 暴露"已收/总片数"；`finish(deviceId, kind)` 不再接收 end 报文里的 hash（hash 只来自 begin）。
 - `SchemaNegotiationEventSink`：不再处理 `device.schema.end`；`device.schema.begin` 仍负责登记（重复 begin 视为从头重来）。
 - `V2Names`：删除 `DEVICE_SCHEMA_END`。
@@ -55,4 +55,11 @@ Schema 由平台按窗拉取，终端只发被请求的那几片：
 
 - 单测：`V2SessionBootstrapServiceTest` 新增按窗拉取用例（700 字节/片，逐窗喂给平台，校验窗口大小恒为 2、收齐后下发 `device.schemas.ready`）；`SchemaStreamAssemblerTest`、`SchemaVersionNegotiationTest` 随签名与版本调整。
 - 假终端实跑（本机 8081）：11927 字节、17 片的 command Schema 按 2 片一窗拉了 9 窗，平台逐窗推进、校验通过、下发 `device.schemas.ready`，随后 `device.ready` 进入认领码初始化。
+- 不回归执实跑：假终端按窗发片但**从不回窗口结果**，平台仍然逐窗推进并完成 9 窗、下发 `device.schemas.ready`——证实窗口完成不依赖回执。
 - 未验证：新固件真机；终端接入指南 `docs/terminal-interaction/lcd085/README.md` 仍描述旧的整份推送流程，需要终端侧同步更新。
+
+## 现场失败与回执无关的修正
+
+新固件第一次联调时，终端日志显示已经按窗发出 begin 与 2 片分片、并打出 `Request: ... result=ok`，但平台在 10 秒后仍报"Schema 分片窗口未获终端确认: timeout"，随后终止协商。也就是说，窗口完成当时被绑在"终端回执"上，而回执帧在内存紧张、上行不稳的链路上可能丢失或被延后。
+
+因此把窗口完成改成以分片到齐为准：平台不再等回执才要下一窗，回执只在"分片没到齐"时用来尽快报错。这样即使终端的回执发不出去，只要分片能到，握手就能走完。

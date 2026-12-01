@@ -22,8 +22,10 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
+import java.util.EnumMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 设备初始化与 Schema 协商的编排。
@@ -110,6 +112,7 @@ public class V2SessionBootstrapService {
     @EventListener
     public void onConnectionTakenOver(DeviceConnectionTakenOverEvent event) {
         assembler.clear(event.deviceId());
+        windows.remove(event.deviceId());
         capabilities.forgetDevice(event.deviceId());
         log.debug("连接接管，协商上下文已重置: device={}, generation={}",
                 event.deviceId(), event.currentGeneration());
@@ -117,6 +120,8 @@ public class V2SessionBootstrapService {
 
     /** 收到 {@code device.hello}：开始（或重启）协商。 */
     public void onHello(String deviceId, String protocolVersion, String commandHash, String uiHash) {
+        windows.remove(deviceId);
+        assembler.clear(deviceId);
         capabilities.onHello(deviceId, protocolVersion, commandHash, uiHash);
         proceed(deviceId);
     }
@@ -211,6 +216,11 @@ public class V2SessionBootstrapService {
         }
     }
 
+    /** 按窗拉取：当前已发出、尚未收齐的那一窗。 */
+    private record Window(int from, int count) {}
+
+    private final Map<String, Map<SchemaKind, Window>> windows = new ConcurrentHashMap<>();
+
     /**
      * 请求第一窗分片。
      *
@@ -219,61 +229,115 @@ public class V2SessionBootstrapService {
      * 收完这一窗再要下一窗。</p>
      */
     private void requestSchema(String deviceId, SchemaKind kind) {
-        requestSchemaWindow(deviceId, kind, 0);
+        requestSchemaWindow(deviceId, kind, 0, windowChunks());
     }
 
-    private void requestSchemaWindow(String deviceId, SchemaKind kind, int from) {
-        int count = Math.max(1, properties.getSchemaWindowChunks());
+    private int windowChunks() {
+        return Math.max(1, properties.getSchemaWindowChunks());
+    }
+
+    private void requestSchemaWindow(String deviceId, SchemaKind kind, int from, int count) {
+        windows.computeIfAbsent(deviceId, key -> new EnumMap<>(SchemaKind.class))
+                .put(kind, new Window(from, count));
         log.info("请求 Schema 分片窗口: device={}, kind={}, from={}, count={}", deviceId, kind, from, count);
         requests.send(deviceId, V2Names.DEVICE_SCHEMA_GET,
                         Map.of("kind", kind.wireName(), "from", from, "count", count))
-                .thenAccept(outcome -> {
-                    if (!outcome.ok()) {
-                        log.warn("Schema 分片窗口未获终端确认: device={}, kind={}, from={}, error={}",
-                                deviceId, kind, from, outcome.error());
-                        capabilities.markFailed(deviceId,
-                                "device.schema.get(" + kind.wireName() + ") 失败: " + outcome.error());
-                        return;
-                    }
-                    // 校验与绑定要落库，不能压在连接读线程上
-                    boolean accepted = deviceTasks.execute(deviceId, "device.schema.window",
-                            () -> tenantScope.runWith(deviceId, () -> advanceSchemaWindow(deviceId, kind, from, count)));
-                    if (!accepted) {
-                        capabilities.markFailed(deviceId, "Schema 窗口推进任务队列已满");
-                    }
-                });
+                .thenAccept(outcome -> onWindowSettled(deviceId, kind, from, outcome));
     }
 
-    /** 一窗收完后的判定：没齐就再要一窗，齐了就校验、绑定并推进协商。 */
-    private void advanceSchemaWindow(String deviceId, SchemaKind kind, int from, int count) {
+    /**
+     * 窗口请求的结果。
+     *
+     * <p>窗口是否完成只看分片是否到齐：回执丢了不该让已经到齐的 Schema 失败。只有
+     * "回执失败且这一窗的分片还没到齐"才算协商失败；而且必须确认失败的是<b>当前</b>这一窗，
+     * 迟到的上一窗超时不能被算到下一窗头上。</p>
+     */
+    private void onWindowSettled(String deviceId, SchemaKind kind, int from,
+                                 PlatformRequestService.Outcome outcome) {
+        if (!outcome.ok()) {
+            Window current = windowOf(deviceId, kind);
+            if (current == null || current.from() != from) {
+                log.debug("忽略已推进窗口的失败回执: device={}, kind={}, from={}, error={}",
+                        deviceId, kind, from, outcome.error());
+                return;
+            }
+            if (!windowSatisfied(deviceId, kind)) {
+                log.warn("Schema 分片窗口未获终端确认且分片未到齐: device={}, kind={}, from={}, error={}",
+                        deviceId, kind, from, outcome.error());
+                capabilities.markFailed(deviceId,
+                        "device.schema.get(" + kind.wireName() + ") 失败: " + outcome.error());
+                return;
+            }
+        }
+        runOnDeviceLane(deviceId, () -> advanceSchemaWindow(deviceId, kind));
+    }
+
+    /** 分片接收器每收一片调用：这一窗齐了就不再等回执，直接推进。 */
+    public void onSchemaChunk(String deviceId, SchemaKind kind) {
+        runOnDeviceLane(deviceId, () -> advanceSchemaWindow(deviceId, kind));
+    }
+
+    private void runOnDeviceLane(String deviceId, Runnable action) {
+        // 校验与绑定要落库，不能压在连接读线程上
+        boolean accepted = deviceTasks.execute(deviceId, "device.schema.window",
+                () -> tenantScope.runWith(deviceId, action));
+        if (!accepted) {
+            capabilities.markFailed(deviceId, "Schema 窗口推进任务队列已满");
+        }
+    }
+
+    /** 一窗收完后的判定：没齐就等，齐了就再要一窗，收满就校验、绑定并推进协商。 */
+    private void advanceSchemaWindow(String deviceId, SchemaKind kind) {
+        Window window = windowOf(deviceId, kind);
+        if (window == null) {
+            return;
+        }
         Optional<SchemaStreamAssembler.Progress> progress = assembler.progress(deviceId, kind);
         if (progress.isEmpty()) {
-            capabilities.markFailed(deviceId, "缺少 Schema 流声明: " + kind.wireName());
-            return;
+            return; // begin 还没到，等分片或回执继续推进
         }
         int received = progress.get().received();
         int total = progress.get().total();
-        int expected = Math.min(count, total - from);
-        if (received - from != expected) {
-            // 终端没有按窗发送：丢弃半截内容，整份重来（不做部分信任）
-            assembler.clear(deviceId);
-            capabilities.markFailed(deviceId, "Schema 窗口分片数不符: 期望 " + expected + "，实收 " + (received - from));
+        int end = Math.min(window.from() + window.count(), total);
+        if (received < end) {
             return;
         }
-        if (received < total) {
-            requestSchemaWindow(deviceId, kind, received);
+        if (received >= total) {
+            windows.computeIfPresent(deviceId, (key, byKind) -> {
+                byKind.remove(kind);
+                return byKind.isEmpty() ? null : byKind;
+            });
+            TerminalSchema schema;
+            try {
+                schema = assembler.finish(deviceId, kind);
+            } catch (ProtocolException failure) {
+                // 任一校验项失败：不确认 ready、不缓存内容
+                capabilities.markFailed(deviceId, "schema 校验失败: " + failure.getMessage());
+                return;
+            }
+            capabilities.bind(deviceId, schema);
+            onSchemaReceived(deviceId, kind);
             return;
         }
-        TerminalSchema schema;
-        try {
-            schema = assembler.finish(deviceId, kind);
-        } catch (ProtocolException failure) {
-            // 任一校验项失败：不确认 ready、不缓存内容
-            capabilities.markFailed(deviceId, "schema 校验失败: " + failure.getMessage());
-            return;
+        log.info("Schema 分片窗口收齐: device={}, kind={}, received={}, total={}", deviceId, kind, received, total);
+        requestSchemaWindow(deviceId, kind, received, window.count());
+    }
+
+    private Window windowOf(String deviceId, SchemaKind kind) {
+        Map<SchemaKind, Window> byKind = windows.get(deviceId);
+        return byKind == null ? null : byKind.get(kind);
+    }
+
+    /** 这一窗要求的分片是否已经到齐；窗口已不存在视为"已推进过"。 */
+    private boolean windowSatisfied(String deviceId, SchemaKind kind) {
+        Window window = windowOf(deviceId, kind);
+        if (window == null) {
+            return true;
         }
-        capabilities.bind(deviceId, schema);
-        onSchemaReceived(deviceId, kind);
+        return assembler.progress(deviceId, kind)
+                .map(progress -> progress.received()
+                        >= Math.min(window.from() + window.count(), progress.total()))
+                .orElse(false);
     }
 
     private void sendSchemasReady(String deviceId) {
