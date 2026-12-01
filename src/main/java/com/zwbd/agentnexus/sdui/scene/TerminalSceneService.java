@@ -33,10 +33,13 @@ import static com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry.*;
 public class TerminalSceneService {
     private com.zwbd.agentnexus.sdui.workflow.WorkflowInteractionRuntime interactions;
 
-    @org.springframework.beans.factory.annotation.Autowired
     public void setInteractions(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.workflow.WorkflowInteractionRuntime interactions) {
         this.interactions = interactions;
     }
+    private com.zwbd.agentnexus.sdui.app.installation.AppTerminalService apps;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setApps(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.app.installation.AppTerminalService apps) { this.apps = apps; }
+
     public record Scene(String id, String type, String name) { }
     public record Configure(boolean enabled, String navigationTrigger,
                             List<String> order) {
@@ -56,6 +59,9 @@ public class TerminalSceneService {
         }
     }
 
+    private com.zwbd.agentnexus.sdui.v2.display.LocalPageService localPages;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setLocalPages(com.zwbd.agentnexus.sdui.v2.display.LocalPageService pages) { this.localPages = pages; }
     private final TerminalSceneStore store;
     private final TerminalSceneRegistry registry;
     private final BusinessConfigService configs;
@@ -70,14 +76,12 @@ public class TerminalSceneService {
     private final com.zwbd.agentnexus.security.AgentTokenService userTokens;
     private com.zwbd.agentnexus.sdui.orchestration.deploy.DeploymentRuntimePort deploymentRuntime;
 
-    @org.springframework.beans.factory.annotation.Autowired
     public void setDeploymentRuntime(com.zwbd.agentnexus.sdui.orchestration.deploy.DeploymentRuntimePort runtime) {
         this.deploymentRuntime = runtime;
     }
 
     private com.zwbd.agentnexus.sdui.orchestration.contract.BusinessDefinitionStore definitions;
 
-    @org.springframework.beans.factory.annotation.Autowired
     public void setDefinitions(com.zwbd.agentnexus.sdui.orchestration.contract.BusinessDefinitionStore definitions) {
         this.definitions = definitions;
     }
@@ -92,24 +96,15 @@ public class TerminalSceneService {
                 ? id : "login:" + GlobalContext.getUserId();
     }
 
+    public long viewRevision(String deviceId) { return registry.viewRevision(deviceId); }
+
     public Status status(String deviceId) {
         owns(deviceId);
         return statusInternal(deviceId);
     }
 
     private List<Scene> scenes(String deviceId, TerminalSceneStore.Settings settings) {
-        List<Scene> available = new ArrayList<>();
-        var applied = deployments.activeAppliedOfDevice(deviceId).stream().sorted((left, right) ->
-                com.zwbd.agentnexus.sdui.orchestration.deploy.DeviceDeploymentSelection.compareInstallOrder(right, left, deviceId)).toList();
-        for (var deployment : applied) {
-            Object rawName = deployment.businessSnapshot().get("name");
-            String name = rawName instanceof String value && !value.isBlank() ? value : definitions == null ? "未命名业务"
-                    : definitions.find(deployment.businessId()).map(stored -> stored.definition().name())
-                        .filter(value -> value != null && !value.isBlank()).orElse("未命名业务");
-            available.add(new Scene(deployment.id(), "business", name));
-        }
-
-        return available;
+        return apps == null ? List.of() : apps.scenes(deviceId);
     }
 
     private List<String> order(String deviceId, TerminalSceneStore.Settings settings) {
@@ -124,7 +119,7 @@ public class TerminalSceneService {
         var foreground = registry.foreground(deviceId);
         List<String> order = order(deviceId, settings);
         return new Status(settings.enabled(), null,
-                order, scenes(deviceId, settings), HOME,
+                order, scenes(deviceId, settings), primaryScene(deviceId),
                 foreground == null ? null : foreground.scene, foreground == null ? null : foreground.mode,
                 foreground != null && foreground.confirmed, foreground == null ? null : foreground.error,
                 registry.navigationTriggers(deviceId), resource(deviceId));
@@ -132,7 +127,7 @@ public class TerminalSceneService {
 
     public Status configure(String deviceId, Configure request) {
         owns(deviceId);
-        if (request.navigationTrigger() != null) throw new IllegalArgumentException("导航固定为双击 +，不能由业务配置");
+        if (request.navigationTrigger() != null) throw new IllegalArgumentException("导航固定为双击 A，不能由业务配置");
         return lane(deviceId, () -> {
             requireOnline(deviceId);
             requireIdle(deviceId);
@@ -156,8 +151,7 @@ public class TerminalSceneService {
                 registry.foreground(deviceId, null);
                 temporaryPages.remove(deviceId);
                 String business = request.order().isEmpty() ? null : request.order().get(0);
-                if (business != null && deploymentRuntime != null) deployments.find(business)
-                        .ifPresent(deployment -> deploymentRuntime.executeInitialization(deployment, deviceId));
+                if (business != null && apps != null) apps.restore(deviceId, business);
                 else require(views.deliver(deviceId, com.zwbd.agentnexus.sdui.v2.display.V2SystemViews.deviceDefault(), null));
             }
             return statusInternal(deviceId);
@@ -165,7 +159,12 @@ public class TerminalSceneService {
     }
 
     public String configuredPrimary(String deviceId) {
-        return registry.enabled(deviceId) ? HOME : null;
+        return registry.enabled(deviceId) ? primaryScene(deviceId) : null;
+    }
+
+    private String primaryScene(String deviceId) {
+        String home = apps == null ? null : apps.home(deviceId);
+        return home == null ? HOME : home;
     }
 
     private void requireActiveClient(String client) {
@@ -217,6 +216,7 @@ public class TerminalSceneService {
         final Foreground foreground;
         volatile long deadline;
         volatile long viewRevision;
+        volatile Map<String, Object> expected;
         TemporaryPage(PrimaryViewPublisher.SavedView view, String rule, Foreground foreground) {
             this.view = view; this.rule = rule; this.foreground = foreground;
         }
@@ -252,6 +252,13 @@ public class TerminalSceneService {
         else if (accepted) {
             page.deadline = System.currentTimeMillis() + Math.max(1, seconds) * 1000L;
             page.viewRevision = registry.viewRevision(deviceId);
+            page.expected = null;
+            if (localPages != null) localPages.query(deviceId).thenAccept(outcome -> {
+                if (!outcome.ok() || temporaryPages.get(deviceId) != page) return;
+                var front = localPages.front(deviceId).orElse(null);
+                if (front != null && !front.local()) page.expected = new java.util.concurrent.ConcurrentHashMap<>(front.expected());
+                else temporaryPages.remove(deviceId, page);
+            });
         }
     }
 
@@ -285,7 +292,7 @@ public class TerminalSceneService {
         }
     }
 
-    /** Restore the default home without replaying an application. */
+    /** Restore the configured home, including its deployed initialization flow. */
     public boolean restorePrimary(String deviceId) {
         return restorePrimary(deviceId, "navigation");
     }
@@ -327,16 +334,20 @@ public class TerminalSceneService {
         var settings = store.settings(deviceId);
         if (!settings.enabled()) return false;
         var current = registry.foreground(deviceId);
+        if (reported.startsWith("nexus.back.")) {
+            String identity = reported.substring("nexus.back.".length());
+            int separator = identity.lastIndexOf('.');
+            if (separator < 0) return true;
+            var outcome = views.returnPage(deviceId, identity.substring(0, separator), identity.substring(separator + 1));
+            if (outcome.ok()) {
+                temporaryPages.remove(deviceId);
+                generations.advanceGeneration(deviceId);
+            } else log.info("页面返回未执行: device={}, error={}", deviceId, outcome.error());
+            return true;
+        }
         if ("nexus.apps".equals(reported)) {
-            if (interactions != null && interactions.navigate(deviceId)) {
-                Foreground launcher = new Foreground();
-                launcher.scene = "apps"; launcher.mode = "navigation"; launcher.confirmed = true;
-                registry.foreground(deviceId, launcher);
-                return true;
-            }
-            if (current == null || !current.confirmed) return true;
-            try { requireIdle(deviceId); show(deviceId, "apps", "manual", null); }
-            catch (SceneFailure e) { current.error = e.getMessage(); log.info("导航未执行: device={}, reason={}", deviceId, e.code); }
+            requireIdle(deviceId);
+            show(deviceId, "apps", "manual", null);
             return true;
         }
         if (current == null || !current.confirmed) return reported.startsWith("ns_");
@@ -349,53 +360,26 @@ public class TerminalSceneService {
 
     private void show(String deviceId, String target, String mode, String client) {
         temporaryPages.remove(deviceId);
-        var settings = store.settings(deviceId);
-        if (target == null || !Set.of(HOME, "apps").contains(target) && !order(deviceId, settings).contains(target)) target = HOME;
-        if ("apps".equals(target) && interactions != null) {
-            interactions.navigate(deviceId);
-            Foreground launcher = new Foreground();
-            launcher.scene = "apps";
-            launcher.mode = "navigation";
-            launcher.confirmed = true;
-            registry.foreground(deviceId, launcher);
-            generations.advanceGeneration(deviceId);
-            return;
-        }
-        if (interactions != null) interactions.leaveForHome(deviceId);
-        Foreground next = new Foreground();
-        next.scene = target;
-        next.mode = mode;
-        if (HOME.equals(target)) {
-            next.section = section("text_section", Map.of("title", "AgentNexus", "text", "Start\n与 Agent 对话开始\n双击 + 选择应用"));
+        if (target == null || HOME.equals(target)) target = primaryScene(deviceId);
+        Foreground next = new Foreground(); next.scene = target; next.mode = mode;
+        if ("apps".equals(target)) {
+            if (apps == null) throw new SceneFailure("apps_unavailable", "统一应用服务未就绪");
+            apps.showApps(deviceId, 0);
+            views.forgetNavigation(deviceId);
+            next.confirmed = true;
+        } else if (HOME.equals(target)) {
+            next.section = new LinkedHashMap<>(section("text_section", Map.of("title", "AgentNexus", "text", "Start\n与 Agent 对话开始\n双击 A 选择应用")));
+            next.section.put("pageId", "home");
             publish(deviceId, next, HOME_RULE);
         } else {
-            next.ruleId = showBusiness(deviceId, target);
+            if (apps == null || !apps.bound(deviceId, target)) throw new SceneFailure("scene_not_found", "统一安装不存在或未启用");
+            if ("manual".equals(mode)) apps.openForDevice(deviceId, target);
+            else apps.restore(deviceId, target);
             next.confirmed = true;
         }
         abandon(deviceId, "cancelled");
         registry.foreground(deviceId, next);
         generations.advanceGeneration(deviceId);
-        if (deploymentRuntime != null && !Set.of(HOME, "apps").contains(target)) {
-            deployments.find(target).ifPresent(deployment -> deploymentRuntime.executeInitialization(deployment, deviceId));
-        }
-    }
-
-    private String showBusiness(String deviceId, String id) {
-        var deployment = deployments.find(id).filter(value -> value.isActive()).orElseThrow(
-                () -> new SceneFailure("scene_not_found", "业务场景已卸载"));
-        deployment.planOf(deviceId).orElseThrow();
-        String rule = configs.deploymentState(deviceId, id).stream()
-                .flatMap(state -> state.config().scenes().stream())
-                .filter(scene -> scene.name() == null || !scene.name().startsWith("menu-ui:"))
-                .map(com.zwbd.agentnexus.sdui.v2.business.BusinessScene::id)
-                .findFirst().orElse(HOME_RULE);
-        String name = scenes(deviceId, store.settings(deviceId)).stream()
-                .filter(scene -> id.equals(scene.id())).map(Scene::name).findFirst().orElse("业务");
-        // 初始化可选，也不一定展示页面。先退出选择菜单并激活业务输入，
-        // 随后的初始化显示步骤再用真实业务内容替换这张状态页。
-        var selected = section("text_section", Map.of("title", "主页面", "text", "已选择：" + name));
-        registry.switching(deviceId, () -> { require(views.deliver(deviceId, selected, rule)); return null; });
-        return rule;
     }
 
     private void publish(String deviceId, Foreground foreground, String rule) {
@@ -405,10 +389,7 @@ public class TerminalSceneService {
         foreground.error = null;
     }
 
-    private boolean displayable(String deviceId, String id) {
-        return id != null && deployments.find(id).filter(value -> value.isActive())
-                .flatMap(value -> value.planOf(deviceId)).isPresent();
-    }
+    private boolean displayable(String deviceId, String id) { return apps != null && apps.bound(deviceId, id); }
 
     private void applySettings(String deviceId, TerminalSceneStore.Settings previous, TerminalSceneStore.Settings candidate) {
         registry.candidate(deviceId, candidate, () -> { require(configs.refreshProjection(deviceId).join()); return null; });
@@ -441,11 +422,12 @@ public class TerminalSceneService {
     private <T> T lane(String deviceId, Supplier<T> action) {
         long deadline = System.currentTimeMillis() + 30_000;
         String owner = GlobalContext.getUserId();
+        Map<String, Object> expected = localPages == null ? null : localPages.currentExpected(deviceId);
         try {
             return tasks.submit(deviceId, "scene.operation", () -> tenant.callWith(deviceId, () -> {
                 if (System.currentTimeMillis() >= deadline) throw new SceneFailure("timeout", "场景操作排队超时");
                 if (!owner.equals(GlobalContext.getUserId())) throw new SceneFailure("device_not_found", "设备归属已变化");
-                return action.get();
+                return localPages == null ? action.get() : localPages.withExpected(deviceId, expected, action);
             })).get(90, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt(); throw new SceneFailure("interrupted", "请求已中断");
@@ -462,6 +444,7 @@ public class TerminalSceneService {
     public void ready(DeviceRuntimeReadyEvent event) {
         String deviceId = event.deviceId();
         registry.foreground(deviceId, null);
+        views.forgetNavigation(deviceId);
         temporaryPages.remove(deviceId);
         try {
             var previous = store.settings(deviceId);
@@ -484,7 +467,6 @@ public class TerminalSceneService {
             if (temporaryPages.containsKey(event.deviceId())) return;
             // Installing the application launcher also refreshes the projection. Its queued
             // notification must not replace the launcher with the business selection page.
-            if (interactions != null && interactions.foreground(event.deviceId())) return;
             var current = registry.foreground(event.deviceId());
             if (current == null) restorePrimary(event.deviceId(), "projection_applied");
         }));
@@ -493,6 +475,7 @@ public class TerminalSceneService {
     @EventListener
     public void disconnected(com.zwbd.agentnexus.sdui.v2.session.DeviceDisconnectedEvent event) {
         tasks.execute(event.deviceId(), "scene.disconnected", () -> tenant.runWith(event.deviceId(), () -> {
+            views.forgetNavigation(event.deviceId());
             registry.foreground(event.deviceId(), null);
             temporaryPages.remove(event.deviceId());
         }));
@@ -501,6 +484,7 @@ public class TerminalSceneService {
     @EventListener
     public void cleared(com.zwbd.agentnexus.sdui.v2.business.BusinessClearedEvent event) {
         if (event.reason() == com.zwbd.agentnexus.sdui.v2.business.BusinessClearedEvent.Reason.DEVICE_FORGOTTEN) {
+            views.forgetNavigation(event.deviceId());
             store.forget(event.deviceId());
             registry.forget(event.deviceId());
             return;
@@ -509,6 +493,7 @@ public class TerminalSceneService {
         tasks.execute(event.deviceId(), "scene.reset.restore", () -> tenant.runWith(event.deviceId(), () -> {
             if (!registry.enabled(event.deviceId())) return;
             abandon(event.deviceId(), "interrupted");
+            views.forgetNavigation(event.deviceId());
             require(configs.refreshProjection(event.deviceId()).join());
             restorePrimary(event.deviceId(), "business_reset");
         }));
@@ -521,16 +506,21 @@ public class TerminalSceneService {
             tasks.execute(device, "page.restore", () -> tenant.runWith(device, () -> {
                 if (temporaryPages.get(device) != page || page.deadline > System.currentTimeMillis()) return;
                 if (registry.viewRevision(device) != page.viewRevision) { temporaryPages.remove(device, page); return; }
+                if (localPages != null && page.expected == null) { temporaryPages.remove(device, page); return; }
                 try {
-                    boolean saved = page.view != null && (page.view.section() != null || page.view.image() != null
-                            || page.view.canvas() != null || page.view.resourceImage() != null);
-                    boolean overHome = page.foreground == null || HOME.equals(page.foreground.scene) || HOME_RULE.equals(page.rule);
-                    if (!overHome && saved && (page.rule == null || displayable(device, page.foreground.scene)
-                            || configs.effectiveDeviceState(device).stream().anyMatch(state -> state.config().scenes().stream().anyMatch(scene -> Objects.equals(scene.id(), page.rule))))) {
-                        require(views.restore(device, page.rule, page.view).join());
-                        registry.foreground(device, page.foreground);
-                        temporaryPages.remove(device, page);
-                    } else restorePrimary(device, "temporary_page_expired");
+                    java.util.function.Supplier<Boolean> restore = () -> {
+                        boolean saved = page.view != null && (page.view.section() != null || page.view.image() != null
+                                || page.view.canvas() != null || page.view.resourceImage() != null);
+                        boolean overHome = page.foreground == null || HOME.equals(page.foreground.scene) || HOME_RULE.equals(page.rule);
+                        if (!overHome && saved && (page.rule == null || displayable(device, page.foreground.scene)
+                                || configs.effectiveDeviceState(device).stream().anyMatch(state -> state.config().scenes().stream().anyMatch(scene -> Objects.equals(scene.id(), page.rule))))) {
+                            require(views.restore(device, page.rule, page.view).join());
+                            registry.foreground(device, page.foreground);
+                            temporaryPages.remove(device, page);
+                        } else restorePrimary(device, "temporary_page_expired");
+                        return true;
+                    };
+                    if (localPages != null) localPages.withExpected(device, page.expected, restore); else restore.get();
                 } catch (RuntimeException error) {
                     log.warn("临时页面恢复未确认: device={}, error={}", device, error.getMessage());
                 }

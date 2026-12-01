@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /** Owns the canonical snapshot of the last complete v2 Section published to a device. */
 @Component
@@ -56,14 +57,18 @@ public class SectionViewResolver {
     private static Map<String, Object> normalize(Map<String, Object> raw) {
         Map<String, Object> section = new LinkedHashMap<>();
         section.put("sectionId", raw.get("sectionId"));
-        section.put("sectionType", raw.get("sectionType"));
+        section.put("sectionType", raw.getOrDefault("sectionType", raw.get("type")));
+        if (raw.containsKey("pageId") || raw.containsKey("page_id")) section.put("pageId", raw.getOrDefault("pageId", raw.get("page_id")));
+        if (raw.containsKey("backPageId") || raw.containsKey("back_page_id")) section.put("backPageId", raw.getOrDefault("backPageId", raw.get("back_page_id")));
         Object fields = raw.get("fields");
         if (fields instanceof Map<?, ?> map) {
             Map<String, Object> normalizedFields = new LinkedHashMap<>();
             map.forEach((key, value) -> normalizedFields.put(String.valueOf(key), value));
             section.put("fields", normalizedFields);
         } else {
-            section.put("fields", Map.of());
+            Map<String, Object> wireFields = new LinkedHashMap<>(raw);
+            Set.of("type", "scene_id", "page_id", "back_page_id", "pageId", "backPageId", "sectionId", "sectionType").forEach(wireFields::remove);
+            section.put("fields", wireFields);
         }
         return section;
     }

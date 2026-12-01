@@ -39,7 +39,11 @@ public class MenuSectionTokenResolver {
                 continue;
             }
             String flowKey = reference.substring(1);
-            String token = state.stream()
+            String localId = com.zwbd.agentnexus.sdui.orchestration.plan.SceneIdentity.menuId(flowKey);
+            boolean local = state.stream().flatMap(active -> active.config().triggers().stream())
+                    .anyMatch(binding -> binding.source() == com.zwbd.agentnexus.sdui.v2.business.TriggerSource.MENU
+                            && ("menu.select." + localId).equals(binding.triggerId()));
+            String token = local ? "local:" + localId : state.stream()
                     .flatMap(active -> active.config().scenes().stream())
                     .filter(scene -> flowKey.equals(scene.name()))
                     .flatMap(scene -> scene.bindings().stream())

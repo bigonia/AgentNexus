@@ -248,7 +248,6 @@ public class WorkflowV2Runtime {
         }
     }
 
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay=1000)
     public synchronized void drainRunQueues() {
         for (String id : java.util.List.copyOf(queuedRuns.keySet())) {
             var queue = queuedRuns.get(id);
@@ -318,7 +317,8 @@ public class WorkflowV2Runtime {
                     if (action.equals("display.return_list")) {
                         if (activation==null || activation.selections().isEmpty() || !activation.device().equals(device))
                             throw new IllegalArgumentException("返回列表要求当前菜单工作流仍处于启用状态");
-                        args=Map.of("sectionType","menu_section","fields",activation.menuFields());
+                        args=Map.of("sectionType","menu_section","fields",activation.menuFields(),
+                                "pageId",activation.definition().definition().path("trigger").path("view").asText());
                     }
                     trace.put("action",action);trace.put("expectedConfirmation",spec.confirmation());if(device!=null) trace.put("deviceId",device);
                     var result=actions.execute(action,device,args,scene,() -> checkpoint(run));
@@ -408,7 +408,6 @@ public class WorkflowV2Runtime {
     public Object resume(String run) {
         store.run(run);processing.allowResume(run);return Map.of("runId",run,"resumeRequested",true,"reason","设备与前台就绪后继续，不重放此前步骤");
     }
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay=1000,initialDelay=10000)
     public void resumeProcessing() {
         processing.maintain();
         for(var saved:processing.ready()) {
@@ -519,7 +518,10 @@ public class WorkflowV2Runtime {
                 var config=new BusinessConfig(device,0,List.of(new BusinessScene(scene,"wf2-view",bindings)));
                 var result=await(configs.applyPrepared(device,new BusinessConfigService.Prepared(config,List.of(),"wf2:"+id)));
                 if(!result.ok()) throw failure(result.error(),409,"事件规则准备失败："+result.error());
-                var shown=actions.execute("display.section",device,Map.of("sectionType",view.path("sectionType").asText(),"fields",fields),scene);
+                Map<String, Object> entryPage = new LinkedHashMap<>(Map.of("sectionType", view.path("sectionType").asText(), "fields", fields));
+                if (!view.path("sectionType").asText().startsWith("custom.") && !view.path("sectionType").asText().equals("status_section"))
+                    entryPage.put("pageId", trigger.path("view").asText());
+                var shown=actions.execute("display.section",device,entryPage,scene);
                 if(!shown.ok()) throw failure(shown.error(),409,"事件页面显示失败："+shown.error());
                 authorize(c);checkDevices(d.definition(),true);
                 if(!connections.isCurrent(device,activation.generation())) throw failure("connection_changed",409,"设备连接已变化");
@@ -716,8 +718,6 @@ public class WorkflowV2Runtime {
     public void disconnected(com.zwbd.agentnexus.sdui.v2.session.DeviceDisconnectedEvent event) {readyGenerations.remove(event.deviceId());deviceInvalid(event.deviceId());}
     @EventListener
     public void takenOver(com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionTakenOverEvent event) {readyGenerations.remove(event.deviceId());deviceInvalid(event.deviceId());}
-    @EventListener
-    @org.springframework.core.annotation.Order(org.springframework.core.Ordered.LOWEST_PRECEDENCE)
     public void ready(com.zwbd.agentnexus.sdui.v2.session.DeviceRuntimeReadyEvent event) {readyGenerations.put(event.deviceId(),connections.currentGeneration(event.deviceId()));}
     @EventListener
     public void reset(BusinessClearedEvent event) {deviceInvalid(event.deviceId());}
@@ -730,7 +730,6 @@ public class WorkflowV2Runtime {
         }
         active.values().stream().filter(run).forEach(r -> r.cancel=true);
     }
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay=5000)
     public void checkAuthorization() {
         for(var entry:enabled.entrySet()) {
             var a=entry.getValue();

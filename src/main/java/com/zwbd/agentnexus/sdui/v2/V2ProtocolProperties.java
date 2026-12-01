@@ -33,6 +33,14 @@ public class V2ProtocolProperties {
     /** 单设备控制消息出站队列上限（条）。 */
     private int maxControlQueue = 256;
 
+    /**
+     * Schema 分片按窗口拉取：一个 {@code device.schema.get} 允许终端连发的分片数。
+     *
+     * <p>取小值是为了让内存紧张的终端不必把整份 Schema 排进自己的发送队列：
+     * 一次只发这一窗，平台收完再要下一窗。</p>
+     */
+    private int schemaWindowChunks = 2;
+
     /** 单份业务配置允许的规则组（scene）数量上限。终端接入指南 §5.1：最多 8 个。 */
     private int maxScenes = 8;
 

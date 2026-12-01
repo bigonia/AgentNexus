@@ -313,7 +313,7 @@ class BusinessConfigValidatorTest {
     // ── 下发前的 wire 形态 ──────────────────────────────────────────────────
 
     @Test
-    @DisplayName("wire body 使用终端的 scenes/bindings/trigger/steps/name/body 词汇")
+    @DisplayName("本地页面预载使用 page pack，规则使用 bindings/trigger/steps/name/body 词汇")
     void wireBodyMatchesTerminalVocabulary() {
         BusinessConfig config = config(new BusinessScene("dashboard", List.of(
                 physical("button.pwr.short_press",
@@ -321,9 +321,18 @@ class BusinessConfigValidatorTest {
                         ResponseStep.of("feedback.rgb.set", Map.of("r", 0, "g", 96, "b", 255))),
                 platform("pt_abc123", report("rt_def456")))));
 
+        // 本地页面预载已落地：完整 page pack 同时下发修订、页面目录、初始页和规则组。
+        BusinessPage page = new BusinessPage("home", "dashboard", null,
+                Map.of("type", "text_section", "text", "Ready"), Map.of());
+        config = new BusinessConfig(config.deviceId(), config.configVersion(), config.scenes(),
+                List.of(page), "home");
         Map<String, Object> body = config.toWireBody();
 
-        assertEquals(java.util.Set.of("scenes"), body.keySet(), "只应有 scenes 一个顶层字段");
+        assertEquals(java.util.Set.of("revision", "pages", "initial_page_id", "scenes"), body.keySet(),
+                "页面预载使用完整 page pack 下发形态");
+        assertTrue(body.get("revision") instanceof String revision && !revision.isBlank());
+        assertEquals(List.of(page.toWire()), body.get("pages"));
+        assertEquals("home", body.get("initial_page_id"));
         List<?> scenes = (List<?>) body.get("scenes");
         Map<?, ?> scene = (Map<?, ?>) scenes.get(0);
         assertEquals(java.util.Set.of("id", "bindings"), scene.keySet());

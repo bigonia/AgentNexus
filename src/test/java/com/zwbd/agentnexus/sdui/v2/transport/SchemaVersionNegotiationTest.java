@@ -18,7 +18,8 @@ class SchemaVersionNegotiationTest {
     private final CapabilityRegistryV2 capabilities = mock(CapabilityRegistryV2.class);
     private final PlatformRequestService requests = mock(PlatformRequestService.class);
     private final V2SessionBootstrapService bootstrap = new V2SessionBootstrapService(capabilities,
-            null, null, null, requests, null, null, null, null, null);
+            null, null, null, requests, null, null, null, null,
+            new com.zwbd.agentnexus.sdui.v2.V2ProtocolProperties(), null);
 
     private void declare(int command, int ui) {
         var mapper = new ObjectMapper();
@@ -33,7 +34,7 @@ class SchemaVersionNegotiationTest {
     }
 
     @Test void acknowledgesCurrentTerminalSchemas() {
-        declare(10, 6);
+        declare(13, 8);
         when(requests.send(eq("device"), eq(V2Names.DEVICE_SCHEMAS_READY), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
         bootstrap.onHello("device", "lcd085.v3", "a".repeat(64), "b".repeat(64));
@@ -44,9 +45,9 @@ class SchemaVersionNegotiationTest {
     }
 
     @Test void reportsBothExpectedAndReportedVersionsForOldSchemas() {
-        declare(10, 5);
+        declare(13, 7);
         bootstrap.onHello("device", "lcd085.v3", "a".repeat(64), "b".repeat(64));
-        verify(capabilities).markFailed("device", "Schema 版本不匹配：平台支持 Command Schema 10 / UI Schema 6，终端上报 10 / 5");
+        verify(capabilities).markFailed("device", "Schema 版本不匹配：平台支持 Command Schema 13 / UI Schema 8，终端上报 13 / 7");
         verifyNoInteractions(requests);
     }
 }

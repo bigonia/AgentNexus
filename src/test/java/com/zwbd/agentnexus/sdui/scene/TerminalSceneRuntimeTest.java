@@ -66,6 +66,43 @@ class TerminalSceneRuntimeTest {
     }
     @AfterEach void cleanup() { tasks.shutdown();GlobalContext.clear();SecurityContextHolder.clearContext(); }
 
+    private com.zwbd.agentnexus.sdui.orchestration.deploy.DeploymentSnapshot installHomeDemo() {
+        var plan = mock(com.zwbd.agentnexus.sdui.orchestration.plan.FrozenScenePlan.class, RETURNS_DEEP_STUBS);
+        when(plan.triggers().initializationFlowKey()).thenReturn("init");
+        var deployment = new com.zwbd.agentnexus.sdui.orchestration.deploy.DeploymentSnapshot(
+                "home-install", "home_demo", "active",
+                new com.zwbd.agentnexus.sdui.orchestration.deploy.DeviceBindings("device", List.of()),
+                Map.of("name", "首页演示"), Map.of("device", plan), Map.of(), null, null);
+        when(deployments.activeAppliedOfDevice("device")).thenReturn(List.of(deployment));
+        when(deployments.find(deployment.id())).thenReturn(Optional.of(deployment));
+        return deployment;
+    }
+
+    @Test void homeMenuEntryStartsInstalledFullHomeWithoutPlaceholder() {
+        var home = installHomeDemo();
+        var runtime = mock(com.zwbd.agentnexus.sdui.orchestration.deploy.DeploymentRuntimePort.class);
+        service.setDeploymentRuntime(runtime);
+
+        var status = service.enter("device", "home", false);
+
+        assertThat(status.currentScene()).isEqualTo(home.id());
+        assertThat(status.primaryScene()).isEqualTo(home.id());
+        verify(runtime).executeInitialization(home, "device");
+        verify(views, never()).deliver(anyString(), any(), nullable(String.class));
+    }
+
+    @Test void reconnectStartsInstalledFullHome() {
+        var home = installHomeDemo();
+        var runtime = mock(com.zwbd.agentnexus.sdui.orchestration.deploy.DeploymentRuntimePort.class);
+        service.setDeploymentRuntime(runtime);
+
+        service.ready(new DeviceRuntimeReadyEvent("device", true));
+
+        assertThat(service.configuredPrimary("device")).isEqualTo(home.id());
+        verify(runtime).executeInitialization(home, "device");
+        verify(views, never()).deliver(anyString(), any(), nullable(String.class));
+    }
+
     private void expire() {
         Map<?,?> pages = (Map<?,?>) ReflectionTestUtils.getField(service,"temporaryPages");
         pages.values().forEach(page -> ReflectionTestUtils.setField(page,"deadline",1L));

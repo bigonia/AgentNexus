@@ -129,9 +129,10 @@ public final class ScenePlanCodec {
                     Object rawParams = responseNode.get(FIELD_PARAMS);
                     Map<String, Object> params = rawParams == null ? Map.of()
                             : requiredMap(rawParams, "response.params");
-                    responses.add(new SceneDraft.Response(action, params));
+                    responses.add(new SceneDraft.Response(action, params, responseNode.get("resource") == null ? null
+                            : (com.zwbd.agentnexus.sdui.orchestration.model.ValueArgument.Catalog) com.zwbd.agentnexus.sdui.orchestration.model.ValueArgument.of(responseNode.get("resource"))));
                 }
-                bindings.add(new SceneDraft.Binding(kind, trigger, responses));
+                bindings.add(new SceneDraft.Binding(kind, trigger, responses, Boolean.TRUE.equals(bindingNode.get("report_after"))));
             }
             scenes.add(new SceneDraft(id, name, bindings));
         }
@@ -321,12 +322,14 @@ public final class ScenePlanCodec {
             for (SceneDraft.Response step : binding.responses()) {
                 Map<String, Object> stepNode = new LinkedHashMap<>();
                 stepNode.put(FIELD_ACTION, step.action());
+                if (step.resource() != null) stepNode.put("resource", step.resource().raw());
                 if (!step.params().isEmpty()) {
                     stepNode.put(FIELD_PARAMS, step.params());
                 }
                 responses.add(stepNode);
             }
             bindingNode.put(FIELD_RESPONSES, responses);
+            bindingNode.put("report_after", binding.reportAfter());
             bindings.add(bindingNode);
         }
         node.put(FIELD_BINDINGS, bindings);

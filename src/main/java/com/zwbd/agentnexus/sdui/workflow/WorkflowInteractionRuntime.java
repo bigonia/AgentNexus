@@ -7,6 +7,7 @@ import com.zwbd.agentnexus.security.PlatformUserService;
 import com.zwbd.agentnexus.sdui.agent.AgentDeploymentService.OperationFailure;
 import com.zwbd.agentnexus.sdui.agent.AgentDeviceService;
 import com.zwbd.agentnexus.sdui.artifact.contract.ArtifactStore;
+import com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry;
 import com.zwbd.agentnexus.sdui.v2.audio.*;
 import com.zwbd.agentnexus.sdui.v2.business.*;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityQueryService;
@@ -98,6 +99,8 @@ public class WorkflowInteractionRuntime {
         int launcherPage;
         boolean persistent;
         boolean customRules;
+        boolean rulesInstalled;
+        String sceneId() { return rulesInstalled ? key : TerminalSceneRegistry.HOME_RULE; }
         String exitReason;
         volatile boolean closing;
         volatile long validatedAt;
@@ -232,7 +235,7 @@ public class WorkflowInteractionRuntime {
         requireReady(device);
         String owner=GlobalContext.getUserId();
         await(lanes.submit(device,"interaction.apps",() -> context(owner,() -> {
-            var screen=openScreen(device,owner,false);
+            var screen=openScreen(device,owner,false,home);
             screen.homeLauncher=home;
             guard.as(screen.key,() -> {
                 try { entryMenu(screen,page); }
@@ -411,6 +414,17 @@ public class WorkflowInteractionRuntime {
     }
 
     private Screen claim(String device,String owner) {
+        return claim(device, owner, false);
+    }
+
+    private void installRules(Screen screen) {
+        if (screen.rulesInstalled) return;
+        var config = new BusinessConfig(screen.device, 0, List.of(BusinessScene.empty(screen.key)));
+        require(await(configs.applyPrepared(screen.device, new BusinessConfigService.Prepared(config, List.of(), screen.key))));
+        screen.rulesInstalled = true;
+    }
+
+    private Screen claim(String device,String owner,boolean homeLauncher) {
         requireReady(device);
         if(streams.directionOf(device) == AudioStreamService.Direction.UPLINK) throw failure("audio_busy","设备正在录音");
         Screen previous = screens.get(device);
@@ -420,8 +434,8 @@ public class WorkflowInteractionRuntime {
         screens.put(device,screen);
         try {
             guard.as(screen.key,() -> {
-                var config=new BusinessConfig(device,0,List.of(BusinessScene.empty(screen.key)));
-                require(await(configs.applyPrepared(device,new BusinessConfigService.Prepared(config,List.of(),screen.key)))); return null;
+                if (!homeLauncher) installRules(screen);
+                return null;
             });
             return screen;
         } catch(RuntimeException e) { screens.remove(device,screen); guard.release(device,screen.key); throw e; }
@@ -435,6 +449,10 @@ public class WorkflowInteractionRuntime {
     }
 
     private Screen openScreen(String device,String owner,boolean replaceMain) {
+        return openScreen(device, owner, replaceMain, false);
+    }
+
+    private Screen openScreen(String device,String owner,boolean replaceMain,boolean homeLauncher) {
         var current=screens.get(device);
         Screen background=null;
         PrimaryViewPublisher.SavedView previous=null; String previousScene=null;
@@ -452,7 +470,7 @@ public class WorkflowInteractionRuntime {
             }
         }
         Screen screen;
-        try { screen=claim(device,owner); }
+        try { screen=claim(device,owner,homeLauncher); }
         catch(RuntimeException e) {
             if(background!=null) {
                 Screen root=background; screens.put(device,root); guard.claim(device,root.key);
@@ -492,6 +510,7 @@ public class WorkflowInteractionRuntime {
         }));
         var configured=store.entries(screen.device).stream().filter(InteractionStore.Entry::enabled).toList();
         for(var entry:configured) all.add(new AppChoice(entry.definition().path("name").asText(),entry.defaultApp()?0:2,entry.order(),() -> {
+            installRules(screen);
             screen.returnToLauncher=true;
             var interaction=new Interaction(UUID.randomUUID().toString(),screen.owner,screen.device,entry.target(),entry.definition());
             interaction.entryId=entry.id();
@@ -565,7 +584,7 @@ public class WorkflowInteractionRuntime {
         }
         var tokens=new HashMap<String,Runnable>(); var items=new ArrayList<Map<String,Object>>();
         choices.forEach((label,task) -> { String token="ix_"+UUID.randomUUID().toString().replace("-",""); tokens.put(token,task); items.add(Map.of("label",fitText(label,48),"token",token)); });
-        require(views.deliver(screen.device,Map.of("sectionType","menu_section","fields",Map.of("title",fitText(title,64),"items",items)),screen.key));
+        require(views.deliver(screen.device,Map.of("sectionType","menu_section","fields",Map.of("title",fitText(title,64),"items",items)),screen.sceneId()));
         screen.options.clear(); screen.options.putAll(tokens);
         screen.deadline=duration==0?0:System.currentTimeMillis()+duration;
     }
@@ -578,7 +597,7 @@ public class WorkflowInteractionRuntime {
         context(screen.owner,() -> guard.as(screen.key,() -> {
             try {
                 check(screen);
-                if(!views.currentSceneId(device).orElse("").equals(screen.key)) return null;
+                if(!views.currentSceneId(device).orElse("").equals(screen.sceneId())) return null;
                 Runnable task=screen.options.remove(token);
                 if(task==null) return null;
                 screen.options.clear(); task.run();
@@ -593,7 +612,7 @@ public class WorkflowInteractionRuntime {
         if(screen==null || !screen.owner.equals(GlobalContext.getUserId())) return Map.of();
         return Map.of("interactionId",screen.interaction==null?"":screen.interaction.id,
                 "workflowId",screen.interaction==null?"":Objects.toString(screen.interaction.entryId,""),
-                "sceneId",screen.key,"pageActive",views.currentSceneId(device).orElse("").equals(screen.key),
+                "sceneId",screen.sceneId(),"pageActive",views.currentSceneId(device).orElse("").equals(screen.sceneId()),
                 "page",screen.page,"mode",screen.state,"trigger",mapper.valueToTree(Map.of("event",screen.confirmTrigger)));
     }
 
@@ -769,7 +788,6 @@ public class WorkflowInteractionRuntime {
         }))); } catch(RejectedExecutionException e) { throw failure("resource_limit","音频执行队列已满"); }
     }
 
-    @Scheduled(fixedDelay=250)
     public void maintain() {
         for(String device:List.copyOf(restoreRequested)) {
             String key="restore:"+device;
@@ -953,8 +971,10 @@ public class WorkflowInteractionRuntime {
             }
         } finally {
             try {
-                if(usable) require(await(configs.uninstallInstance(screen.device,screen.key)));
-                else configs.deactivateForUninstall(screen.device,screen.key);
+                if(screen.rulesInstalled) {
+                    if(usable) require(await(configs.uninstallInstance(screen.device,screen.key)));
+                    else configs.deactivateForUninstall(screen.device,screen.key);
+                }
             }
             catch(RuntimeException e) { cleanupError=e; configs.deactivateForUninstall(screen.device,screen.key); }
             finally {
@@ -975,7 +995,7 @@ public class WorkflowInteractionRuntime {
             if(background==null && screen.returnToLauncher) {
                 // A launcher entry reuses its screen while running. Rebuild its menu and
                 // tokens on exit rather than restoring the launcher's own parent page.
-                var launcher=claim(screen.device,screen.owner);
+                var launcher=claim(screen.device,screen.owner,screen.homeLauncher);
                 launcher.previous=screen.previous;
                 launcher.previousScene=screen.previousScene;
                 launcher.homeLauncher=screen.homeLauncher;
@@ -1015,7 +1035,7 @@ public class WorkflowInteractionRuntime {
     private void fallback(String device,String owner) {
         if(!connections.isOnline(device) || screens.containsKey(device)) return;
         if(hasEntries(device) || legacyEntries.list(device).stream().anyMatch(WorkflowAppStore.App::enabled)) {
-            var launcher=claim(device,owner);
+            var launcher=claim(device,owner,sceneRegistry.enabled(device));
             launcher.homeLauncher=sceneRegistry.enabled(device);
             launcher.state="launcher";
             guard.as(launcher.key,() -> { entryMenu(launcher,0); return null; });
@@ -1102,8 +1122,6 @@ public class WorkflowInteractionRuntime {
         try { return task.get(); } finally { GlobalContext.set(GlobalContext.KEY_USER_ID,previous); SecurityContextHolder.setContext(security); }
     }
 
-    @EventListener
-    @org.springframework.core.annotation.Order(org.springframework.core.Ordered.LOWEST_PRECEDENCE)
     public void ready(com.zwbd.agentnexus.sdui.v2.session.DeviceRuntimeReadyEvent event) {
         try {
             // Managed devices restore their home synchronously through TerminalSceneService.

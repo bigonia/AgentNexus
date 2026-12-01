@@ -13,7 +13,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 
 /** HTTP adapter for the diagnostic direct-continuation use case. */
-@RestController
 @RequestMapping("/api/v1/sdui/debug/business-interactions")
 @RequiredArgsConstructor
 public class BusinessInteractionDebugController {

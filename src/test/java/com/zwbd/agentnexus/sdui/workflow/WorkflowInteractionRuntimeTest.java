@@ -119,6 +119,27 @@ class WorkflowInteractionRuntimeTest {
         verify(views).restore("A","nexus-home",parent);
     }
 
+    @Test void homeLauncherDoesNotInstallRulesAndCanNavigateAgainWhenRuleCapacityIsFull() {
+        GlobalContext.set(GlobalContext.KEY_USER_ID, "owner");
+        when(users.require("owner").enabled()).thenReturn(true);
+        when(devices.ownsDevice("A")).thenReturn(true);
+        when(capabilities.online("A")).thenReturn(true);
+        when(capabilities.schemaOf("A")).thenReturn(Optional.of(mock(CapabilitySchemaV2.class)));
+        when(sceneRegistry.enabled("A")).thenReturn(true);
+        when(connections.isCurrent(eq("A"), anyLong())).thenReturn(true);
+        when(views.capture("A")).thenReturn(new PrimaryViewPublisher.SavedView(null, null, null, null));
+        when(views.currentSceneId("A")).thenReturn(Optional.of("nexus-home"));
+        when(views.deliver(eq("A"), any(), eq("nexus-home"))).thenReturn(PlatformRequestService.Outcome.success());
+        doAnswer(inv -> CompletableFuture.completedFuture(((Supplier<?>) inv.getArgument(2)).get()))
+                .when(lanes).submit(eq("A"), anyString(), any());
+
+        runtime.showHomeEntries("A");
+        runtime.navigate("A");
+        assertThat(runtime.inputContext("A")).containsEntry("sceneId", "nexus-home").containsEntry("pageActive", true);
+        verify(views, times(2)).deliver(eq("A"), any(), eq("nexus-home"));
+        verifyNoInteractions(configs);
+    }
+
     @Test void managedDeviceReadyDoesNotScheduleASecondDelayedHomeRestore() {
         when(sceneRegistry.enabled("A")).thenReturn(true);
         runtime.ready(new com.zwbd.agentnexus.sdui.v2.session.DeviceRuntimeReadyEvent("A",true));

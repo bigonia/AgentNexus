@@ -25,6 +25,28 @@ import static org.mockito.Mockito.when;
 
 class UplinkAudioCaptureTest {
 
+    @Test
+    void localContextOwnsCaptureWhileTimedExpectationKeepsItsSessionIdentity() {
+        ArtifactStore artifacts = mock(ArtifactStore.class);
+        when(artifacts.save(any(), any(), any(), any(), any()))
+                .thenReturn(new ArtifactStore.StoredArtifact("audio", "dev-1", "audio/recording",
+                        "audio/L16", Map.of(), 4, null, new byte[]{1, 2, 3, 4}));
+        DeviceTenantScope tenant = mock(DeviceTenantScope.class);
+        org.mockito.Mockito.doAnswer(invocation -> { invocation.<Runnable>getArgument(1).run(); return null; })
+                .when(tenant).runWith(org.mockito.ArgumentMatchers.anyString(), any());
+        UplinkAudioCapture capture = new UplinkAudioCapture(artifacts, tenant);
+        capture.onStreamStarted("dev-1", "business");
+        capture.onAudioChunk("dev-1", new byte[]{1, 2, 3, 4});
+        capture.onStreamEnded("dev-1", "stopped");
+        assertTrue(capture.takeCompleted("dev-1", "business").isPresent());
+        capture.expectCapture("dev-1", "timed-session");
+        capture.onStreamStarted("dev-1", "business");
+        capture.onAudioChunk("dev-1", new byte[]{1, 2, 3, 4});
+        capture.onStreamEnded("dev-1", "stopped");
+        assertTrue(capture.takeCompleted("dev-1", "timed-session").isPresent());
+        assertTrue(capture.takeCompleted("dev-1", "business").isEmpty());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"connection_taken_over", "connection_lost"})
     void interruptedConnectionArchivesPartialRecordingOnceAndAllowsANewCapture(String reason) {

@@ -108,7 +108,8 @@ public class HomeExecutionService {
     private boolean home(String device) {
         var foreground = registry.foreground(device);
         return foreground != null && TerminalSceneRegistry.HOME.equals(foreground.scene)
-                && views.currentSceneId(device).filter(TerminalSceneRegistry.HOME_RULE::equals).isPresent();
+                && views.currentSceneId(device).filter(TerminalSceneRegistry.HOME_RULE::equals).isPresent()
+                && views.currentPageId(device).filter("home"::equals).isPresent();
     }
 
     private void show(String device, Execution execution, String state, String text) {

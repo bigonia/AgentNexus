@@ -39,7 +39,6 @@ import java.util.Map;
  * 控制层不猜。</p>
  */
 @Slf4j
-@RestController
 @RequestMapping("/api/v1/sdui/businesses")
 @RequiredArgsConstructor
 public class ExternalTriggerController {

@@ -105,14 +105,44 @@ public class V2DeploymentRuntimeAdapter implements DeploymentRuntimePort {
             bindings.addAll(scene.bindings());
             grouped.put(id, new BusinessScene(id, "ui:" + page, bindings));
         }
-        plan.uis().forEach(ui -> {
-            String sceneId = plan.sceneIdForUi(ui.key());
-            BusinessScene existing = grouped.get(sceneId);
-            grouped.put(sceneId, new BusinessScene(sceneId,
-                    ("menu_section".equals(ui.template()) ? "menu-ui:" : "ui:") + ui.key(),
-                    existing == null ? List.of() : existing.bindings()));
-        });
-        return new BusinessConfig(prepared.deviceId(), prepared.configVersion(), List.copyOf(grouped.values()));
+        // Unbound pages do not allocate empty rule groups.
+        List<com.zwbd.agentnexus.sdui.v2.business.BusinessPage> installedPages = new java.util.ArrayList<>();
+        String business = plan.triggers().businessId();
+        Set<String> eligible = plan.uis().stream()
+                .filter(ui -> ui.owner() == com.zwbd.agentnexus.sdui.orchestration.model.DeviceRole.LOCAL)
+                .filter(ui -> com.zwbd.agentnexus.sdui.v2.business.LocalPageLayout.preloadable(ui.template(), ui.fields()))
+                .map(ui -> com.zwbd.agentnexus.sdui.orchestration.plan.SceneIdentity.pageId(business, ui.key()))
+                .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+        String initial = plan.initialUiOf(com.zwbd.agentnexus.sdui.orchestration.model.DeviceRole.LOCAL)
+                .map(ui -> com.zwbd.agentnexus.sdui.orchestration.plan.SceneIdentity.pageId(business, ui.key()))
+                .filter(eligible::contains).orElse(eligible.stream().findFirst().orElse(null));
+        Map<String, String> parents = LocalPageNavigation.parents(plan, eligible, initial);
+        for (var ui : plan.uis()) {
+            if (ui.owner() != com.zwbd.agentnexus.sdui.orchestration.model.DeviceRole.LOCAL
+                    || !com.zwbd.agentnexus.sdui.v2.business.LocalPageLayout.preloadable(ui.template(), ui.fields())) continue;
+            Map<String, Object> body = new java.util.LinkedHashMap<>(ui.fields()); body.put("type", ui.template());
+            if ("menu_section".equals(ui.template())) {
+                var items = new java.util.ArrayList<Map<String, Object>>();
+                for (Object raw : (List<?>) body.get("items")) {
+                    Map<String, Object> item = new java.util.LinkedHashMap<>();
+                    ((Map<?, ?>) raw).forEach((key, value) -> item.put(key.toString(), value));
+                    if (item.get("token") instanceof String token && token.startsWith("@"))
+                        item.put("token", "local:" + com.zwbd.agentnexus.sdui.orchestration.plan.SceneIdentity.menuId(token.substring(1)));
+                    items.add(item);
+                }
+                body.put("items", items);
+            }
+            String id = com.zwbd.agentnexus.sdui.orchestration.plan.SceneIdentity.pageId(business, ui.key());
+            var declared = com.zwbd.agentnexus.sdui.v2.business.LocalPageLayout.declare(id,
+                    grouped.containsKey(plan.sceneIdForUi(ui.key())) ? plan.sceneIdForUi(ui.key()) : null, parents.get(id), body);
+            installedPages.add(new com.zwbd.agentnexus.sdui.v2.business.BusinessPage(declared.pageId(), declared.sceneId(),
+                    declared.backPageId(), declared.body(), declared.values(), ui.key()));
+        }
+        Set<String> pageIds = installedPages.stream().map(com.zwbd.agentnexus.sdui.v2.business.BusinessPage::pageId)
+                .collect(java.util.stream.Collectors.toSet());
+        installedPages = installedPages.stream().map(page -> page.backPageId() == null || pageIds.contains(page.backPageId()) ? page
+                : new com.zwbd.agentnexus.sdui.v2.business.BusinessPage(page.pageId(), page.sceneId(), null, page.body(), page.values(), page.uiKey())).toList();
+        return new BusinessConfig(prepared.deviceId(), prepared.configVersion(), List.copyOf(grouped.values()), installedPages, initial);
     }
 
     @Override
@@ -158,29 +188,16 @@ public class V2DeploymentRuntimeAdapter implements DeploymentRuntimePort {
                             boolean external = binding.kind() == SceneDraft.TriggerKind.EXTERNAL;
                             // Menu selection reports via platform.interaction.report; the binding keeps the
                             // logical platform.trigger id (the Schema normalizes platform.trigger.* to it).
-                            String wireTrigger = external || menu ? V2Names.TRIGGER_PLATFORM_PREFIX : binding.name();
-                            TriggerSource source = external || menu ? TriggerSource.PLATFORM : TriggerSource.PHYSICAL;
+                            String wireTrigger = menu ? "menu.select." + com.zwbd.agentnexus.sdui.orchestration.plan.SceneIdentity.menuId(scene.name())
+                                    : external ? V2Names.TRIGGER_PLATFORM_PREFIX : binding.name();
+                            TriggerSource source = menu ? TriggerSource.MENU : external ? TriggerSource.PLATFORM : TriggerSource.PHYSICAL;
                             List<ResponseStep> responses = binding.responses().stream()
                                     .map(response -> new ResponseStep(
                                             SceneDraft.ACTION_INTERACTION_REPORT.equals(response.action())
                                                     ? V2Names.ACTION_PLATFORM_REPORT : response.action(),
                                             response.params()))
                                     .toList();
-                            if (responses.stream().anyMatch(step -> !V2Names.ACTION_PLATFORM_REPORT.equals(step.action()))) {
-                                var monitored = new java.util.ArrayList<ResponseStep>();
-                                monitored.add(new ResponseStep(V2Names.ACTION_PLATFORM_REPORT, Map.of("_monitor", "start")));
-                                for (var response : responses) {
-                                    if (V2Names.ACTION_PLATFORM_REPORT.equals(response.action())) {
-                                        monitored.add(new ResponseStep(V2Names.ACTION_PLATFORM_REPORT, Map.of("_monitor", "done")));
-                                    }
-                                    monitored.add(response);
-                                }
-                                if (!V2Names.ACTION_PLATFORM_REPORT.equals(responses.get(responses.size() - 1).action())) {
-                                    monitored.add(new ResponseStep(V2Names.ACTION_PLATFORM_REPORT, Map.of("_monitor", "done")));
-                                }
-                                responses = List.copyOf(monitored);
-                            }
-                            return new TriggerBinding(wireTrigger, source, null, responses);
+                            return new TriggerBinding(wireTrigger, source, null, responses, binding.reportAfter(), null);
                         }).toList()))
                 .toList();
         return new BusinessConfig(deviceId, 0L, scenes);

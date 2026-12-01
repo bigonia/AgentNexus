@@ -1,6 +1,5 @@
 package com.zwbd.agentnexus.sdui.orchestration.resource;
 
-import com.zwbd.agentnexus.sdui.orchestration.contract.BusinessDeploymentStore;
 import com.zwbd.agentnexus.sdui.orchestration.deploy.DeviceBindings;
 import com.zwbd.agentnexus.sdui.orchestration.model.BusinessDefinition;
 import com.zwbd.agentnexus.sdui.orchestration.model.DeviceRole;
@@ -26,22 +25,7 @@ public class BusinessMaterialService {
     private final SduiResourceRepository resources;
     private final DeviceResourceService devices;
     private final CapabilityRegistryV2 capabilities;
-    private final BusinessDeploymentStore deployments;
     private final LightSequenceResourceService lightSequences;
-
-    public void assertCatalogRemovable(String resourceId) {
-        if (deployments.active().stream().anyMatch(deployment -> references(deployment.businessSnapshot(), resourceId))) {
-            throw new IllegalArgumentException("素材仍被已部署业务引用，请先卸载相关业务");
-        }
-    }
-
-    private static boolean references(Object value, String resourceId) {
-        if (value instanceof Map<?, ?> map) {
-            if ("catalog".equals(map.get("source")) && resourceId.equals(map.get("resourceId"))) return true;
-            return map.values().stream().anyMatch(item -> references(item, resourceId));
-        }
-        return value instanceof List<?> list && list.stream().anyMatch(item -> references(item, resourceId));
-    }
 
     public ValueArgument.Catalog resolve(ValueArgument.Catalog input, String expectedType, boolean metadata) {
         if (metadata != input.metadata() || metadata && !List.of("title", "artist").contains(input.field())) {

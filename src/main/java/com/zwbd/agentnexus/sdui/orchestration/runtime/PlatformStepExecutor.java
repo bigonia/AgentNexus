@@ -558,11 +558,6 @@ public class PlatformStepExecutor {
             }
             if (value != null) fields.put(binding.getKey(), value);
         }
-        // 菜单项 token 在定义里是 @flowKey 占位；换成该部署签发的上报 token，终端选中后平台才能反查到环节。
-        if ("menu_section".equals(ui.template())) {
-            fields = fieldsWithMenuTokens(deviceId, deploymentId, fields);
-        }
-
         Map<String, Object> section = new LinkedHashMap<>();
         section.put("sectionId", ui.key());
         section.put("sectionType", ui.template());

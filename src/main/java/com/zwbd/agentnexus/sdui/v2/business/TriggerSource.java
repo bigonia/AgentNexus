@@ -24,6 +24,7 @@ public enum TriggerSource {
 
     /** 物理输入。终端本地识别，不携带 token。 */
     PHYSICAL(V2Names.TRIGGER_SOURCE_PHYSICAL, V2Names.TRIGGER_PHYSICAL_PREFIX),
+    MENU("menu", "menu.select"),
 
     /** 云端 Trigger。必须携带平台生成的不透明 token。 */
     PLATFORM(V2Names.TRIGGER_SOURCE_PLATFORM, V2Names.TRIGGER_PLATFORM_PREFIX);

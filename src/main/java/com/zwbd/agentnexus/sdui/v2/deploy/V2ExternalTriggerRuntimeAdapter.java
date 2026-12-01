@@ -252,7 +252,6 @@ public class V2ExternalTriggerRuntimeAdapter implements ExternalTriggerRuntimePo
 
 
 
-    @EventListener
     public void restoreExternalReportWaits(
             com.zwbd.agentnexus.sdui.v2.session.DeviceRuntimeReadyEvent event) {
         if (runs == null || event == null || event.deviceId() == null) return;

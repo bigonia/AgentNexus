@@ -144,12 +144,14 @@ final class TerminalSchemaProjection {
      */
     private static String normalizeTriggerId(String id) {
         String value = id == null ? "" : id.trim();
+        if (value.equals("menu.select.<id>")) return "menu.select";
         return value.endsWith(".*") ? value.substring(0, value.length() - 2) : value;
     }
 
     private static String sourceOf(String triggerId) {
         // 前缀与取值都取自 V2Names：capability 不能反向依赖 business（会成包环），
         // 而这两条事实同时被两侧写入对外产物，必须在协议包里只声明一次。
+        if (triggerId.startsWith("menu.select")) return "menu";
         String platformPrefix = V2Names.TRIGGER_PLATFORM_PREFIX;
         return triggerId.equals(platformPrefix) || triggerId.startsWith(platformPrefix + ".")
                 ? V2Names.TRIGGER_SOURCE_PLATFORM

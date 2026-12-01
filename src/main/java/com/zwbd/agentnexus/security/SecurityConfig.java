@@ -71,7 +71,8 @@ public class SecurityConfig {
                         .permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST,
                                 "/api/v1/sdui/businesses/*/triggers/*",
-                                "/api/v1/sdui/apps/*/operations/*/invoke", "/api/v1/sdui/apps/*/runs/*/query",
+                                "/api/v1/sdui/apps/*/entries/*/invoke", "/api/v1/sdui/apps/*/runs/*/query",
+                                "/api/v1/sdui/apps/*/artifacts/upload", "/api/v1/sdui/apps/*/artifacts/*/content",
                                 "/api/v1/sdui/processing/worker/claim", "/api/v1/sdui/processing/worker/renew", "/api/v1/sdui/processing/worker/complete").permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/sdui/mcp/agent")

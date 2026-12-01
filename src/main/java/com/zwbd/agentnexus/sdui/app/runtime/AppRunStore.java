@@ -67,6 +67,32 @@ public class AppRunStore {
                 .orElseThrow(() -> new OperationFailure("not_found", 404, "运行不存在", null));
     }
 
+    public java.util.List<java.util.Map<String, Object>> list(String owner, String installationId, int offset) {
+        return jdbc.query("""
+                SELECT id,operation,status,error,created_at FROM sdui_app_run
+                WHERE user_id=? AND installation_id=? ORDER BY created_at DESC,id LIMIT 21 OFFSET ?
+                """, (rs, row) -> {
+            java.util.Map<String, Object> item = new java.util.LinkedHashMap<>();
+            item.put("runId", rs.getString(1)); item.put("operation", rs.getString(2)); item.put("status", rs.getString(3));
+            if (rs.getString(4) != null) item.put("error", rs.getString(4));
+            item.put("createdAt", rs.getTimestamp(5).toInstant().toString()); return item;
+        }, owner, installationId, offset);
+    }
+
+    public void interruptInFlight() {
+        jdbc.update("UPDATE sdui_app_run SET status='unknown',error='平台重启，执行结果未知，未自动重放',updated_at=now() WHERE status IN ('queued','running')");
+        jdbc.update("DELETE FROM sdui_app_artifact_reference WHERE holder IN (SELECT 'run:' || id FROM sdui_app_run WHERE status='unknown')");
+    }
+
+    public void context(String userId, String runId, JsonNode context) {
+        jdbc.update("UPDATE sdui_app_run SET execution_context=?::jsonb WHERE user_id=? AND id=?", context.toString(), userId, runId);
+    }
+
+    public JsonNode context(String userId, String runId) {
+        return jdbc.query("SELECT execution_context FROM sdui_app_run WHERE user_id=? AND id=?",
+                (rs, row) -> read(rs.getString("execution_context")), userId, runId).stream().findFirst().orElse(mapper.createObjectNode());
+    }
+
     private JsonNode read(String text) {
         try { return mapper.readTree(text); }
         catch (java.io.IOException e) { throw new IllegalStateException("运行数据损坏", e); }

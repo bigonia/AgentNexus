@@ -20,6 +20,10 @@ import java.util.Map;
  */
 public record ResponseStep(String action, Map<String, Object> params) {
 
+    public static final String PAGE = "display.page.show";
+
+    public static ResponseStep page(String id) { return of(PAGE, Map.of("page_id", id)); }
+
     /** 终端接入指南 §5.1：单条绑定允许的动作数下限。 */
     public static final int MIN_PER_BINDING = 1;
 
@@ -46,6 +50,7 @@ public record ResponseStep(String action, Map<String, Object> params) {
     /** v3 Binding Step: command execution or an interaction event. */
     public Map<String, Object> toWire() {
         Map<String, Object> wire = new LinkedHashMap<>();
+        if (PAGE.equals(action)) return Map.of("do", "page", "name", params.get("page_id"));
         wire.put("do", "business.interaction".equals(action) ? "emit" : "command");
         wire.put("name", action);
         if (!params.isEmpty()) {
@@ -71,6 +76,8 @@ public record ResponseStep(String action, Map<String, Object> params) {
         }
         Object name = wire.get("name");
         Object operation = wire.get("do");
+        if ("page".equals(operation) && name instanceof String id && id.matches("[A-Za-z0-9_-]{1,64}")
+                && !wire.containsKey("body")) return page(id);
         if (!(name instanceof String action) || action.isBlank()
                 || !("business.interaction".equals(action) ? "emit".equals(operation)
                 : "command".equals(operation))) {

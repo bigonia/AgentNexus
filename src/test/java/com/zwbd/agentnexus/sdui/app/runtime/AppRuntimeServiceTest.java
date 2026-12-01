@@ -61,6 +61,8 @@ class AppRuntimeServiceTest {
         when(installations.get("owner", "inst-1")).thenReturn(new AppInstallationStore.Installation("inst-1", "app-1", 5,
                 mapper.valueToTree(Map.of("local", "device-1")), true, "installed", mapper.valueToTree(Map.of("lastValue", "initial"))));
         when(installations.roleBindings(any())).thenReturn(Map.of("local", "device-1"));
+        when(installations.ownerEnabled("owner")).thenReturn(true);
+        when(installations.runtimeReady("inst-1")).thenReturn(true);
         when(installations.setState(eq("inst-1"), any())).thenAnswer(invocation -> invocation.getArgument(1));
         when(runs.start(anyString(), anyString())).thenReturn(true);
     }
@@ -227,4 +229,67 @@ class AppRuntimeServiceTest {
         verify(runs).finish(eq("owner"), eq("run-p"), eq("succeeded"), any(), isNull());
         verify(checkpoints).markFinished("owner", "run-p");
     }
+    @Test
+    void terminalContinuationDoesNotRepeatCompletedLocalPrefix() throws Exception {
+        var steps = mapper.createArrayNode();
+        steps.add(mapper.readTree("{\"id\":\"alreadyDone\",\"type\":\"call\",\"call\":\"light.set\",\"role\":\"local\",\"with\":{}}"));
+        steps.add(mapper.readTree("{\"id\":\"remaining\",\"type\":\"state.set\",\"key\":\"lastValue\",\"value\":\"continued\"}"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) definition.path("operations").path("light")).set("steps", steps);
+        when(runs.get("owner", "continued-run")).thenReturn(new AppRunStore.Run("continued-run", "inst-1", "light", mapper.createObjectNode(), "queued", null, null));
+        when(runs.context("owner", "continued-run")).thenReturn(mapper.readTree("{\"offset\":1}"));
+        service.executeRun("owner", "continued-run");
+        verifyNoInteractions(actions);
+        verify(installations).setState(eq("inst-1"), argThat(state -> state.path("lastValue").asText().equals("continued")));
+        verify(runs).finish(eq("owner"), eq("continued-run"), eq("succeeded"), any(), isNull());
+    }
+
+    @Test
+    void disablingAnInstallationStopsPreviouslyQueuedWork() {
+        when(runs.get("owner", "queued-run")).thenReturn(new AppRunStore.Run("queued-run", "inst-1", "light", mapper.createObjectNode(), "queued", null, null));
+        when(installations.get("owner", "inst-1")).thenReturn(new AppInstallationStore.Installation("inst-1", "app-1", 5,
+                mapper.valueToTree(Map.of("local", "device-1")), false, "installed", mapper.createObjectNode()));
+        service.executeRun("owner", "queued-run");
+        verifyNoInteractions(actions);
+        verify(runs).finish(eq("owner"), eq("queued-run"), eq("failed"), isNull(), contains("禁用"));
+    }
+
+    @Test void recordedAudioIsPersistedAsAReferenceAndResolvedForTranscription() throws Exception {
+        var artifacts = mock(com.zwbd.agentnexus.sdui.app.artifact.AppArtifactService.class);
+        service.setArtifacts(artifacts);
+        var operation = mapper.readTree("{\"steps\":[{\"id\":\"capture\",\"type\":\"call\",\"call\":\"audio.record\",\"role\":\"local\",\"with\":{\"durationMs\":100}},{\"id\":\"transcript\",\"type\":\"call\",\"call\":\"audio.transcribe\",\"with\":{\"audio\":{\"ref\":\"steps.capture.audio\"}}}],\"return\":{\"audio\":{\"ref\":\"steps.capture.audio\"},\"text\":{\"ref\":\"steps.transcript.text\"}}}");
+        ((com.fasterxml.jackson.databind.node.ObjectNode) definition.path("operations")).set("record", operation);
+        var pcm = new byte[]{1, 2};
+        var payload = new com.zwbd.agentnexus.sdui.orchestration.contract.FlowRuntimePorts.AudioPayload(pcm, 22050, 1, 16);
+        when(actions.execute(eq("audio.record"), eq("device-1"), anyMap(), isNull(), any())).thenReturn(new WorkflowV2Actions.Result(true, null, null,
+                Map.of("audio", new com.zwbd.agentnexus.sdui.orchestration.runtime.RecordingProduct(payload))));
+        when(artifacts.upload("owner", "audio", "audio/pcm;rate=22050;channels=1;bits=16", pcm)).thenReturn(Map.of("artifactId", "audio-id"));
+        when(artifacts.content("owner", "audio-id")).thenReturn(pcm);
+        when(actions.execute(eq("audio.transcribe"), isNull(), anyMap(), isNull(), any())).thenReturn(new WorkflowV2Actions.Result(true, null, null, Map.of("text", "hello")));
+        when(runs.get("owner", "audio-run")).thenReturn(new AppRunStore.Run("audio-run", "inst-1", "record", mapper.createObjectNode(), "queued", null, null));
+        service.executeRun("owner", "audio-run");
+        verify(actions).execute(eq("audio.transcribe"), isNull(), argThat(args -> args.get("audio") == pcm), isNull(), any());
+        verify(runs).finish(eq("owner"), eq("audio-run"), eq("succeeded"), argThat(result ->
+                result.path("audio").path("artifactId").asText().equals("audio-id") && !result.toString().contains("pcm") && result.path("text").asText().equals("hello")), isNull());
+    }
+
+    @Test void disablingOwnerStopsPreviouslyQueuedWork() {
+        when(runs.get("owner", "queued-owner")).thenReturn(new AppRunStore.Run("queued-owner", "inst-1", "light", mapper.createObjectNode(), "queued", null, null));
+        when(installations.ownerEnabled("owner")).thenReturn(false);
+        service.executeRun("owner", "queued-owner");
+        verifyNoInteractions(actions);
+        verify(runs).finish(eq("owner"), eq("queued-owner"), eq("failed"), isNull(), contains("账号"));
+    }
+
+    @Test void revokedExternalCredentialsStopQueuedRunsBeforeAnyDeviceEffect() {
+        var external = mock(com.zwbd.agentnexus.sdui.app.external.AppExternalStore.class);
+        service.setExternal(external);
+        when(runs.get("owner", "external-run")).thenReturn(new AppRunStore.Run("external-run", "inst-1", "light", mapper.createObjectNode(), "queued", null, null));
+        when(runs.context("owner", "external-run")).thenReturn(mapper.valueToTree(Map.of("externalGrantId", "revoked")));
+        doThrow(new com.zwbd.agentnexus.sdui.agent.AgentDeploymentService.OperationFailure("credential_revoked", 401, "凭据已撤销", null))
+                .when(external).requireActive("owner", "inst-1", "revoked");
+        service.executeRun("owner", "external-run");
+        verifyNoInteractions(actions);
+        verify(runs).finish(eq("owner"), eq("external-run"), eq("failed"), isNull(), contains("撤销"));
+    }
+
 }

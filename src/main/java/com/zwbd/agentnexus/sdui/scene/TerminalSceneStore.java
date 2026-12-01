@@ -40,6 +40,24 @@ public class TerminalSceneStore {
         }
     }
 
+    public String home(String deviceId) {
+        return jdbc.query("SELECT home_installation_id FROM sdui_terminal_scene_config WHERE device_id=? AND user_id=?",
+                (rs, row) -> rs.getString(1), deviceId, com.zwbd.agentnexus.common.web.GlobalContext.getUserId())
+                .stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
+    }
+
+    public void home(String deviceId, String owner, String installationId) {
+        save(deviceId, owner, settings(deviceId));
+        jdbc.update("UPDATE sdui_terminal_scene_config SET home_installation_id=?,updated_at=now() WHERE device_id=? AND user_id=?",
+                installationId, deviceId, owner);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void configureApps(String deviceId, String owner, Settings settings, String home) {
+        save(deviceId, owner, settings);
+        jdbc.update("UPDATE sdui_terminal_scene_config SET home_installation_id=?,updated_at=now() WHERE device_id=? AND user_id=?", home, deviceId, owner);
+    }
+
     private Settings decode(String value) {
         try { return json.readValue(value, Settings.class); }
         catch (com.fasterxml.jackson.core.JsonProcessingException e) {

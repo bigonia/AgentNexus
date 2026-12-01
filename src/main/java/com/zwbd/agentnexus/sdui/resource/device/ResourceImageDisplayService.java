@@ -18,6 +18,9 @@ import java.util.concurrent.CompletableFuture;
 @Service
 @RequiredArgsConstructor
 public class ResourceImageDisplayService {
+    private com.zwbd.agentnexus.sdui.v2.display.LocalPageService localPages;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setLocalPages(com.zwbd.agentnexus.sdui.v2.display.LocalPageService pages) { this.localPages = pages; }
     private final DeviceResourceService resources;
     private final SdCommandService commands;
     private final TerminalSceneRegistry scenes;
@@ -40,6 +43,8 @@ public class ResourceImageDisplayService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sha256", image.sha256());
         if (sceneId != null && !sceneId.isBlank()) body.put("scene_id", sceneId);
+        Map<String, Object> caller = localPages == null ? null : localPages.currentExpected(deviceId);
+        long sentSequence = caller == null ? -1 : ((Number) caller.get("front_seq")).longValue();
         sender.pauseCanvasForClose(deviceId);
         try {
             return commands.execute(deviceId, V2Names.DISPLAY_RESOURCE_SHOW, body,
@@ -55,6 +60,7 @@ public class ResourceImageDisplayService {
                         sender.clearCanvasState(deviceId);
                         scenes.viewAccepted(deviceId, sceneId);
                     }
+                    if (localPages != null) localPages.renderedContext(caller, sentSequence);
                     return PlatformRequestService.Outcome.success();
                 }
                 sender.resumeCanvasAfterFailedClose(deviceId);

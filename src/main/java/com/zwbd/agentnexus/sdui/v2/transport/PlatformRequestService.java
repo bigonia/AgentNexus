@@ -49,6 +49,10 @@ public class PlatformRequestService {
         this.audioStreams = streams;
     }
 
+    private com.zwbd.agentnexus.sdui.v2.display.LocalPageService localPages;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setLocalPages(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.v2.display.LocalPageService pages) { this.localPages = pages; }
+
     private RgbCommandControl rgbControl;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -169,10 +173,22 @@ public class PlatformRequestService {
             throw new IllegalArgumentException("RGB mode 必须为 solid/blink/breathe/rainbow/chase");
         }
 
+        if (localPages != null) body = localPages.guardBody(deviceId, name, body);
         String requestId = newRequestId();
         long generation = connections.currentGeneration(deviceId);
         JsonNode envelope = codec.encodeRequest(requestId, name, body);
-        return new PreparedRequest(deviceId, name, generation, envelope, timeoutMs, new CompletableFuture<>());
+        if (envelope.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 9216)
+            return rejected(deviceId, name, timeoutMs, "request_too_large");
+        Object guardedBody = body;
+        long sentSequence = body instanceof Map<?, ?> map && map.get("expected") instanceof Map<?, ?> context
+                && context.get("front_seq") instanceof Number number ? number.longValue() : -1;
+        CompletableFuture<Outcome> completion = new CompletableFuture<>();
+        PreparedRequest prepared = new PreparedRequest(deviceId, name, generation, envelope, timeoutMs, completion);
+        prepared.exposedResult = completion.thenApply(outcome -> {
+            if (localPages != null && outcome.ok()) localPages.acceptedRequest(deviceId, name, guardedBody, sentSequence);
+            return outcome;
+        });
+        return prepared;
     }
 
     private PreparedRequest rejected(String deviceId, String name, long timeoutMs, String error) {
@@ -188,6 +204,7 @@ public class PlatformRequestService {
         private final JsonNode envelope;
         private final long timeoutMs;
         private final CompletableFuture<Outcome> result;
+        private CompletableFuture<Outcome> exposedResult;
         private final AtomicBoolean dispatched = new AtomicBoolean();
 
         private PreparedRequest(String deviceId, String name, long generation, JsonNode envelope, long timeoutMs,
@@ -199,11 +216,12 @@ public class PlatformRequestService {
             this.envelope = envelope;
             this.timeoutMs = timeoutMs;
             this.result = result;
+            this.exposedResult = result;
         }
 
         public String requestId() { return requestId; }
         public long connectionGeneration() { return generation; }
-        public CompletableFuture<Outcome> result() { return result; }
+        public CompletableFuture<Outcome> result() { return exposedResult; }
 
         public boolean dispatch() {
             if (envelope == null || result.isDone()) return false;

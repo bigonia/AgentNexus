@@ -4,7 +4,7 @@
 
 ## 用户看到什么
 
-开机或重连显示默认首页：AgentNexus、Start、对话引导和“双击 + 选择应用”。首页不建立应用安装记录；APP 列表独立，第一项“首页”可重新进入。LCD085 固定 PLUS 双击返回选择页，不再配置额外返回手势。退出互动应用会清理它的页面输入及录音/播放；后台安装和共享资源传输不因导航自动取消。
+开机或重连显示默认首页：AgentNexus、Start、对话引导和“双击 + 选择应用”。首页与平台应用选择菜单共用 `nexus-home` 空规则组；打开选择菜单不新增互动规则组，仅在进入互动应用时安装该应用的规则，避免菜单导航因终端规则组容量耗尽而失败。导航接收、菜单显示成功和失败原因记录在平台 INFO/WARN 日志中。首页不建立应用安装记录；APP 列表独立，第一项“首页”可重新进入。LCD085 固定 PLUS 双击返回选择页，不再配置额外返回手势。退出互动应用会清理它的页面输入及录音/播放；后台安装和共享资源传输不因导航自动取消。
 
 首页与应用构建共用四种通用模板，不需要安装 Lua 原型：
 
@@ -82,7 +82,7 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 平台入口：[HomeExecutionService](../../../src/main/java/com/zwbd/agentnexus/sdui/scene/HomeExecutionService.java)、[TerminalSceneService](../../../src/main/java/com/zwbd/agentnexus/sdui/scene/TerminalSceneService.java)。终端使用兄弟仓库 `SDUI-ESP32-S3/components/lcd085_display_runtime`，按键保留逻辑在业务运行时，LCD085双击回调在board_support注册。管理端同步状态模板预览和固定导航说明。
 
-契约升级为 **Command Schema 10 / UI Schema 6**，平台与终端需一起更新；不保留UI5兼容通道，旧固件会被版本协商拒绝。不要只更新平台后将“在线但未就绪”误判为连接故障。
+契约升级为 **Command Schema 11 / UI Schema 7**，平台与终端需一起更新；不保留UI5兼容通道，旧固件会被版本协商拒绝。不要只更新平台后将“在线但未就绪”误判为连接故障。
 
 后端编译通过；执行态覆盖旧轮/重复开始、显式结果保留、离开首页不抢屏、无开始不结束四项用例，并运行已有Schema协商与页面工具用例。管理端执行类型检查和构建。指示灯链路已实测：`doing` 呼吸 → `success` 闪绿 → 约6秒后关闭（日志 `首页状态灯已下发/已关闭`），以终端确认 `feedback.rgb.set` 为成功条件；灯光经 `RgbCommandControl` 令牌保护，避免旧轮清理覆盖新请求。重连补齐关灯也已实测（设备断线重连后回到首页时 `首页状态灯已关闭（重连补齐）`），用于清理断线瞬间未能关闭的灯效。上报脚本异步化已验证：指向不可达地址时 Hook 约0.1秒返回（同步模式需等满15秒超时），参数/配置错误退出码为0、不阻塞客户端。MCP 上报已实测 sd1 完成 Thinking→OK! 下发（`displayed:true`）；DeepSeek Harness 适配器已用真实 Token 走 HTTP 通道实测 `started`/`completed` 均 `displayed:true`（跨公网单次约4秒，异步不影响轮次）。按终端仓库约定未构建固件、未刷机，sd1页面/按键/音频清理、动画流畅度和资源占用均待真实平台联调。本机外部Agent的 Hook 现装在 DSH 侧（`dsh-hooks-codex` 桥接，配置在用户目录，不入仓库）。
 
@@ -92,7 +92,7 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 ### 已定
 
-1. 首页是设备的默认页，由平台内部实现（不是可编辑的业务；Studio 业务配置已合并，旧的编辑/编排实现不再使用）。
+1. 首页是设备的默认页，由平台内部实现。**更正（2026-11-30）**：原文写"Studio 业务配置已合并，旧的编辑/编排实现不再使用"，与当前代码不符。首页 `home_demo` 本身就是 Studio 定义，经 `BusinessDefinition` → 编译冻结 → 部署快照 → `FlowRuntimeService` 续接运行；`studio_*` 创作与部署操作仍在 MCP 目录中，前端 `/businesses/:id` 仍是业务编辑器。未完成的只是"切换到 `sdui/app` 统一内核"这一步，旧线仍是现行运行入口。
 2. 业务页不受"临时展示"规则影响。
 3. 页面展示默认按临时处理；是否非临时由客户端在展示/状态上报中声明，不由平台按状态写死。
 
@@ -114,6 +114,8 @@ DeepSeek Harness 已通过 `@deepseek-ai/dsh-hooks-codex` 桥接接入：`UserPr
 
 ## 真实复杂首页（首页演示业务，2026-11-28）
 
+2026-11-30 首页入口修复：应用选择中的“首页”、开机/重连和默认页恢复统一优先进入当前设备已部署生效的 `home_demo`，执行冻结部署的初始化流程，展示完整调试首页。通过 `sdui.home.business-id`（环境变量 `SDUI_HOME_BUSINESS_ID`）指定首页业务；没有可用的首页业务时展示内置引导页。只选择本机业务或镜像业务，并要求有初始化入口；不读取未部署的编辑内容。有初始化流程的业务不再先显示“已选择”占位页。此修复已通过编译及定向路由测试，物理终端菜单操作尚未验证。
+
 以业务定义实现"复杂首页"样例，兼作能力验证与设计指导。业务 `home_demo`（revision 12）已部署到 sd1：开机/重连进入 **dash 仪表盘**（metrics）→ B 键进入 **功能菜单** → UI 样例 / 灯光秀 / 录音回放 / 录音转写 / 播放音乐；「UI 样例」是二级菜单，含文本 / 状态 / 骰子 / 返回（多种模板）。
 
 scene 记账已修正并双侧对齐（`41e127e` + `7540f71`）：终端的 scene = 页面（菜单项/按键归并到页面），部署侧与评审侧都改按页面记账。本业务 11 个环节归并到 7 页（dash + 功能菜单 + UI 样例子菜单 + 文本/状态/骰子/录音转写 4 个结果页），scene 占用 7/8，绑定 15/16。这使"多级菜单 + 多页样例"在单一业务里可落地。
@@ -131,3 +133,7 @@ scene 记账已修正并双侧对齐（`41e127e` + `7540f71`）：终端的 scen
 - 待真机：物理按键点选菜单项（平台无输入注入），逐项跑通 UI/灯光/录音回放/录音转写/播放音乐。
 - 菜单点选链路（2026-11-30 修复）：真机串口日志确认终端**正确上报**了菜单选中（`Trigger: ... binding=menu_native` + `Interaction report: queued=1 token=<len=27>`），但平台没续接。根因是菜单项环节的 report token 在 `configOf` 里被压成 wire 上的 `platform.trigger`，与**外部触发**同 id；`FlowRuntimeService.resolveReport` 一看到 `platform.trigger` 就按「已有活动外部调用的续接」处理，菜单项找不到活动调用而被静默丢弃。已修（`d4bcf44`）：只有入口 `isExternal()` 为真的环节才走外部续接路径，菜单项按普通交互续接。
 - STT 转写：已安装多语言 whisper 模型（`ggml-tiny.bin`）并实测 whisper-cli 中文转写可用；「录音转写」环节（menu.item.4 → ui.show 录音页 → audio.record → ai.stt 平台转换 → ui.show 结果页绑 text）已进演示。此前部署报「规则组数量 9 超过上限 8」的根因**不是**菜单项归并（调试日志确认 11 个环节全部正确归并到 7 页），而是平台首页 `nexus-home` 恒占 1 格未在额度校验中预留——已修（`SceneBudget.PLATFORM_HOME_SCENES`，三处额度校验统一预留），并把演示从 8 页压到 7 页（指标模板已由 dash 仪表盘演示，`page_metrics` 让位给 `page_stt`）。
+
+## 2026-12-01 统一安装首页
+
+上述 home_demo 恢复路径已随统一内核切换退出。首页通过设备的 homeInstallationId 指向统一冻结安装；未配置时使用系统首页。重连只展示固定初始页，不重放 open。SDUI_HOME_BUSINESS_ID 不再生效，旧定义不自动转换。详见[主链路切换记录](../2026-12-01/UNIFIED_WORKFLOW_CUTOVER.md)。

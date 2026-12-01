@@ -75,12 +75,17 @@ AgentNexus 是服务端驱动小型终端的平台：终端执行本地显示、
 
 ## 2026-11-05 Schema 接入
 
-平台要求 lcd085.v3、Command Schema 10 和 UI Schema 4。缺少的 Schema 按各自 hash 请求，原文按字节长度和 SHA-256 验证，确认两份版本后发送 device.schemas.ready，收到 device.ready 才开放普通命令。重连重复这一过程，不沿用旧连接的 RAM 图片传输。普通图片上限来自 encoded_image，Canvas 的索引位深和分辨率独立投影。
+平台要求 lcd085.v3、Command Schema 13 和 UI Schema 8。缺少的 Schema 按各自 hash 请求，原文按字节长度和 SHA-256 验证，确认两份版本后发送 device.schemas.ready，收到 device.ready 才开放普通命令。重连重复这一过程，不沿用旧连接的 RAM 图片传输。普通图片上限来自 encoded_image，Canvas 的索引位深和分辨率独立投影。
 
 ## 当前接入与归属
 
-当前平台契约版本常量为 Command Schema 10 / UI Schema 4，具体可用命令和限制仍以实际协商为准。终端只接入 `/ws/sdui/v2`，在线与能力就绪分别判断。按钮显示名称为 A（plus）、B（pwr）、C（boot），协议事件保留原值。
+当前平台契约版本常量为 Command Schema 13 / UI Schema 8，具体可用命令和限制仍以实际协商为准。终端只接入 `/ws/sdui/v2`，在线与能力就绪分别判断。按钮显示名称为 A（plus）、B（pwr）、C（boot），协议事件保留原值。
 
 管理员拥有独立工作区，可认领、向启用用户分配或收回设备。普通用户通过唯一 Token 凭在线未绑定终端的六位认领码认领，码 15 分钟有效；设备长期归属用户，离线、服务重启和 Token 失效不解绑。Token 默认开放用户级创作和部署权限，仍按每次调用检查身份与资源归属。释放和转交使旧控制上下文失效，不承诺物理擦除本地内容。
 
 待认领设备只保留在线连接信息；离线已认领设备可查询已保存的能力、最后在线和带采样时间的遥测，不将历史信息表述为实时状态。普通控制不默认离线排队。设备重新就绪恢复规则并显示选择页，不自动执行首页初始化。
+
+2026-11-30 本地页面协议适配已进入平台工作区：menu.select.<id> 投影为 menu.select 绑定来源，page 步骤按独立原子操作校验，页面管理命令不暴露为普通业务动作。部署仍要求新终端双 Schema 协商，未保留旧版本通道；真实固件接入待联调。
+
+
+2026-11-30 本地执行配套：Command 13 / UI 8；本机冻结素材可编译为 `resource.consume`，平台续接使用绑定 `report_after` + `report_token`，最多四条业务动作；toggle 可下沉而 timed 保留平台定时语义。实现位置、显式 emit 回退边界和验证结果见[本地执行与资源契约](../../implementation/2026-11-30/LOCAL_EXECUTION_AND_RESOURCES.md)。本轮未执行真实设备联机验证。

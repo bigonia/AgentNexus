@@ -35,23 +35,13 @@ import java.util.List;
 @Component
 public class PlatformInteractionEventSink implements V2Contexts.EventSink {
 
+    private com.zwbd.agentnexus.sdui.v2.display.LocalPageService localPages;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setLocalPages(com.zwbd.agentnexus.sdui.v2.display.LocalPageService pages) { this.localPages = pages; }
     private final BusinessConfigService businessConfigService;
     private final DeviceTenantScope deviceTenant;
     private final DeviceTaskExecutor deviceTasks;
     private com.zwbd.agentnexus.sdui.scene.TerminalSceneService scenes;
-    private com.zwbd.agentnexus.sdui.workflow.WorkflowV2Runtime workflows;
-    private com.zwbd.agentnexus.sdui.workflow.WorkflowInteractionRuntime interactions;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public void setInteractions(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.workflow.WorkflowInteractionRuntime interactions) {
-        this.interactions = interactions;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public void setWorkflows(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.workflow.WorkflowV2Runtime workflows) {
-        this.workflows = workflows;
-    }
-
     @org.springframework.beans.factory.annotation.Autowired
     public void setScenes(com.zwbd.agentnexus.sdui.scene.TerminalSceneService scenes) { this.scenes = scenes; }
 
@@ -62,6 +52,10 @@ public class PlatformInteractionEventSink implements V2Contexts.EventSink {
         this.deviceTenant = deviceTenant;
         this.deviceTasks = deviceTasks;
     }
+
+    private com.zwbd.agentnexus.sdui.app.installation.AppTerminalService apps;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setApps(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.app.installation.AppTerminalService apps) { this.apps = apps; }
 
     @Override
     public List<String> names() {
@@ -79,10 +73,12 @@ public class PlatformInteractionEventSink implements V2Contexts.EventSink {
         boolean accepted = deviceTasks.execute(context.deviceId(), V2Names.PLATFORM_INTERACTION,
                 () -> deviceTenant.runWith(context.deviceId(),
                         () -> {
-                            if (interactions != null && interactions.handleReport(context.deviceId(), token)) return;
-                            if (workflows != null && workflows.handleReport(context.deviceId(), token)) return;
-                            if (scenes == null || !scenes.handleReport(context.deviceId(), token))
-                                businessConfigService.handleInteractionReport(context.deviceId(), token);
+                            Runnable dispatch = () -> {
+                                if (apps != null && apps.handleReport(context.deviceId(), token)) return;
+                                if (scenes != null) scenes.handleReport(context.deviceId(), token);
+                            };
+                            if (localPages != null) localPages.interaction(context.deviceId(), context.generation(), context.body(), dispatch);
+                            else dispatch.run();
                         }));
         if (!accepted) {
             log.warn("业务交互上报未被受理（队列已满），本次续接未发生: device={}", context.deviceId());

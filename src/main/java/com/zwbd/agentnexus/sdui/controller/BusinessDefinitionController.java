@@ -26,7 +26,6 @@ public class BusinessDefinitionController {
 
     private final BusinessDefinitionApplicationService definitions;
 
-    @PutMapping("/{businessId}")
     public ApiResponse<Detail> save(@PathVariable String businessId,
                                     @RequestBody SaveRequest request) {
         try {

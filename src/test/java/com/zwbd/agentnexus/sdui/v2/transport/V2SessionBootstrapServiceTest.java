@@ -58,6 +58,7 @@ class V2SessionBootstrapServiceTest {
     private DeviceTaskExecutor deviceTasks;
     private DeviceTenantScope tenantScope;
     private PrimaryViewPublisher primaryViews;
+    private SchemaStreamAssembler assembler;
     private V2SessionBootstrapService bootstrap;
     private Runnable readyInitialization;
 
@@ -73,8 +74,15 @@ class V2SessionBootstrapServiceTest {
         tenantScope = mock(DeviceTenantScope.class);
         primaryViews = mock(PrimaryViewPublisher.class);
         readyInitialization = null;
-        when(deviceTasks.execute(eq(DEVICE), eq("device.ready"), any())).thenAnswer(invocation -> {
-            readyInitialization = invocation.getArgument(2);
+        // 设备跑道按执行顺序同步跑：device.ready 的初始化留到用例显式触发，
+        // Schema 窗口推进则立即执行，模拟真实的"结果到达后继续要下一窗"。
+        when(deviceTasks.execute(anyString(), anyString(), any())).thenAnswer(invocation -> {
+            Runnable action = invocation.getArgument(2);
+            if ("device.ready".equals(invocation.getArgument(1))) {
+                readyInitialization = action;
+            } else {
+                action.run();
+            }
             return true;
         });
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -84,9 +92,35 @@ class V2SessionBootstrapServiceTest {
         when(requests.send(anyString(), anyString(), any()))
                 .thenReturn(CompletableFuture.completedFuture(PlatformRequestService.Outcome.success()));
 
-        bootstrap = new V2SessionBootstrapService(capabilities, new SchemaStreamAssembler(objectMapper),
+        assembler = new SchemaStreamAssembler(objectMapper);
+        bootstrap = new V2SessionBootstrapService(capabilities, assembler,
                 deploymentRecovery, systemCommandService, requests, presence, deviceTasks, tenantScope,
                 primaryViews);
+    }
+
+    /** 模拟终端：首窗声明整份 Schema，每个窗口只发请求的那几片（700 字节一片）。 */
+    private void feedWindow(SchemaKind kind, int from, int count) {
+        String json = kind == SchemaKind.COMMAND
+                ? SimulatedLcd085Device.COMMAND_SCHEMA_JSON
+                : SimulatedLcd085Device.UI_SCHEMA_JSON;
+        byte[] raw = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        int chunkBytes = 700;
+        int total = (raw.length + chunkBytes - 1) / chunkBytes;
+        if (from == 0) {
+            assembler.begin(DEVICE, kind, com.zwbd.agentnexus.sdui.v2.capability.CapabilityHash.sha256Hex(raw),
+                    raw.length, total);
+        }
+        int end = Math.min(from + count, total);
+        for (int index = from; index < end; index++) {
+            int start = index * chunkBytes;
+            int stop = Math.min(start + chunkBytes, raw.length);
+            byte[] payload = new byte[3 + stop - start];
+            payload[0] = (byte) kind.binaryKind();
+            payload[1] = (byte) (index >>> 8);
+            payload[2] = (byte) index;
+            System.arraycopy(raw, start, payload, 3, stop - start);
+            assembler.append(DEVICE, payload);
+        }
     }
 
     // ── 接管 ────────────────────────────────────────────────────────────────
@@ -141,19 +175,31 @@ class V2SessionBootstrapServiceTest {
     }
 
     @Test
-    @DisplayName("两份 Schema 分片都收齐后下发 schemas.ready")
-    void sendsReadyAfterBothSchemasArrive() {
-        bootstrap.onHello(DEVICE, "lcd085.v2",
-                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
-        capabilities.bind(DEVICE, V2TestSupport.terminalSchema(
-                SchemaKind.COMMAND, SimulatedLcd085Device.COMMAND_SCHEMA_JSON));
-        capabilities.bind(DEVICE, V2TestSupport.terminalSchema(
-                SchemaKind.UI, SimulatedLcd085Device.UI_SCHEMA_JSON));
+    @DisplayName("按窗口拉取：终端只出请求的那几片，收齐两份后下发 schemas.ready")
+    void pullsSchemaByWindowsThenSendsReady() {
+        when(requests.send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMA_GET), any())).thenAnswer(invocation -> {
+            Map<?, ?> body = (Map<?, ?>) invocation.getArgument(2);
+            int from = ((Number) body.get("from")).intValue();
+            int count = ((Number) body.get("count")).intValue();
+            SchemaKind kind = SchemaKind.fromWire(String.valueOf(body.get("kind"))).orElseThrow();
+            feedWindow(kind, from, count);
+            return CompletableFuture.completedFuture(PlatformRequestService.Outcome.success());
+        });
 
-        bootstrap.onSchemaReceived(DEVICE, SchemaKind.UI);
+        bootstrap.onHello(DEVICE, "lcd085.v3",
+                SimulatedLcd085Device.COMMAND_SCHEMA_HASH, SimulatedLcd085Device.UI_SCHEMA_HASH);
 
         verify(requests).send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMAS_READY), any());
         assertEquals(CapabilityRegistryV2.Readiness.READY_SENT, capabilities.readinessOf(DEVICE));
+        assertFalse(capabilities.businessAllowed(DEVICE), "平台发出 ready ≠ 终端确认");
+
+        // 每一窗都不超过声明的窗口大小，且终端从不一次性收下整份 Schema
+        ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+        verify(requests, org.mockito.Mockito.atLeast(2))
+                .send(eq(DEVICE), eq(V2Names.DEVICE_SCHEMA_GET), body.capture());
+        for (Object sent : body.getAllValues()) {
+            assertEquals(2, ((Number) ((Map<?, ?>) sent).get("count")).intValue());
+        }
     }
 
     @Test

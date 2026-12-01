@@ -17,11 +17,12 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 终端 Schema 分片流的组装与校验。
  *
- * <p>对应终端接入指南 §3.2：终端先发 {@code device.schema.begin}，再发若干
- * {@code 0x31} 二进制分片，最后发 {@code device.schema.end}。平台必须校验：</p>
+ * <p>Schema 按窗口拉取：平台每次用 {@code device.schema.get{kind, from, count}} 只要一段，
+ * 终端只回这一段。第一窗（{@code from=0}）先发 {@code device.schema.begin} 声明总长与总片数，
+ * 之后每窗只发 {@code 0x31} 二进制分片并以请求结果收尾。平台必须校验：</p>
  *
  * <ul>
- *   <li>kind 与 hash 一致（begin 声明 vs end 声明 vs hello 声明）；</li>
+ *   <li>begin 声明的 kind/hash 与 hello 声明一致（绑定阶段比对）；</li>
  *   <li>分片序号连续（从 0 递增，不允许跳号或重复）；</li>
  *   <li>实收分片数与声明 {@code chunks} 一致；</li>
  *   <li>实收字节数与声明 {@code length} 一致；</li>
@@ -29,7 +30,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>内容能解析为 JSON object。</li>
  * </ul>
  *
- * <p>任何一项失败都不得确认 ready，也不得缓存失败内容。</p>
+ * <p>任何一项失败都不得确认 ready，也不得缓存失败内容。窗口边界由
+ * {@link com.zwbd.agentnexus.sdui.v2.transport.V2SessionBootstrapService} 推进，
+ * 这里只负责累计与最终校验。</p>
  */
 @Slf4j
 @Component
@@ -48,7 +51,11 @@ public class SchemaStreamAssembler {
         this.objectMapper = objectMapper;
     }
 
-    /** {@code device.schema.begin}：登记一条待接收的 Schema 流。 */
+    /**
+     * {@code device.schema.begin}：登记（或重启）一条待接收的 Schema 流。
+     *
+     * <p>同一 kind 再次 begin 视为从头重来：第一窗失败重试时终端会重新声明。</p>
+     */
     public void begin(String deviceId, SchemaKind kind, String hash, int length, int chunks) {
         if (!CapabilityHash.isWellFormed(hash) || length < 2 || length > MAX_SCHEMA_BYTES) {
             throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE,
@@ -120,13 +127,23 @@ public class SchemaStreamAssembler {
         }
     }
 
+    /** 某份 Schema 的接收进度：已收分片数与 begin 声明的总片数。 */
+    public record Progress(int received, int total) {}
+
+    /** 当前窗口进度；没有活动流时返回空。 */
+    public Optional<Progress> progress(String deviceId, SchemaKind kind) {
+        Map<SchemaKind, Stream> byKind = streams.get(deviceId);
+        Stream stream = byKind == null ? null : byKind.get(kind);
+        return stream == null ? Optional.empty() : Optional.of(new Progress(stream.next, stream.chunks));
+    }
+
     /**
-     * {@code device.schema.end}：收尾并校验。
+     * 收尾并校验：所有窗口都收齐后调用，通过则返回可绑定的 Schema。
      *
-     * @param declaredHash end 报文中声明的 hash，必须与 begin 一致
-     * @return 校验通过的 Schema
+     * <p>不再有独立的 {@code device.schema.end} 事件——分片数与总长由 begin 声明，
+     * 窗口推进由调用方按 {@link #progress} 判断。</p>
      */
-    public TerminalSchema finish(String deviceId, SchemaKind kind, String declaredHash) {
+    public TerminalSchema finish(String deviceId, SchemaKind kind) {
         Map<SchemaKind, Stream> byKind = streams.get(deviceId);
         Stream stream = byKind == null ? null : byKind.remove(kind);
         if (stream == null) {
@@ -134,9 +151,6 @@ public class SchemaStreamAssembler {
         }
         if (byKind.isEmpty()) {
             streams.remove(deviceId);
-        }
-        if (declaredHash == null || !declaredHash.equalsIgnoreCase(stream.hash)) {
-            throw new ProtocolException(ProtocolErrors.INVALID_ENVELOPE, "schema hash 声明不一致");
         }
         byte[] raw = stream.data.toByteArray();
         if (stream.next != stream.chunks) {

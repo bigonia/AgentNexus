@@ -25,7 +25,7 @@ class SchemaStreamAssemblerTest {
 
         assertTrue(assembler.append("device-1", chunk(0, first)));
         assertTrue(assembler.append("device-1", chunk(1, second)));
-        TerminalSchema result = assembler.finish("device-1", SchemaKind.COMMAND, hash);
+        TerminalSchema result = assembler.finish("device-1", SchemaKind.COMMAND);
 
         assertEquals(raw.length, result.raw().length);
         assertEquals(true, result.json().get("ok").asBoolean());
@@ -57,7 +57,7 @@ class SchemaStreamAssemblerTest {
 
         assertFalse(assembler.pendingKind("device-1").isPresent());
         assertThrows(ProtocolException.class,
-                () -> assembler.finish("device-1", SchemaKind.COMMAND, "0".repeat(64)));
+                () -> assembler.finish("device-1", SchemaKind.COMMAND));
     }
 
     @Test
@@ -86,7 +86,7 @@ class SchemaStreamAssemblerTest {
         String hash = CapabilityHash.sha256Hex(raw);
         assembler.begin("device-1", SchemaKind.COMMAND, hash, raw.length, raw.length);
         for (int index = 0; index < raw.length; index++) assembler.append("device-1", chunk(index, new byte[]{raw[index]}));
-        var result = assembler.finish("device-1", SchemaKind.COMMAND, hash);
+        var result = assembler.finish("device-1", SchemaKind.COMMAND);
         org.junit.jupiter.api.Assertions.assertArrayEquals(raw, result.raw());
         assertEquals("状态", result.json().path("标题").asText());
     }
@@ -98,7 +98,7 @@ class SchemaStreamAssemblerTest {
         String canonicalHash = CapabilityHash.sha256Hex(mapper.writeValueAsBytes(mapper.readTree(raw)));
         assembler.begin("device-1", SchemaKind.COMMAND, canonicalHash, raw.length, 1);
         assembler.append("device-1", chunk(0, raw));
-        assertThrows(ProtocolException.class, () -> assembler.finish("device-1", SchemaKind.COMMAND, canonicalHash));
+        assertThrows(ProtocolException.class, () -> assembler.finish("device-1", SchemaKind.COMMAND));
         assertFalse(assembler.pendingKind("device-1").isPresent());
     }
 

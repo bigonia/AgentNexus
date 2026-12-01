@@ -17,16 +17,22 @@ public class AgentMcpGateway {
     private final AgentMcpService operations;
     private final AgentPageToolService pages;
     private final AgentMcpGuide guide;
-    private final BusinessAuthoringService businessAuthoring;
-    private final AgentDeploymentService businessDeployment;
     private final AgentToolTransport transport;
     private final com.zwbd.agentnexus.sdui.app.api.AppAuthoringService apps;
     private final com.zwbd.agentnexus.sdui.app.installation.AppInstallationService appInstallation;
     private final com.zwbd.agentnexus.sdui.app.runtime.AppRuntimeService appRuntime;
 
+    private com.zwbd.agentnexus.sdui.app.external.AppExternalService appExternal;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setAppExternal(com.zwbd.agentnexus.sdui.app.external.AppExternalService external) { this.appExternal = external; }
+
+    private com.zwbd.agentnexus.sdui.app.installation.AppDeviceService deviceApps;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setDeviceApps(com.zwbd.agentnexus.sdui.app.installation.AppDeviceService deviceApps) { this.deviceApps = deviceApps; }
+
     public List<Map<String, Object>> tools() {
         return List.of(
-                tool("nexus_guide", "从用户场景开始：home 首页及外部Agent Hook接入，overview 产品地图，display 临时展示，creations 作品复用与自定义灯效/Canvas，apps 统一业务创作与安装（运行时待接通），workflow 当前自动化开发部署，business 当前Studio业务开发部署，interaction 跨端留言/按钮/菜单，custom_page Lua 页面开发部署，processing 外部处理，diagnostics 故障排查。只读，按 topic 读取。",
+                tool("nexus_guide", "从用户场景开始：home 首页及外部Agent Hook接入，overview 产品地图，display 临时展示，creations 作品复用与自定义灯效/Canvas，apps 统一业务创作、终端安装与串行运行，custom_page Lua 页面开发部署，processing 外部处理，diagnostics 故障排查。只读，按 topic 读取。",
                         object(Map.of("topic", Map.of("type", "string", "enum", AgentMcpGuide.TOPICS))), true),
                 tool("nexus_discover", "按需发现已授权能力。无参数只返回分组和数量；group/query 返回每页最多8项摘要，默认 level=use；reuse 查作品复用，custom 查创作，all 查全部；name 返回单个操作完整参数契约及调用入口。先获取契约再调用，不猜测参数。分页 offset 只用于摘要，不会自动展开全部 Schema。",
                         object(Map.of("group", text(40), "query", text(100), "name", text(100), "offset", Map.of("type", "integer", "minimum", 0), "level", Map.of("type", "string", "enum", List.of("use", "reuse", "custom", "all")))), true),
@@ -59,11 +65,11 @@ public class AgentMcpGateway {
         if (access.authoring()) result.addAll(appRuntime.readTools());
         if (access.execution()) result.addAll(appInstallation.writeTools());
         if (access.execution()) result.addAll(appRuntime.writeTools());
+        if (access.authoring()) result.addAll(appExternal.tools(true));
+        if (access.execution()) result.addAll(appExternal.tools(false));
+        if (access.authoring()) result.addAll(deviceApps.tools(true));
+        if (access.execution()) result.addAll(deviceApps.tools(false));
         if (access.execution()) result.addAll(pages.executionTools());
-        if (access.authoring()) businessAuthoring.tools().stream().filter(t -> !((String)t.get("name")).startsWith("workflow_"))
-                .forEach(t -> result.add(businessTool(t)));
-        if (access.execution()) businessDeployment.tools().stream().filter(t -> !((String)t.get("name")).startsWith("workflow_") && !"list_devices".equals(t.get("name")) && !((String)t.get("name")).startsWith("device_"))
-                .forEach(t -> result.add(businessTool(t)));
         return result.stream().sorted(Comparator.comparing(t -> (String) t.get("name"))).toList();
     }
 
@@ -116,41 +122,14 @@ public class AgentMcpGateway {
         AgentInputValidator.validate(input, (Map<?, ?>) operation.get("inputSchema"), "arguments");
         if (name.equals("app_install") || name.equals("app_status") || name.equals("app_control"))
             return transport.normalize(appInstallation.execute(name, input));
-        if (name.equals("app_invoke") || name.equals("app_run") || name.equals("app_cancel") || name.equals("app_resume"))
+        if (name.equals("app_invoke") || name.equals("app_run") || name.equals("app_runs") || name.equals("app_cancel") || name.equals("app_resume"))
             return transport.normalize(appRuntime.execute(name, input));
+        if (name.startsWith("app_device_")) return transport.normalize(deviceApps.execute(name, input));
+        if (name.startsWith("app_external_")) return transport.normalize(appExternal.execute(name, input));
         if (name.startsWith("app_")) return transport.normalize(apps.execute(name, input));
-        if (name.startsWith("studio_")) {
-            String original = name.substring(7);
-            boolean authoring = businessAuthoring.tools().stream().anyMatch(t -> original.equals(t.get("name")));
-            var result = transport.normalize(authoring ? businessAuthoring.execute(original, input) : businessDeployment.execute(original, input));
-            if (Boolean.TRUE.equals(result.get("deleted"))) {
-                result.put("nextAction", original.equals("delete_deployment")
-                        ? "部署记录已删除；无需再查询该 deploymentId。无其他部署时可用 studio_delete_business 删除定义"
-                        : "业务定义已删除；需要新业务时读取 business 指南后重新创建");
-            } else if (original.equals("uninstall_deployment")) {
-                result.put("nextAction", "核对 devices 的逐设备卸载结果；离线或失败保留记录并重试，全部确认后可 studio_delete_deployment");
-            } else if (original.equals("get_deployment_runs")) {
-                result.put("nextAction", "从 runs 选择所需 runId，使用 studio_get_run 查看步骤结果；按 page/size 翻页");
-            } else if (result.containsKey("runId")) {
-                String status = String.valueOf(result.getOrDefault("status", ""));
-                if (List.of("failed", "unknown", "cancelled", "expired").contains(status.toLowerCase(Locale.ROOT))) result.put("ok", false);
-                result.put("nextAction", Boolean.TRUE.equals(result.get("terminal"))
-                        ? "读取 stepSummaries 和实际确认点；unknown 先核对设备，保持原 idempotencyKey，不盲目重放"
-                        : "使用 studio_get_run(runId) 查询已有业务运行，按 terminal/status 判断结束；不要调用 workflow_get_run");
-            } else if (result.containsKey("deploymentId")) {
-                result.put("nextAction", "使用 studio_get_deployment 核对逐设备安装和清理状态；响应丢失用原 requestId 查询 studio_get_deployment_request");
-            }
-            return result;
-        }
         return name.startsWith("page_") ? pages.execute(name, input) : operations.execute(name, input);
     }
 
-    private static Map<String, Object> businessTool(Map<String, Object> original) {
-        var tool = new LinkedHashMap<>(original);
-        tool.put("name", "studio_" + original.get("name"));
-        tool.put("description", "Studio BusinessDefinition 业务体系。" + original.get("description"));
-        return tool;
-    }
 
     private static Map<String, Object> require(List<Map<String, Object>> catalog, String name) {
         return catalog.stream().filter(t -> name.equals(t.get("name"))).findFirst()
@@ -163,13 +142,9 @@ public class AgentMcpGateway {
 
     private static String group(String name) {
         if (name.startsWith("app_")) return "apps";
-        if (name.startsWith("interaction_")) return "interaction";
         if (List.of("list_devices", "get_device", "claim_device", "release_device", "set_volume").contains(name)) return "devices";
-        if (name.startsWith("studio_")) return "business";
         if (name.startsWith("page_")) return "pages";
         if (name.startsWith("processor_") || name.startsWith("processing_")) return "processing";
-        if (name.startsWith("workflow_")) return "workflow";
-        if (name.startsWith("device_")) return "interaction";
         if (name.contains("creation")) return "creations";
         if (name.contains("light")) return "notification";
         if (name.contains("material") || name.equals("upload_file")) return "materials";
@@ -182,8 +157,8 @@ public class AgentMcpGateway {
     private static String level(String name) {
         if (name.equals("page_report_execution")) return "use";
         if (List.of("list_creations", "get_creation", "use_creation", "preview_creation", "list_materials", "prepare_material", "page_list", "page_list_modules", "page_get_module").contains(name)) return "reuse";
-        if (name.startsWith("app_") || name.startsWith("page_") || name.startsWith("studio_") || name.startsWith("workflow_")
-                || name.startsWith("interaction_") || name.startsWith("processor_") || name.startsWith("processing_")
+        if (name.startsWith("app_") || name.startsWith("page_")
+                || name.startsWith("processor_") || name.startsWith("processing_")
                 || List.of("set_light_frame", "play_light_sequence", "save_creation", "get_creation_contract", "preview_canvas", "add_material", "delete_material", "upload_file").contains(name)) return "custom";
         return "use";
     }

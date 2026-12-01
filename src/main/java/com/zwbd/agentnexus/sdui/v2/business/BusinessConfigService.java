@@ -66,6 +66,10 @@ public class BusinessConfigService {
     private final Map<String, ActiveBusinessState> activeByDevice = new ConcurrentHashMap<>();
     private final Map<String, Map<String, ActiveBusinessState>> activeInstancesByDevice = new ConcurrentHashMap<>();
     private final Map<String, List<String>> instanceInstallOrderByDevice = new ConcurrentHashMap<>();
+    private com.zwbd.agentnexus.sdui.v2.display.LocalPageService localPages;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setLocalPages(com.zwbd.agentnexus.sdui.v2.display.LocalPageService pages) { this.localPages = pages; }
+
     private final AtomicLong versionSequence = new AtomicLong();
 
     public BusinessConfigService(CapabilityRegistryV2 capabilities,
@@ -139,17 +143,7 @@ public class BusinessConfigService {
                     : (flowKey != null ? flowKey : scene.name());
             List<TriggerBinding> bindings = new ArrayList<>(scene.bindings().size());
             for (TriggerBinding binding : scene.bindings()) {
-                if (deploymentId != null && binding.source() == TriggerSource.PHYSICAL) {
-                    // Physical input only reports an entry; local effects start after platform admission.
-                    bindings.add(prepareBinding(deviceId, new TriggerBinding(binding.triggerId(),
-                            TriggerSource.PHYSICAL, null, List.of(new ResponseStep(
-                                    V2Names.ACTION_PLATFORM_REPORT, Map.of("_route", true)))),
-                            issued, deploymentId, sceneFlowKey));
-                    bindings.add(prepareBinding(deviceId, new TriggerBinding(binding.triggerId(),
-                            TriggerSource.PLATFORM, null, binding.responses()), issued, deploymentId, sceneFlowKey));
-                } else {
-                    bindings.add(prepareBinding(deviceId, binding, issued, deploymentId, sceneFlowKey));
-                }
+                bindings.add(prepareBinding(deviceId, binding, issued, deploymentId, sceneFlowKey));
             }
             scenes.add(scene.withBindings(bindings));
         }
@@ -187,7 +181,13 @@ public class BusinessConfigService {
             steps.add(step.withParams(params));
         }
 
-        return new TriggerBinding(binding.triggerId(), source, triggerToken, steps);
+        String reportToken = binding.reportToken();
+        if (binding.reportAfter() && (reportToken == null || reportToken.isBlank())) {
+            reportToken = tokenService.issue(InteractionToken.Domain.REPORT, deviceId,
+                    binding.triggerId(), deploymentId, flowKey);
+            issued.add(reportToken);
+        }
+        return new TriggerBinding(binding.triggerId(), source, triggerToken, steps, binding.reportAfter(), reportToken);
     }
 
     // ── 下发 ────────────────────────────────────────────────────────────────
@@ -399,6 +399,7 @@ public class BusinessConfigService {
         List<String> tokens = new ArrayList<>();
         states.values().forEach(state -> state.config().triggers().forEach(binding -> {
             if (binding.token() != null) tokens.add(binding.token());
+            if (binding.reportToken() != null) tokens.add(binding.reportToken());
             binding.responses().forEach(response -> {
                 if (V2Names.ACTION_PLATFORM_REPORT.equals(response.action())
                         && response.params().get("token") instanceof String token) tokens.add(token);
@@ -425,13 +426,34 @@ public class BusinessConfigService {
         var validation = validator.validate(schema, projection);
         if (!validation.ok()) return CompletableFuture.completedFuture(
                 PlatformRequestService.Outcome.failure("projection_invalid: " + validation.errorSummary()));
-        return requests.send(deviceId, V2Names.BUSINESS_SCENES_REPLACE, projection.toWireBody()).thenApply(outcome -> {
+        Map<String, Object> body = projection.toWireBody();
+        log.info("页面目录安装准备: device={}, pages={}, parentLinks={}, initialPage={}", deviceId,
+                projection.pages().size(), projection.pages().stream().filter(page -> page.backPageId() != null).count(),
+                projection.initialPageId());
+        if (localPages != null) localPages.staging(deviceId, projection, (String) body.get("revision"));
+        return requests.send(deviceId, V2Names.BUSINESS_SCENES_REPLACE, body).whenComplete((outcome, error) -> {
+            if (localPages != null) localPages.applied(deviceId, error == null && outcome != null && outcome.ok());
+        }).thenApply(outcome -> {
             if (outcome.ok() && sceneRegistry != null) sceneRegistry.commitOwners(deviceId, states);
             if (outcome.ok() && sceneRegistry != null && sceneRegistry.enabled(deviceId)) {
                 var foreground = sceneRegistry.foreground(deviceId);
                 if (foreground != null) foreground.confirmed = false;
                 eventPublisher.publishEvent(new com.zwbd.agentnexus.sdui.scene.TerminalProjectionAppliedEvent(deviceId));
             }
+            return outcome;
+        });
+    }
+
+    public CompletableFuture<PlatformRequestService.Outcome> recoverProjection(String deviceId) {
+        activeStateOrRestore(deviceId);
+        Map<String, ActiveBusinessState> states = new LinkedHashMap<>(activeInstancesByDevice.getOrDefault(deviceId, Map.of()));
+        List<String> order = List.copyOf(instanceInstallOrderByDevice.getOrDefault(deviceId, List.of()));
+        return sendProjection(deviceId, states, order).thenApply(outcome -> {
+            Map<String, ActiveBusinessState> current = activeInstancesByDevice.get(deviceId);
+            if (current != null) current.replaceAll((id, state) -> new ActiveBusinessState(state.config(), state.appliedAt(), outcome.ok(), id));
+            ActiveBusinessState primary = activeByDevice.get(deviceId);
+            if (primary != null && current != null) activeByDevice.put(deviceId, current.get(primary.instanceId()));
+            states.keySet().forEach(id -> eventPublisher.publishEvent(new BusinessInstanceSyncEvent(deviceId, id, outcome.ok(), outcome.error())));
             return outcome;
         });
     }

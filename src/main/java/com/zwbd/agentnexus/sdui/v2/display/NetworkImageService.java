@@ -38,6 +38,9 @@ public class NetworkImageService implements V2Contexts.EventSink {
     private final SectionViewResolver sections;
     private final com.zwbd.agentnexus.sdui.device.contract.DeviceTenantScope tenant;
     private final com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry scenes;
+    private LocalPageService localPages;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setLocalPages(LocalPageService pages) { this.localPages = pages; }
     private final Map<String, Transfer> active = new ConcurrentHashMap<>();
     private final java.util.concurrent.ExecutorService workers = new java.util.concurrent.ThreadPoolExecutor(
             2, 4, 30, TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(32), task -> {
@@ -81,10 +84,15 @@ public class NetworkImageService implements V2Contexts.EventSink {
         String owner = com.zwbd.agentnexus.common.web.GlobalContext.getUserId();
         try {
             CompletableFuture<PlatformRequestService.Outcome> result = new CompletableFuture<>();
+            Map<String, Object> caller = localPages == null ? null : localPages.currentExpected(deviceId);
+            long sentSequence = caller == null ? -1 : ((Number) caller.get("front_seq")).longValue();
             var work = CompletableFuture.supplyAsync(() -> tenant.callWith(deviceId, () -> {
                 if (owner != null && !owner.equals(com.zwbd.agentnexus.common.web.GlobalContext.getUserId()))
                     return PlatformRequestService.Outcome.failure("device_owner_changed");
-                return send(deviceId, source, sceneId, prepared, transfer);
+                var outcome = localPages == null ? send(deviceId, source, sceneId, prepared, transfer)
+                        : localPages.withExpected(deviceId, caller, () -> send(deviceId, source, sceneId, prepared, transfer));
+                if (outcome.ok() && localPages != null) localPages.renderedContext(caller, sentSequence);
+                return outcome;
             }), workers);
             work.whenComplete((outcome, error) -> {
                 active.remove(deviceId, transfer);

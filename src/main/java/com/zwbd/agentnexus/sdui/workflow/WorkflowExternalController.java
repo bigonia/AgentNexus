@@ -9,8 +9,6 @@ import org.springframework.web.bind.annotation.*;
 import java.util.Map;
 
 /** Each request is authenticated by the scoped credential in its body; no Agent management token is needed. */
-@RestController
-@RequestMapping("/api/v1/sdui/apps")
 @RequiredArgsConstructor
 public class WorkflowExternalController {
     private final WorkflowExternalService external;

@@ -119,8 +119,23 @@ public class AppDefinitionCompiler {
 
     private void view(Context c, String name, JsonNode view) {
         String p = "/views/" + name;
-        fields(view, p, Set.of("role", "sectionType", "fields"), "role", "sectionType", "fields");
+        fields(view, p, Set.of("role", "sectionType", "fields", "backPageId"), "role", "sectionType", "fields");
         role(c, view.path("role"), p + "/role");
+        if (view.has("backPageId")) {
+            String parentId = view.path("backPageId").asText();
+            var parent = c.definition.path("views").path(parentId);
+            check(!name.equals(parentId) && parent.isObject(), p + "/backPageId", "引用同角色的其他已声明原生页面");
+            check(parent.path("role").equals(view.path("role")) && NATIVE_PAGES.contains(parent.path("sectionType").asText())
+                    && !parent.path("sectionType").asText().equals("status_section"), p + "/backPageId", "上一级必须为同角色的非状态原生页面");
+            Set<String> visited = new HashSet<>(); visited.add(name);
+            String cursor = parentId;
+            while (cursor != null) {
+                check(visited.add(cursor), p + "/backPageId", "返回关系不能成环");
+                var candidate = c.definition.path("views").path(cursor);
+                cursor = candidate.has("backPageId") ? candidate.path("backPageId").asText() : null;
+            }
+            check(NATIVE_PAGES.contains(view.path("sectionType").asText()) && !view.path("sectionType").asText().equals("status_section"), p + "/backPageId", "仅非状态原生页面声明返回目标");
+        }
         String type = view.path("sectionType").asText();
         check(NATIVE_PAGES.contains(type) || type.matches("custom\\.[A-Za-z][A-Za-z0-9_]{0,55}"), p + "/sectionType", "使用 text_section、metrics_section、menu_section、status_section 或已有 custom.* Lua 类型");
         check(view.path("fields").isObject(), p + "/fields", "默认字段必须为对象");

@@ -206,6 +206,9 @@ sdui:
     max-binary-frame-bytes: 8192
     max-message-bytes: 9216
     max-control-queue: 256
+    # Schema 按窗拉取：一个 device.schema.get 允许终端连发的分片数。
+    # 取小值是为了内存紧张的终端不必把整份 Schema 排进自己的发送队列。
+    schema-window-chunks: 2
     max-scenes: 8
     max-bindings-per-scene: 16
     max-responses-per-binding: 4

@@ -23,7 +23,7 @@ public class AppAuthoringService {
     public List<Map<String, Object>> tools() {
         var candidate = object(Map.of("appId", ID, "expectedRevision", Map.of("type", "integer", "minimum", 0), "definition", Map.of("type", "object")), "expectedRevision", "definition");
         return List.of(
-                tool("app_contract", "读取统一业务创作契约。首轮仅支持草稿校验、保存和查询，尚不能安装或执行，不接受旧工作流 JSON。", object(Map.of(
+                tool("app_contract", "读取统一业务创作契约。使用统一定义、不可变修订、终端安装与串行运行，不接受旧工作流 JSON。", object(Map.of(
                         "section", Map.of("type", "string", "enum", List.of("overview", "schema", "actions", "action", "example")), "action", ID)), true),
                 tool("app_review", "校验完整定义、类型引用、页面及入口，分析连续本机前缀；不保存，不下发，未检查真实设备和资源副本。", object(Map.of("definition", Map.of("type", "object")), "definition"), true),
                 tool("app_save", "保存统一定义的不可变修订。新建 expectedRevision=0 可省略 appId，更新必须指定 appId 和原修订；不安装。", candidate, false),
@@ -46,7 +46,7 @@ public class AppAuthoringService {
                 if (!review.ok()) yield review;
                 var saved = store.save(id, expected, definition);
                 yield Map.of("ok", true, "appId", saved.appId(), "revision", saved.revision(), "definition", saved.definition(), "phase", "draft", "installed", false,
-                        "nextAction", "草稿已保存；统一安装与运行链路尚未接通，不能将此 appId 用于旧 workflow_* 或 studio_* 操作");
+                        "nextAction", "定义已保存；app_install 冻结安装，检查 app_status 后使用 app_control(action=open) 或 app_invoke");
             }
             case "app_list" -> {
                 int offset = ((Number) args.getOrDefault("offset", 0)).intValue();
@@ -70,10 +70,10 @@ public class AppAuthoringService {
                 if (spec == null) throw new IllegalArgumentException("请指定 section=actions 返回的动作名称");
                 yield Map.of("action", action, "contract", spec);
             }
-            default -> Map.of("model", "App schemaVersion=1", "phase", "draft", "tools", List.of("app_review", "app_save", "app_list", "app_get"),
-                    "structure", List.of("roles 仅声明逻辑角色，安装时绑定设备", "views 使用 role、sectionType、fields；Lua 沿用 custom.* 和 page_* 部署", "operations 声明输入输出和顺序 steps；入口将 input/event 映射给操作", "entries 支持 button/menu/external/open；菜单按 value 分别配置入口", "page.open 通过固定 pageId 打开页面；fields 可引用当前运行数据", "stateSchema 与 initialState 显式声明跨次交互状态"),
+            default -> Map.of("model", "App schemaVersion=1", "phase", "unified", "tools", List.of("app_review", "app_save", "app_list", "app_get", "app_install", "app_status", "app_control", "app_invoke", "app_run"),
+                    "structure", List.of("roles 仅声明逻辑角色，安装时绑定设备", "views 使用 role、sectionType、fields；原生页面可声明 backPageId，指向同角色已显示的上一级；短按 C 返回；Lua 沿用 custom.* 和 page_* 部署", "operations 声明输入输出和顺序 steps；入口将 input/event 映射给操作", "entries 支持 button/menu/external/open；菜单按 value 分别配置入口", "page.open 通过固定 pageId 打开页面；fields 可引用当前运行数据", "stateSchema 与 initialState 显式声明跨次交互状态"),
                     "limits", Map.of("steps", 64, "roles", 8, "views", 16, "conditionDepth", 4, "operationDepth", 8),
-                    "execution", "仅分析连续本机前缀，跨设备／条件／处理器／动态数据形成平台边界；未生成可下发规则", "nextAction", "先按需读取 schema、example 或 action，再 app_review；本轮不开放安装或执行工具");
+                    "execution", "安装冻结页面与规则；固定页面连续前缀在本机执行，其他步骤按安装 FIFO 运行；处理器显式续接", "nextAction", "先按需读取契约，再 app_review/app_save/app_install；app_status 核对逐设备终端结果");
         };
     }
 

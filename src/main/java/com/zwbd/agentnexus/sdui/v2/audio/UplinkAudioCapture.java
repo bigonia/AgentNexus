@@ -110,6 +110,16 @@ public class UplinkAudioCapture implements AudioUplinkConsumer, AudioStreamLifec
         }
     }
 
+    @Override
+    public void onStreamStarted(String deviceId, String context) {
+        // 本地采集按业务上下文归档；不能覆盖 timed 已预登记的 captureId。
+        if (context != null && !context.isBlank() && !active.containsKey(deviceId)
+                && !expectedSessionByDevice.containsKey(deviceId)) {
+            expectCapture(deviceId, context);
+        }
+        onStreamStarted(deviceId);
+    }
+
     public void expectCapture(String deviceId, String sessionId) {
         if (deviceId == null || sessionId == null || sessionId.isBlank()) return;
         CaptureSession session = new CaptureSession(sessionId);

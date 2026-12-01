@@ -28,6 +28,7 @@ class AppInstallationServiceTest {
     private CapabilityQueryService capabilities;
     private AppInstallationService service;
     private JsonNode example;
+    private AppTerminalService terminal;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -37,6 +38,8 @@ class AppInstallationServiceTest {
         devices = mock(AgentDeviceService.class);
         capabilities = mock(CapabilityQueryService.class);
         service = new AppInstallationService(definitions, installations, devices, capabilities, mapper);
+        terminal = mock(AppTerminalService.class);
+        service.setTerminal(terminal);
         try (var stream = getClass().getResourceAsStream("/app/app-example.json")) { example = mapper.readTree(stream); }
         when(definitions.get("app-1", null)).thenReturn(new AppDefinitionStore.Definition("app-1", 3, example));
         when(devices.ownsDevice("device-1")).thenReturn(true);
@@ -64,11 +67,12 @@ class AppInstallationServiceTest {
         when(installations.create(isNull(), eq("owner"), eq("app-1"), eq(3), isNull(), eq(Map.of("local", "device-1")), any(), eq(deviceStates)))
                 .thenReturn(installed(true, "installed"));
         when(installations.devices("inst-1")).thenReturn(deviceStates);
+        when(installations.get("owner", "inst-1")).thenReturn(installed(true, "installed"));
     }
 
     @Test
     void installFreezesRevisionAndReportsReadyDevice() {
-        stubCreate(List.of(new AppInstallationStore.DeviceState("device-1", "local", "ready", null)));
+        stubCreate(List.of(new AppInstallationStore.DeviceState("device-1", "local", "pending", null)));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> result = (Map<String, Object>) service.execute("app_install",
@@ -126,9 +130,11 @@ class AppInstallationServiceTest {
     }
 
     @Test
-    void openIsDeferredUntilForegroundSwitchIsWired() {
-        OperationFailure failure = assertThrows(OperationFailure.class, () -> service.execute("app_control",
-                Map.of("installationId", "inst-1", "action", "open")));
-        assertEquals("open_not_ready", failure.code);
+    void openUsesUnifiedTerminalEntry() {
+        when(installations.get("owner", "inst-1")).thenReturn(installed(true, "installed"));
+        when(terminal.open(any())).thenReturn(Map.of("ok", true, "runId", "run-open"));
+        Object result = service.execute("app_control", Map.of("installationId", "inst-1", "action", "open"));
+        assertEquals(Map.of("ok", true, "runId", "run-open"), result);
+        verify(terminal).open(any());
     }
 }

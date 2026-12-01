@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Map;
 
 /** Independent authenticated authoring and deployment surfaces over shared HTTP/MCP transport. */
-@RestController
 @RequiredArgsConstructor
 public class BusinessAuthoringController {
     private final BusinessAuthoringService authoring;

@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 
 /** Small management surface; Agent remains the authoring interface. Device paths use the owner's scope. */
-@RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/sdui/devices/{deviceId}/interaction-apps")
 public class InteractionEntryController {

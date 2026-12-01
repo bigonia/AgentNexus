@@ -29,7 +29,12 @@ public class AppArtifactService {
     public Map<String, Object> register(String userId, String kind, String mime, long size, String hash, Duration ttl) {
         requireIdentity(kind, mime, hash);
         var existing = store.findByHash(userId, hash);
-        if (existing.isPresent()) return Map.of("artifactId", existing.get().id(), "reused", true, "kind", kind);
+        if (existing.isPresent()) {
+            if (!kind.equals(existing.get().kind()) || !mime.equals(existing.get().mime()))
+                throw new OperationFailure("artifact_format_conflict", 409, "相同字节已登记为其他产物格式", null);
+            store.refreshExpiry(userId, existing.get().id(), Instant.now().plus(DEFAULT_TTL));
+            return Map.of("artifactId", existing.get().id(), "reused", true, "kind", kind);
+        }
         var saved = store.insert(userId, kind, mime, size, hash, Instant.now().plus(ttl));
         return Map.of("artifactId", saved.id(), "reused", false, "kind", kind);
     }
@@ -40,7 +45,12 @@ public class AppArtifactService {
         if (bytes == null || bytes.length == 0) throw new OperationFailure("invalid_artifact", 400, "产物字节不能为空", null);
         String hash = sha256(bytes);
         var existing = store.findByHash(userId, hash);
-        if (existing.isPresent()) return Map.of("artifactId", existing.get().id(), "reused", true, "kind", kind);
+        if (existing.isPresent()) {
+            if (!kind.equals(existing.get().kind()) || !mime.equals(existing.get().mime()))
+                throw new OperationFailure("artifact_format_conflict", 409, "相同字节已登记为其他产物格式", null);
+            store.refreshExpiry(userId, existing.get().id(), Instant.now().plus(DEFAULT_TTL));
+            return Map.of("artifactId", existing.get().id(), "reused", true, "kind", kind);
+        }
         files.write(hash, bytes);
         var saved = store.insert(userId, kind, mime, bytes.length, hash, Instant.now().plus(DEFAULT_TTL));
         return Map.of("artifactId", saved.id(), "reused", false, "kind", kind, "size", bytes.length, "hash", hash);
@@ -87,6 +97,28 @@ public class AppArtifactService {
         if (!"ready".equals(artifact.status()) || !expectedKind.equals(artifact.kind())) {
             throw new OperationFailure("artifact_not_ready", 409, "产物不存在、类型不符或未就绪", null);
         }
+    }
+
+    public void validateAudioReferences(String userId, JsonNode value) {
+        if (value.isObject() && value.path("type").asText().equals("audio") && value.has("artifactId")) requireTypedReference(userId, value, "audio");
+        else if (value.isContainerNode()) value.forEach(child -> validateAudioReferences(userId, child));
+    }
+
+    public void retainAudioReferences(String userId, JsonNode value, String holder) {
+        if (value.isObject() && value.path("type").asText().equals("audio") && value.has("artifactId")) {
+            requireTypedReference(userId, value, "audio");
+            retain(userId, value.path("artifactId").asText(), holder);
+        } else if (value.isContainerNode()) value.forEach(child -> retainAudioReferences(userId, child, holder));
+    }
+
+    public void releaseHolder(String userId, String holder) { store.releaseHolder(userId, holder); }
+
+    @org.springframework.transaction.annotation.Transactional
+    public JsonNode writeState(String userId, String installationId, JsonNode state, java.util.function.Supplier<JsonNode> write) {
+        String holder = "state:" + installationId;
+        store.releaseHolder(userId, holder);
+        retainAudioReferences(userId, state, holder);
+        return write.get();
     }
 
     private static void requireIdentity(String kind, String mime, String hash) {

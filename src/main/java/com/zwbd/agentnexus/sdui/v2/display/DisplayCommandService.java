@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -40,7 +41,27 @@ public class DisplayCommandService {
     private final SectionViewResolver sectionViews;
     private final CapabilityQueryService capabilities;
     private final MenuSectionTokenResolver menuTokens;
+    private LocalPageService localPages;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setLocalPages(LocalPageService pages) { this.localPages = pages; }
     private CustomPageValidator customPages;
+    private PageNavigationService navigation;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setNavigation(PageNavigationService navigation) { this.navigation = navigation; }
+
+    public CompletableFuture<PlatformRequestService.Outcome> returnPage(String deviceId, String expectedScene, String expectedPage) {
+        if (navigation == null || sessions.modeOf(deviceId) != DisplaySessionService.ViewMode.SECTION)
+            return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("no_parent_page"));
+        String scene = sessions.currentSceneId(deviceId).orElse(null);
+        if (!java.util.Objects.equals(expectedScene, scene == null ? "" : scene))
+            return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("page_changed"));
+        Map<String, Object> parent = navigation.parent(deviceId, expectedPage, scene);
+        if (parent == null) return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("no_parent_page"));
+        return sendSection(deviceId, parent, scene);
+    }
+
+    public void forgetNavigation(String deviceId) { if (navigation != null) navigation.forget(deviceId); }
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setCustomPages(CustomPageValidator customPages) { this.customPages = customPages; }
@@ -84,7 +105,16 @@ public class DisplayCommandService {
     public CompletableFuture<PlatformRequestService.Outcome> sendSection(String deviceId, Object section,
                                                                          String sceneId) {
         if (!allowsView(deviceId, sceneId)) return CompletableFuture.completedFuture(PlatformRequestService.Outcome.failure("scene_busy"));
-        Object body = toWireSection(withSceneId(menuTokens.resolve(deviceId, section, sceneId), sceneId));
+        Object wireBody = toWireSection(withSceneId(menuTokens.resolve(deviceId, section, sceneId), sceneId));
+        if (localPages != null && wireBody instanceof Map<?, ?> raw) {
+            Map<String, Object> content = new LinkedHashMap<>();
+            raw.forEach((key, value) -> content.put(key.toString(), value));
+            Set.of("scene_id", "page_id", "back_page_id", "expected").forEach(content::remove);
+            var installed = localPages.matching(deviceId, sceneId, section instanceof Map<?, ?> original
+                    ? java.util.Objects.toString(original.get("sectionId"), java.util.Objects.toString(original.get("pageId"), null)) : null, content);
+            if (installed.isPresent()) return localPages.display(deviceId, installed.get(), content);
+        }
+        Object body = navigation == null ? wireBody : navigation.prepare(deviceId, wireBody, sceneId);
         CompletableFuture<Void> validated = CompletableFuture.completedFuture(null);
         if (body instanceof Map<?, ?> wire && wire.get("type") instanceof String type) {
             Map<Object, Object> fields = new java.util.LinkedHashMap<>(wire);
@@ -95,6 +125,12 @@ public class DisplayCommandService {
         return validated.thenCompose(ignored -> transitionCanvasView(deviceId, V2Names.DISPLAY_SECTION_SET, body, () -> {
                 DisplaySessionService.ViewMode previous = sessions.beginSection(deviceId);
                 sessions.rememberScene(deviceId, sceneId);
+                if (navigation != null) navigation.accepted(deviceId, body, sceneId);
+                if (body instanceof Map<?, ?> raw) {
+                    Map<String, Object> snapshot = new LinkedHashMap<>();
+                    raw.forEach((key, value) -> snapshot.put(String.valueOf(key), value));
+                    sectionViews.remember(deviceId, snapshot, sceneId);
+                }
                 if (sceneRegistry != null) sceneRegistry.viewAccepted(deviceId, sceneId);
                 log.debug("下发 Section 主视图: device={}, sceneId={}, replaced={}", deviceId, sceneId, previous);
         })).whenComplete((outcome, error) -> {
@@ -161,9 +197,11 @@ public class DisplayCommandService {
         if (sceneId != null) {
             wire.put(SCENE_ID_FIELD, sceneId);
         }
+        if (source.containsKey("pageId")) wire.put("page_id", source.get("pageId"));
+        if (source.containsKey("backPageId")) wire.put("back_page_id", source.get("backPageId"));
         fields.forEach((key, value) -> {
             String name = String.valueOf(key);
-            if ("type".equals(name) || SCENE_ID_FIELD.equals(name))
+            if (Set.of("type", SCENE_ID_FIELD, "page_id", "back_page_id").contains(name))
                 throw new IllegalArgumentException("业务字段不能使用保留名称：" + name);
             wire.put(name, value);
         });

@@ -121,7 +121,7 @@ public final class SimulatedLcd085Device {
      * 协商测试会用一个终端永远不会发的东西当输入，测出来的绿没有意义。</p>
      */
     public static final String COMMAND_SCHEMA_JSON = """
-            {"protocol_version":"lcd085.v3","schema_version":3,
+            {"protocol_version":"lcd085.v3","command_schema_version":13,
              "commands":[
                {"name":"business.scenes.replace","invocable_from":["request"]},
                {"name":"business.reset","invocable_from":["request"]},
@@ -146,13 +146,13 @@ public final class SimulatedLcd085Device {
                {"name":"feedback.rgb.off","invocable_from":["request","binding"]}],
              "triggers":["button.{pwr|plus}.{down|up|short_press|long_press}","platform.trigger.*"],
              "binding":{"steps":"step[1..4]"},
-             "events":["device.hello","device.schema.begin","device.schema.end","device.ready",
+             "events":["device.hello","device.schema.begin","device.ready",
                        "business.interaction","audio.capture.started","audio.capture.stopped"]}
             """;
 
     /** 终端 UI Schema 的原始 JSON 形态（接入指南 §3.1）。 */
     public static final String UI_SCHEMA_JSON = """
-            {"ui_schema_version":1,
+            {"ui_schema_version":8,
              "primary_view":{"single":true,"modes":["template","image","canvas"]},
              "templates":[{"type":"text_section","fields":["title?:string(0..64)","text:string(1..240)"]},
                            {"type":"metrics_section","items":"2..4","fields":["label:string(1..32)","value:string(1..32)","unit?:string(0..16)"]},

@@ -25,7 +25,11 @@ import java.util.Map;
  * @param responses  有序响应序列
  */
 public record TriggerBinding(String triggerId, TriggerSource source, String token,
-                             List<ResponseStep> responses) {
+                             List<ResponseStep> responses, boolean reportAfter, String reportToken) {
+
+    public TriggerBinding(String triggerId, TriggerSource source, String token, List<ResponseStep> responses) {
+        this(triggerId, source, token, responses, false, null);
+    }
 
     /** 终端接入指南 §5.1：{@code platform.interaction.report} 的 token 长度为 1～95 bytes。 */
     public static final int REPORT_TOKEN_MAX_BYTES = 95;
@@ -67,6 +71,7 @@ public record TriggerBinding(String triggerId, TriggerSource source, String toke
     public Map<String, Object> toWire() {
         Map<String, Object> wire = new LinkedHashMap<>();
         wire.put("trigger", wireTrigger());
+        if (reportAfter) { wire.put("report_after", true); wire.put("report_token", reportToken); }
         wire.put("steps", responses.stream().map(ResponseStep::toWire).toList());
         return wire;
     }
@@ -77,16 +82,18 @@ public record TriggerBinding(String triggerId, TriggerSource source, String toke
         persisted.put("triggerId", triggerId);
         persisted.put("wireTrigger", wireTrigger());
         persisted.put("source", source == null ? null : source.wire());
+        persisted.put("report_after", reportAfter);
+        if (reportToken != null) persisted.put("report_token", reportToken);
         persisted.put("steps", responses.stream().map(ResponseStep::toWire).toList());
         return persisted;
     }
 
     public TriggerBinding withToken(String newToken) {
-        return new TriggerBinding(triggerId, source, newToken, responses);
+        return new TriggerBinding(triggerId, source, newToken, responses, reportAfter, reportToken);
     }
 
     public TriggerBinding withResponses(List<ResponseStep> newResponses) {
-        return new TriggerBinding(triggerId, source, token, newResponses);
+        return new TriggerBinding(triggerId, source, token, newResponses, reportAfter, reportToken);
     }
 
     /**
@@ -130,6 +137,6 @@ public record TriggerBinding(String triggerId, TriggerSource source, String toke
                 }
             }
         }
-        return new TriggerBinding(logicalId, resolvedSource, resolvedToken, steps);
+        return new TriggerBinding(logicalId, resolvedSource, resolvedToken, steps, Boolean.TRUE.equals(persisted.get("report_after")), (String) persisted.get("report_token"));
     }
 }

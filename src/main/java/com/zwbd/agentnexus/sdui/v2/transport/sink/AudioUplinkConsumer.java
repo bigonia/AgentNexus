@@ -13,6 +13,9 @@ public interface AudioUplinkConsumer {
     default void onStreamStarted(String deviceId) {
     }
 
+    /** 本地绑定录音携带业务上下文；平台发起的 timed 录音继续使用预登记会话。 */
+    default void onStreamStarted(String deviceId, String context) { onStreamStarted(deviceId); }
+
     /** 收到一段上行 PCM。 */
     void onAudioChunk(String deviceId, byte[] pcm);
 

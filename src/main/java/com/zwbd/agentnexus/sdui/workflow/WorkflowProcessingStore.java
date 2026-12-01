@@ -109,11 +109,12 @@ public class WorkflowProcessingStore {
     public String suspendApp(String userId, String runId, String installationId, String operation, String processorId,
                              int processorRevision, String stepId, int stepIndex, JsonNode input, JsonNode context, int timeoutSeconds) {
         var processor = processor(processorId, processorRevision);
+        if (!processor.enabled()) throw new OperationFailure("processor_disabled", 409, "处理器已停用", null);
         String task = UUID.randomUUID().toString();
         Instant expires = Instant.now().plusSeconds(timeoutSeconds);
         jdbc.update("""
-                INSERT INTO sdui_workflow_task(id,user_id,run_id,workflow_id,trace_index,processor_id,processor_revision,input,output_schema,retry_safe,expires_at)
-                VALUES (?,?,?,?,?,?,?,?::jsonb,?::jsonb,?,?)
+                INSERT INTO sdui_workflow_task(id,user_id,run_id,workflow_id,trace_index,processor_id,processor_revision,input,output_schema,retry_safe,expires_at,run_domain)
+                VALUES (?,?,?,?,?,?,?,?::jsonb,?::jsonb,?,?,'app')
                 """, task, userId, runId, "app:" + installationId, stepIndex, processor.id(), processor.revision(),
                 input.toString(), processor.outputSchema().toString(), processor.retrySafe(), Timestamp.from(expires));
         jdbc.update("""
@@ -133,13 +134,12 @@ public class WorkflowProcessingStore {
     @Transactional
     public Task claim(Worker worker,String instancePrefix) {
         jdbc.queryForList("SELECT id FROM sdui_workflow_worker WHERE id=? FOR UPDATE",worker.id());
-        var existing=jdbc.query("SELECT * FROM sdui_workflow_task WHERE worker_id=? AND state='leased' AND lease_until>now() AND expires_at>now()",(rs,row) -> taskRow(rs),worker.id());
+        var existing=jdbc.query("SELECT * FROM sdui_workflow_task WHERE worker_id=? AND run_domain='app' AND state='leased' AND lease_until>now() AND expires_at>now()",(rs,row) -> taskRow(rs),worker.id());
         if(!existing.isEmpty()) return existing.get(0).lease().startsWith(instancePrefix+"_")?existing.get(0):null;
         var ids=jdbc.queryForList("""
                 SELECT t.id FROM sdui_workflow_task t
-                JOIN (SELECT task_id FROM sdui_workflow_checkpoint WHERE state='waiting'
-                      UNION ALL SELECT task_id FROM sdui_app_checkpoint WHERE state='waiting') c ON c.task_id=t.id
-                WHERE t.user_id=? AND t.processor_id=? AND t.processor_revision=? AND t.state='pending' AND t.expires_at>now()
+                JOIN sdui_app_checkpoint c ON c.task_id=t.id AND c.state='waiting'
+                WHERE t.run_domain='app' AND t.user_id=? AND t.processor_id=? AND t.processor_revision=? AND t.state='pending' AND t.expires_at>now()
                 ORDER BY t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED
                 """,String.class,worker.owner(),worker.processor(),worker.revision());
         if(ids.isEmpty()) return null;
@@ -151,15 +151,14 @@ public class WorkflowProcessingStore {
         jdbc.queryForList("SELECT id FROM sdui_workflow_task WHERE id=? AND user_id=? FOR UPDATE",id,owner);return task(id,owner);
     }
     public void renew(Worker worker,String id,String lease) {
-        if(jdbc.update("UPDATE sdui_workflow_task SET lease_until=LEAST(expires_at,now()+interval '60 seconds'),updated_at=now() WHERE id=? AND user_id=? AND worker_id=? AND lease_token=? AND state='leased' AND lease_until>now() AND expires_at>now()",id,worker.owner(),worker.id(),lease)==0)
+        if(jdbc.update("UPDATE sdui_workflow_task SET lease_until=LEAST(expires_at,now()+interval '60 seconds'),updated_at=now() WHERE id=? AND user_id=? AND worker_id=? AND lease_token=? AND run_domain='app' AND state='leased' AND lease_until>now() AND expires_at>now()",id,worker.owner(),worker.id(),lease)==0)
             throw new OperationFailure("lease_invalid",409,"任务租约已失效",null);
     }
     public boolean validLease(Task task,Worker worker,String lease) {
-        return jdbc.queryForObject("SELECT count(*) FROM sdui_workflow_task WHERE id=? AND user_id=? AND worker_id=? AND lease_token=? AND state='leased' AND lease_until>now() AND expires_at>now()",Integer.class,task.id(),worker.owner(),worker.id(),lease)>0;
+        return jdbc.queryForObject("SELECT count(*) FROM sdui_workflow_task WHERE id=? AND user_id=? AND worker_id=? AND lease_token=? AND run_domain='app' AND state='leased' AND lease_until>now() AND expires_at>now()",Integer.class,task.id(),worker.owner(),worker.id(),lease)>0;
     }
     public void complete(Task task,JsonNode output,String error) {
         jdbc.update("UPDATE sdui_workflow_task SET state=?,output=?::jsonb,reason=?,updated_at=now() WHERE id=?",error.isEmpty()?"completed":"failed",output.toString(),error,task.id());
-        jdbc.update("UPDATE sdui_workflow_checkpoint SET state='ready',updated_at=now() WHERE task_id=? AND state='waiting'",task.id());
         jdbc.update("UPDATE sdui_app_checkpoint SET state='ready',updated_at=now() WHERE task_id=? AND state='waiting'",task.id());
     }
     public boolean waiting(String workflow) {
@@ -214,6 +213,7 @@ public class WorkflowProcessingStore {
         jdbc.update("UPDATE sdui_workflow_task SET state='unknown',reason='执行端租约失效，外部效果未知，未自动重放',updated_at=now() WHERE state='leased' AND lease_until<now()");
         jdbc.update("UPDATE sdui_workflow_task SET state='expired',reason='外部处理等待超时',updated_at=now() WHERE state IN ('pending','leased') AND expires_at<=now()");
         jdbc.update("UPDATE sdui_workflow_checkpoint c SET state='ready',updated_at=now() FROM sdui_workflow_task t WHERE t.id=c.task_id AND c.state='waiting' AND t.state IN ('unknown','expired','failed')");
+        jdbc.update("UPDATE sdui_app_checkpoint c SET state='ready',updated_at=now() FROM sdui_workflow_task t WHERE t.id=c.task_id AND c.state='waiting' AND t.state IN ('unknown','expired','failed','cancelled')");
         jdbc.update("""
                 UPDATE sdui_workflow_v2_run r SET result=result || '{"state":"expired","finished":true,"reason":"处理结果未在有效期内继续"}'::jsonb
                 FROM sdui_workflow_checkpoint c WHERE c.run_id=r.id AND c.state='ready' AND c.expires_at<now()

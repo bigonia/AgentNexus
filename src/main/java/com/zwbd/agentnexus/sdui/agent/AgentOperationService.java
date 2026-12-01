@@ -69,7 +69,11 @@ public class AgentOperationService {
         this.sceneService = service;
     }
 
-    private String agentRule() { return null; }
+    private String agentRule(String deviceId) {
+        var foreground = sceneRegistry == null ? null : sceneRegistry.foreground(deviceId);
+        return foreground != null && com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry.HOME.equals(foreground.scene)
+                ? com.zwbd.agentnexus.sdui.scene.TerminalSceneRegistry.HOME_RULE : null;
+    }
 
     private static final Set<String> TONES = Set.of("short", "double", "low");
     private static final int MAX_SPEAK_CHARS = 500;
@@ -310,7 +314,7 @@ public class AgentOperationService {
             Map<String, Object> section = Map.of("sectionId", "agent-idle", "sectionType", "text_section",
                     "fields", Map.of("title", "提示", "text", "等待下一次操作"));
             AgentResult dispatched = fromDispatch("show_idle", deviceId, dispatcher.publishView(deviceId,
-                    new DebugViewRequest("section", section, agentRule(), null, null, null)));
+                    new DebugViewRequest("section", section, agentRule(deviceId), null, null, null)));
             if (dispatched.ok()) screenOwnership.clear(deviceId);
             return dispatched;
         });
@@ -323,6 +327,11 @@ public class AgentOperationService {
     /** 渲染简单页面：Section 类型 + 字段 → display.section.set。确认点：终端确认显示。 */
     public AgentResult showPage(String entry, String deviceId, String sectionType,
                                 Map<String, Object> fields, String sceneId) {
+        return showPage(entry, deviceId, sectionType, fields, sceneId, null, null);
+    }
+
+    public AgentResult showPage(String entry, String deviceId, String sectionType,
+                               Map<String, Object> fields, String sceneId, String pageId, String backPageId) {
         Map<String, Object> summary = Map.of("sectionType", sectionType == null ? "" : sectionType);
         AgentResult result = execute("show_page", deviceId, "ui.show", () -> {
             if (sectionType == null || sectionType.isBlank()) {
@@ -338,8 +347,10 @@ public class AgentOperationService {
             section.put("sectionId", "agent-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8));
             section.put("sectionType", sectionType);
             section.put("fields", fields);
+            if (pageId != null) section.put("pageId", pageId);
+            if (backPageId != null) section.put("backPageId", backPageId);
             PlatformRequestDispatcher.Result dispatched = dispatcher.publishView(deviceId,
-                    new DebugViewRequest("section", section, agentRule(), null, null, null));
+                    new DebugViewRequest("section", section, agentRule(deviceId), null, null, null));
             AgentResult agentResult = fromDispatch("show_page", deviceId, dispatched);
             if (agentResult.ok()) {
                 // 与调试台一致：人工/外部视图接管屏幕，业务屏幕归属作废（调试台 §publishView 同款处理）。
@@ -356,7 +367,7 @@ public class AgentOperationService {
         Map<String, Object> summary = Map.of("bytes", image == null ? 0 : image.length);
         AgentResult result = execute("show_image", deviceId, "image.show", () -> {
             PlatformRequestService.Outcome outcome;
-            try { outcome = display.showImage(deviceId, image, agentRule(), false).get(90, java.util.concurrent.TimeUnit.SECONDS); }
+            try { outcome = display.showImage(deviceId, image, agentRule(deviceId), false).get(90, java.util.concurrent.TimeUnit.SECONDS); }
             catch (Exception failure) { return AgentResult.fail("show_image", deviceId, ERR_INTERNAL, failure.getMessage()); }
             if (!outcome.ok()) return AgentResult.fail("show_image", deviceId, normalize(outcome.error()), outcome.error());
             screenOwnership.clear(deviceId);
@@ -370,7 +381,7 @@ public class AgentOperationService {
         AgentResult result = execute("show_material", deviceId, "display.resource.show", () -> {
             var input = materials.resolve(new com.zwbd.agentnexus.sdui.orchestration.model.ValueArgument.Catalog(resourceId, null, Map.of()),
                     "image", false);
-            var detail = new LinkedHashMap<>(materialPlayer.show(deviceId, input, agentRule()));
+            var detail = new LinkedHashMap<>(materialPlayer.show(deviceId, input, agentRule(deviceId)));
             detail.put("confirmation", "displayed");
             screenOwnership.clear(deviceId);
             return AgentResult.ok("show_material", deviceId, detail);
@@ -471,7 +482,7 @@ public class AgentOperationService {
     public AgentResult useCreation(String entry, String device, String id, String kind, Map<String, Object> overrides, Runnable checkpoint) {
         var resolved = creations.resolve(id, kind, overrides);
         var result = execute("use_creation", device, kind.equals("canvas") ? "canvas.play" : "feedback.rgb.sequence.play", () -> {
-            var response = creations.execute(device, resolved, agentRule(), checkpoint);
+            var response = creations.execute(device, resolved, agentRule(device), checkpoint);
             return new AgentResult(response.ok(), "use_creation", device, response.error(),
                     response.ok() ? null : String.valueOf(response.detail().get("reason")), response.detail());
         });
@@ -498,7 +509,7 @@ public class AgentOperationService {
 
     private AgentResult renderCanvas(String operation, String deviceId, Map<String, Object> input, boolean preview) {
         if (preview) return AgentResult.ok(operation, deviceId, canvasExecution.prepare(deviceId, input, true).detail(true));
-        var result = canvasExecution.execute(deviceId, input, agentRule(), () -> { });
+        var result = canvasExecution.execute(deviceId, input, agentRule(deviceId), () -> { });
         if (result.ok()) screenOwnership.clear(deviceId);
         return new AgentResult(result.ok(), operation, deviceId, result.error(),
                 result.ok() ? null : String.valueOf(result.detail().get("reason")), result.detail());

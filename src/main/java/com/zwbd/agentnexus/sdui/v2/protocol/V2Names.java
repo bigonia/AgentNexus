@@ -5,9 +5,9 @@ package com.zwbd.agentnexus.sdui.v2.protocol;
  *
  * <p>取值固定为 lcd085.v3 Command Schema 与事件模型。历史类名保留为内部代码标识。</p>
  *
- * <p>{@code device.hello} / {@code device.schema.begin} / {@code device.schema.end} /
- * {@code device.ready} 都是**事件**（无 id）；{@code device.schema.get} 与
- * {@code device.schemas.ready} 是平台请求（带 id）。</p>
+ * <p>{@code device.hello} / {@code device.schema.begin} / {@code device.ready} 都是**事件**（无 id）；
+ * {@code device.schema.get} 与 {@code device.schemas.ready} 是平台请求（带 id）。Schema 按窗口
+ * 拉取，因此不再有 {@code device.schema.end}：总长与总片数由 begin 声明，窗口边界由请求结果收尾。</p>
  */
 public final class V2Names {
 
@@ -31,7 +31,6 @@ public final class V2Names {
     public static final String DEVICE_HELLO = "device.hello";
     public static final String DEVICE_SCHEMA_GET = "device.schema.get";
     public static final String DEVICE_SCHEMA_BEGIN = "device.schema.begin";
-    public static final String DEVICE_SCHEMA_END = "device.schema.end";
     public static final String DEVICE_SCHEMAS_READY = "device.schemas.ready";
     public static final String DEVICE_READY = "device.ready";
 

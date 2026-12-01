@@ -42,7 +42,6 @@ public class DeploymentController {
         catch (IllegalArgumentException e) { return ApiResponse.error(40000, e.getMessage()); }
     }
 
-    @PostMapping("/deployments/{deploymentId}/devices/{deviceId}/install")
     public ApiResponse<?> installDevice(@PathVariable String deploymentId, @PathVariable String deviceId) {
         try { return ApiResponse.ok(deployments.installDevice(deploymentId, deviceId)); }
         catch (IllegalArgumentException e) { return ApiResponse.error(40000, e.getMessage()); }
@@ -60,7 +59,6 @@ public class DeploymentController {
         return ApiResponse.ok(deployments.deviceBusinessOrder(deviceId));
     }
 
-    @PostMapping("/devices/{deviceId}/business-order")
     public ApiResponse<DeploymentManagementService.DeviceBusinessOrderProjection> setDeviceBusinessOrder(
             @PathVariable String deviceId, @RequestBody(required = false) DeviceBusinessOrderRequest request) {
         try {
@@ -88,7 +86,6 @@ public class DeploymentController {
         }
     }
 
-    @PostMapping("/businesses/{businessId}/deployments")
     public ApiResponse<Object> deploy(@PathVariable String businessId,
                                       @RequestBody(required = false) FreezeDeploymentRequest request) {
         FreezeDeploymentRequest bindings = request == null
@@ -121,7 +118,6 @@ public class DeploymentController {
         }
     }
 
-    @PostMapping("/deployments/{deploymentId}/install")
     public ApiResponse<InstallProjection> install(@PathVariable String deploymentId) {
         try {
             return ApiResponse.ok(deployments.install(deploymentId));
@@ -171,7 +167,6 @@ public class DeploymentController {
                 .orElseGet(() -> ApiResponse.error(40400, "deployment not found: " + deploymentId));
     }
 
-    @PostMapping("/deployments/{deploymentId}/credential/export")
     public ApiResponse<CredentialExportProjection> exportCredential(@PathVariable String deploymentId) {
         try {
             return deployments.exportCredential(deploymentId).map(ApiResponse::ok)

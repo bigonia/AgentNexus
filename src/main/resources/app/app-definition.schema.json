@@ -181,6 +181,11 @@
         },
         "fields": {
           "type": "object"
+        },
+        "backPageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+          "description": "同角色的上一级原生页面 ID；必须先显示父页面，返回不重跑操作"
         }
       },
       "required": [

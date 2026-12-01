@@ -1,6 +1,5 @@
 package com.zwbd.agentnexus.sdui.orchestration.resource;
 
-import com.zwbd.agentnexus.sdui.orchestration.contract.BusinessDeploymentStore;
 import com.zwbd.agentnexus.sdui.orchestration.deploy.DeviceBindings;
 import com.zwbd.agentnexus.sdui.orchestration.model.*;
 import com.zwbd.agentnexus.sdui.orchestration.plan.FrozenScenePlan;
@@ -25,7 +24,7 @@ class BusinessMaterialServiceTest {
     private final CapabilityRegistryV2 capabilities = mock(CapabilityRegistryV2.class);
     private final LightSequenceResourceService lightSequences = mock(LightSequenceResourceService.class);
     private final BusinessMaterialService service = new BusinessMaterialService(resources, devices, capabilities,
-            mock(BusinessDeploymentStore.class), lightSequences);
+            lightSequences);
 
     {
         when(lightSequences.materialize(any())).thenAnswer(call -> call.getArgument(0));

@@ -1,10 +1,13 @@
 package com.zwbd.agentnexus.sdui.v2.transport;
 
 import com.zwbd.agentnexus.sdui.orchestration.contract.DeviceDeploymentRecovery;
+import com.zwbd.agentnexus.sdui.v2.V2ProtocolProperties;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityRegistryV2;
+import com.zwbd.agentnexus.sdui.v2.capability.TerminalSchema;
 import com.zwbd.agentnexus.sdui.v2.capability.TerminalSchemaVersions;
 import com.zwbd.agentnexus.sdui.v2.capability.SchemaKind;
 import com.zwbd.agentnexus.sdui.v2.capability.SchemaStreamAssembler;
+import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolException;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
 import com.zwbd.agentnexus.sdui.v2.session.DeviceConnectionTakenOverEvent;
 import com.zwbd.agentnexus.sdui.v2.session.DevicePresenceService;
@@ -20,6 +23,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 设备初始化与 Schema 协商的编排。
@@ -29,12 +33,16 @@ import java.util.Map;
  * <pre>
  * 连接建立（query deviceId）
  *   → 等 device.hello{protocol_version, command_schema_hash, ui_schema_hash}
- *   → 两份 Schema 逐一比对缓存；未命中就 device.schema.get{kind}
- *   → 收 device.schema.begin + 0x31 分片 + device.schema.end，逐项校验
+ *   → 两份 Schema 逐一比对缓存；未命中就按窗口拉取：
+ *       device.schema.get{kind, from, count} → begin（仅首窗）+ 0x31 分片 + 请求结果
+ *       这一窗齐了就再要下一窗，直到收满 begin 声明的 chunks
  *   → 两份齐了发 device.schemas.ready{command_hash, ui_hash}
  *   → 等终端 device.ready
  *   → **此时才**恢复业务配置与系统期望值
  * </pre>
+ *
+ * <p>窗口拉取是必需的：整份 Schema 一次推完会把内存紧张的终端的发送队列撑满，
+ * 表现为握手时 TLS 写分配失败、连接被掐断。</p>
  *
  * <p>关键差异（相对旧实现）：协商由 {@code device.hello} 驱动，而不是连接接管事件驱动；
  * 平台不再发 {@code capability.get}，也不再要求终端上传"整份 Schema 的单帧"。</p>
@@ -53,6 +61,7 @@ public class V2SessionBootstrapService {
     private final DeviceTenantScope tenantScope;
     private final PrimaryViewPublisher primaryViews;
     private final ApplicationEventPublisher eventPublisher;
+    private final V2ProtocolProperties properties;
 
     @Autowired
     public V2SessionBootstrapService(CapabilityRegistryV2 capabilities,
@@ -64,6 +73,7 @@ public class V2SessionBootstrapService {
                                      DeviceTaskExecutor deviceTasks,
                                      DeviceTenantScope tenantScope,
                                      PrimaryViewPublisher primaryViews,
+                                     V2ProtocolProperties properties,
                                      ApplicationEventPublisher eventPublisher) {
         this.capabilities = capabilities;
         this.assembler = assembler;
@@ -74,6 +84,7 @@ public class V2SessionBootstrapService {
         this.deviceTasks = deviceTasks;
         this.tenantScope = tenantScope;
         this.primaryViews = primaryViews;
+        this.properties = properties;
         this.eventPublisher = eventPublisher;
     }
 
@@ -87,7 +98,7 @@ public class V2SessionBootstrapService {
                                      DeviceTenantScope tenantScope,
                                      PrimaryViewPublisher primaryViews) {
         this(capabilities, assembler, deploymentRecovery, systemCommandService, requests, presence,
-                deviceTasks, tenantScope, primaryViews, null);
+                deviceTasks, tenantScope, primaryViews, new V2ProtocolProperties(), null);
     }
 
     /**
@@ -200,17 +211,69 @@ public class V2SessionBootstrapService {
         }
     }
 
+    /**
+     * 请求第一窗分片。
+     *
+     * <p>整份 Schema 一次性推给平台会逼终端把自己的发送队列撑满（内存紧的设备直接死在
+     * TLS 写加密上），因此改为平台按窗拉取：一次只让终端发 {@code count} 片，
+     * 收完这一窗再要下一窗。</p>
+     */
     private void requestSchema(String deviceId, SchemaKind kind) {
-        log.info("请求缺失的 Schema: device={}, kind={}", deviceId, kind);
-        requests.send(deviceId, V2Names.DEVICE_SCHEMA_GET, Map.of("kind", kind.wireName()))
+        requestSchemaWindow(deviceId, kind, 0);
+    }
+
+    private void requestSchemaWindow(String deviceId, SchemaKind kind, int from) {
+        int count = Math.max(1, properties.getSchemaWindowChunks());
+        log.info("请求 Schema 分片窗口: device={}, kind={}, from={}, count={}", deviceId, kind, from, count);
+        requests.send(deviceId, V2Names.DEVICE_SCHEMA_GET,
+                        Map.of("kind", kind.wireName(), "from", from, "count", count))
                 .thenAccept(outcome -> {
                     if (!outcome.ok()) {
-                        log.warn("Schema 请求未获终端确认: device={}, kind={}, error={}",
-                                deviceId, kind, outcome.error());
+                        log.warn("Schema 分片窗口未获终端确认: device={}, kind={}, from={}, error={}",
+                                deviceId, kind, from, outcome.error());
                         capabilities.markFailed(deviceId,
                                 "device.schema.get(" + kind.wireName() + ") 失败: " + outcome.error());
+                        return;
+                    }
+                    // 校验与绑定要落库，不能压在连接读线程上
+                    boolean accepted = deviceTasks.execute(deviceId, "device.schema.window",
+                            () -> tenantScope.runWith(deviceId, () -> advanceSchemaWindow(deviceId, kind, from, count)));
+                    if (!accepted) {
+                        capabilities.markFailed(deviceId, "Schema 窗口推进任务队列已满");
                     }
                 });
+    }
+
+    /** 一窗收完后的判定：没齐就再要一窗，齐了就校验、绑定并推进协商。 */
+    private void advanceSchemaWindow(String deviceId, SchemaKind kind, int from, int count) {
+        Optional<SchemaStreamAssembler.Progress> progress = assembler.progress(deviceId, kind);
+        if (progress.isEmpty()) {
+            capabilities.markFailed(deviceId, "缺少 Schema 流声明: " + kind.wireName());
+            return;
+        }
+        int received = progress.get().received();
+        int total = progress.get().total();
+        int expected = Math.min(count, total - from);
+        if (received - from != expected) {
+            // 终端没有按窗发送：丢弃半截内容，整份重来（不做部分信任）
+            assembler.clear(deviceId);
+            capabilities.markFailed(deviceId, "Schema 窗口分片数不符: 期望 " + expected + "，实收 " + (received - from));
+            return;
+        }
+        if (received < total) {
+            requestSchemaWindow(deviceId, kind, received);
+            return;
+        }
+        TerminalSchema schema;
+        try {
+            schema = assembler.finish(deviceId, kind);
+        } catch (ProtocolException failure) {
+            // 任一校验项失败：不确认 ready、不缓存内容
+            capabilities.markFailed(deviceId, "schema 校验失败: " + failure.getMessage());
+            return;
+        }
+        capabilities.bind(deviceId, schema);
+        onSchemaReceived(deviceId, kind);
     }
 
     private void sendSchemasReady(String deviceId) {

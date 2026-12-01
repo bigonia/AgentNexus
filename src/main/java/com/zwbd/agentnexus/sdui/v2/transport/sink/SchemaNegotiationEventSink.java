@@ -5,7 +5,6 @@ import com.zwbd.agentnexus.sdui.v2.capability.CapabilityHash;
 import com.zwbd.agentnexus.sdui.v2.capability.CapabilityRegistryV2;
 import com.zwbd.agentnexus.sdui.v2.capability.SchemaKind;
 import com.zwbd.agentnexus.sdui.v2.capability.SchemaStreamAssembler;
-import com.zwbd.agentnexus.sdui.v2.capability.TerminalSchema;
 import com.zwbd.agentnexus.sdui.v2.protocol.ProtocolException;
 import com.zwbd.agentnexus.sdui.v2.protocol.V2Names;
 import com.zwbd.agentnexus.sdui.v2.transport.V2Contexts;
@@ -18,15 +17,17 @@ import java.util.List;
 /**
  * 初始化与 Schema 协商事件接收器。
  *
- * <p>一个接收器承担四个事件，因为它们共享同一份协商状态，拆开会让"校验失败要退回哪一步"
+ * <p>一个接收器承担三个事件，因为它们共享同一份协商状态，拆开会让"校验失败要退回哪一步"
  * 变得分散：</p>
  *
  * <pre>
  * device.hello          开始/重启协商
- * device.schema.begin   登记一条待接收的 Schema 流
- * device.schema.end     收尾校验，通过则绑定并推进协商
+ * device.schema.begin   登记（或重启）一条待接收的 Schema 流声明
  * device.ready          业务可用边界
  * </pre>
+ *
+ * <p>Schema 按窗口拉取：分片收够一窗后由 {@link V2SessionBootstrapService} 请求下一窗，
+ * 全部收齐时在那里完成校验、绑定与推进，因此没有独立的收尾事件。</p>
  *
  * <p>任何一项校验失败都置协商为 FAILED，且不写入缓存（指南 §3.2）。</p>
  */
@@ -49,7 +50,7 @@ public class SchemaNegotiationEventSink implements V2Contexts.EventSink {
     @Override
     public List<String> names() {
         return List.of(V2Names.DEVICE_HELLO, V2Names.DEVICE_SCHEMA_BEGIN,
-                V2Names.DEVICE_SCHEMA_END, V2Names.DEVICE_READY);
+                V2Names.DEVICE_READY);
     }
 
     @Override
@@ -57,7 +58,6 @@ public class SchemaNegotiationEventSink implements V2Contexts.EventSink {
         switch (context.name()) {
             case V2Names.DEVICE_HELLO -> onHello(context);
             case V2Names.DEVICE_SCHEMA_BEGIN -> onBegin(context);
-            case V2Names.DEVICE_SCHEMA_END -> onEnd(context);
             case V2Names.DEVICE_READY -> {
                 if ("lcd085.v3".equals(text(context.body(), "protocol_version"))) {
                     bootstrap.onDeviceReady(context.deviceId());
@@ -105,25 +105,6 @@ public class SchemaNegotiationEventSink implements V2Contexts.EventSink {
         } catch (ProtocolException e) {
             capabilities.markFailed(context.deviceId(), "schema.begin 不合法: " + e.getMessage());
         }
-    }
-
-    private void onEnd(V2Contexts.EventContext context) {
-        JsonNode body = context.body();
-        SchemaKind kind = kindOf(text(body, "kind"));
-        if (kind == null) {
-            capabilities.markFailed(context.deviceId(), "device.schema.end 的 kind 非法");
-            return;
-        }
-        TerminalSchema schema;
-        try {
-            schema = assembler.finish(context.deviceId(), kind, text(body, "hash"));
-        } catch (ProtocolException e) {
-            // 任一校验项失败：不确认 ready、不缓存内容
-            capabilities.markFailed(context.deviceId(), "schema 校验失败: " + e.getMessage());
-            return;
-        }
-        capabilities.bind(context.deviceId(), schema);
-        bootstrap.onSchemaReceived(context.deviceId(), kind);
     }
 
     private static SchemaKind kindOf(String wire) {

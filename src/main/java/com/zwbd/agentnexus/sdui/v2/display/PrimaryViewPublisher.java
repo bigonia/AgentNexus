@@ -6,7 +6,6 @@ import com.zwbd.agentnexus.sdui.v2.transport.PlatformRequestService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -168,6 +167,11 @@ public class PrimaryViewPublisher {
     }
 
     /** 当前主视图上生效的规则组 id；无视图或未绑定规则组时为空。 */
+    public Optional<String> currentPageId(String deviceId) {
+        if (sessions.modeOf(deviceId) != DisplaySessionService.ViewMode.SECTION) return Optional.empty();
+        return resolver.current(deviceId).map(section -> section.get("pageId")).filter(String.class::isInstance).map(String.class::cast);
+    }
+
     public Optional<String> currentSceneId(String deviceId) {
         return sessions.currentSceneId(deviceId).or(() -> resolver.currentSceneId(deviceId));
     }
@@ -200,6 +204,7 @@ public class PrimaryViewPublisher {
      */
     public void forget(String deviceId) {
         resolver.forget(deviceId);
+        display.forgetNavigation(deviceId);
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
@@ -215,20 +220,14 @@ public class PrimaryViewPublisher {
      */
     private CompletableFuture<PlatformRequestService.Outcome> sendAndRemember(String deviceId, Object section,
                                                                               String sceneId) {
-        return display.sendSection(deviceId, section, sceneId).thenApply(outcome -> {
-            if (!outcome.ok()) {
-                return outcome;
-            }
-            if (section instanceof Map<?, ?> raw) {
-                Map<String, Object> plain = new LinkedHashMap<>();
-                raw.forEach((key, value) -> plain.put(String.valueOf(key), value));
-                resolver.remember(deviceId, plain, sceneId);
-            } else {
-                log.debug("非 Map 形态的主视图不进入 Section 快照: device={}", deviceId);
-            }
-            return outcome;
-        });
+        return display.sendSection(deviceId, section, sceneId);
     }
+
+    public PlatformRequestService.Outcome returnPage(String deviceId, String expectedScene, String expectedPage) {
+        return await(display.returnPage(deviceId, expectedScene, expectedPage));
+    }
+
+    public void forgetNavigation(String deviceId) { display.forgetNavigation(deviceId); }
 
     private PlatformRequestService.Outcome await(CompletableFuture<PlatformRequestService.Outcome> future) {
         try {

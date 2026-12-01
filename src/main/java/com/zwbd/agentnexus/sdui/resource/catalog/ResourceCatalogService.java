@@ -1,6 +1,6 @@
 package com.zwbd.agentnexus.sdui.resource.catalog;
 
-import com.zwbd.agentnexus.sdui.orchestration.resource.BusinessMaterialService;
+import com.zwbd.agentnexus.sdui.orchestration.resource.BusinessMaterialReferenceService;
 import com.zwbd.agentnexus.common.web.GlobalContext;
 import com.zwbd.agentnexus.sdui.resource.catalog.persistence.SduiResourceEntity;
 import com.zwbd.agentnexus.sdui.resource.catalog.persistence.SduiResourceRepository;
@@ -30,7 +30,7 @@ public class ResourceCatalogService {
     private final ResourceContentStore contentStore;
     private final ResourceSyncJobRepository jobs;
     private final ResourceFileCleanupService fileCleanup;
-    private final BusinessMaterialService materials;
+    private final BusinessMaterialReferenceService materialReferences;
 
     @Transactional(readOnly = true)
     public List<ResourceView> list() {
@@ -103,7 +103,7 @@ public class ResourceCatalogService {
                 List.of("queued", "running", "paused", "cancelling"))) {
             throw new IllegalStateException("resource has an active import; cancel it before deleting");
         }
-        materials.assertCatalogRemovable(resourceId);
+        materialReferences.assertCatalogRemovable(resourceId);
         String storageKey = resource.getStorageKey();
         String userId = resource.getUserId();
         fileCleanup.enqueue(userId, storageKey);

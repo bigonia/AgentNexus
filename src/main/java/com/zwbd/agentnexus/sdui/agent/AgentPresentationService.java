@@ -52,10 +52,10 @@ public class AgentPresentationService {
                 mutation(Map.of("value", integer(0, 100)), List.of("value"))));
         tools.add(tool("get_notification_options", "通知：按需查询设备支持的播报、提示音、灯光及音量控制能力。",
                 object(Map.of("deviceId", id()), List.of())));
-        tools.add(tool("show_content", "展示：直接显示文字、模板 UI、图片或 Canvas，同设备后续调用更新整屏。无需业务或控制会话。默认展示10秒，durationSeconds 指定展示时长，到期恢复覆盖前页面。图片使用 resourceId，或通过 upload_file／HTTP /files 获得 fileId。",
-                mutation(Map.of("type", enumeration("text", "ui", "image", "canvas"), "title", text(200), "text", text(4000),
+        tools.add(tool("show_content", "展示：直接显示文字、模板 UI、图片或 Canvas，同设备后续调用更新整屏。text/ui 可声明 pageId 和 backPageId；上一级须已显示，短按 C 返回。省略时更新当前页面，状态模板不新增页面。首页内容持续保留；其他页面默认展示10秒。图片使用 resourceId，或通过 upload_file／HTTP /files 获得 fileId。",
+                mutation(displayContentSchema("type", enumeration("text", "ui", "image", "canvas"), "title", text(200), "text", text(4000),
                         "sectionType", id(), "fields", Map.of("type", "object"), "fileId", id(), "resourceId", id(),
-                        "canvas", Map.of("type", "object", "description", "仅自由绘制时使用；先按需读取get_display_options(format=canvas)或get_creation_contract(kind=canvas)，不猜测绘图字段"), "durationSeconds", integer(1, 3600)), List.of("type"))));
+                        "canvas", Map.of("type", "object", "description", "仅自由绘制时使用；先按需读取get_display_options(format=canvas)或get_creation_contract(kind=canvas)，不猜测绘图字段"), "durationSeconds", integer(1, 3600), "pageId", text(64), "backPageId", text(64)), List.of("type"))));
         tools.add(tool("preview_canvas", "展示：预览 Canvas，不发送终端。内容格式同 show_content.canvas。",
                 object(Map.of("deviceId", id(), "canvas", canvasSchema()), List.of("canvas"))));
         tools.add(tool("clear_display", "展示：清除当前账号共享的展示，恢复设备主页面；不会停止业务或音频。",
@@ -203,19 +203,29 @@ public class AgentPresentationService {
         });
     }
 
+    private static Map<String, Object> displayContentSchema(Object... entries) {
+        Map<String, Object> schema = new LinkedHashMap<>();
+        for (int i = 0; i < entries.length; i += 2) schema.put((String) entries[i], entries[i + 1]);
+        return schema;
+    }
+
     private void validateIntent(String name, Map<String, Object> args) {
         if ("show_content".equals(name)) {
             String type = (String) args.get("type");
             Set<String> allowed = new java.util.HashSet<>(Set.of("deviceId", "requestId", "type", "durationSeconds"));
             allowed.addAll(switch (type) {
-                case "text" -> Set.of("title", "text");
-                case "ui" -> Set.of("sectionType", "fields");
+                case "text" -> Set.of("title", "text", "pageId", "backPageId");
+                case "ui" -> Set.of("sectionType", "fields", "pageId", "backPageId");
                 case "image" -> Set.of("fileId", "resourceId");
                 default -> Set.of("canvas");
             });
             if (!allowed.containsAll(args.keySet())) throw new IllegalArgumentException("参数不适用于所选展示 type");
             if ("text".equals(type)) required(args, "text");
-            if ("ui".equals(type)) { required(args, "sectionType"); required(args, "fields"); }
+            if ("ui".equals(type)) {
+                required(args, "sectionType"); required(args, "fields");
+                if ("status_section".equals(args.get("sectionType")) && (args.containsKey("pageId") || args.containsKey("backPageId")))
+                    throw new IllegalArgumentException("状态模板更新当前页面，不声明 pageId/backPageId");
+            }
             if ("image".equals(type)) source(args);
             if ("canvas".equals(type)) required(args, "canvas");
         }
@@ -230,16 +240,19 @@ public class AgentPresentationService {
 
     private Map<String, Object> show(Map<String, Object> args, AgentPresentationOperations.Operation job) {
         String device = (String) args.get("deviceId");
+        long revision = scenes.viewRevision(device);
         if (args.containsKey("resourceId")) {
             requireType((String) args.get("resourceId"), "image");
             prepare(device, (String) args.get("resourceId"), job);
         }
         job.checkpoint();
         return scenes.presentation(device, () -> {
+            job.checkpoint();
+            if (revision != scenes.viewRevision(device)) throw new IllegalArgumentException("页面已变化，旧展示请求不再覆盖当前页面");
             com.zwbd.agentnexus.sdui.v2.display.PrimaryViewPublisher.SavedView previous = null;
             AgentOperationService.AgentResult shown = switch ((String) args.get("type")) {
-                case "text" -> operations.showPage("agent", device, "text_section", Map.of("title", args.getOrDefault("title", "Agent"), "text", args.get("text")), null);
-                case "ui" -> operations.showPage("agent", device, (String) args.get("sectionType"), map(args.get("fields")), null);
+                case "text" -> operations.showPage("agent", device, "text_section", Map.of("title", args.getOrDefault("title", "Agent"), "text", args.get("text")), null, (String) args.get("pageId"), (String) args.get("backPageId"));
+                case "ui" -> operations.showPage("agent", device, (String) args.get("sectionType"), map(args.get("fields")), null, (String) args.get("pageId"), (String) args.get("backPageId"));
                 case "image" -> args.containsKey("resourceId") ? operations.showMaterial("agent", device, (String) args.get("resourceId"))
                         : operations.showImage("agent", device, temporaryFile((String) args.get("fileId")), "上传文件");
                 case "canvas" -> operations.drawCanvas("agent", device, map(args.get("canvas")), false);
@@ -332,6 +345,7 @@ public class AgentPresentationService {
                 options.put("sections", Map.of(sectionType, sections.get(sectionType)));
                 if (examples.containsKey(sectionType)) options.put("examples", Map.of(sectionType, examples.get(sectionType)));
             }
+            options.put("pageNavigation", Map.of("gesture", "短按 C 返回上一级；双击 A 选择应用", "fields", "pageId/backPageId 位于 show_content 或 display.section 顶层；仅原生非状态模板声明", "parent", "同场景已确认显示的页面；默认首页为 home", "updates", "省略标识更新当前页；状态模板不新增层级"));
             options.put("menuInteraction", "menu_section 通过 menu_select 工作流开放；items 使用 label/value，选择结果引用 event.value。普通 show_content 不创建菜单处理器。通过 nexus_discover(name=workflow_get_contract)，读取 section=example,example=menu。");
         }
         return Map.of("ok", true, "deviceId", device, "format", format, "options", options);

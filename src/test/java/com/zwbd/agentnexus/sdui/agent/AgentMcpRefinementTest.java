@@ -42,9 +42,7 @@ class AgentMcpRefinementTest {
     @Test
     void volumeDiscoveryAndExecutionRequireCurrentExecutionGrant() {
         var presentation = mock(AgentPresentationService.class, CALLS_REAL_METHODS);
-        var service = spy(new AgentMcpService(presentation, mock(WorkflowV2AgentService.class),
-                mock(com.zwbd.agentnexus.sdui.workflow.InteractionAgentService.class),
-                mock(com.zwbd.agentnexus.sdui.workflow.WorkflowProcessingAgentService.class),
+        var service = spy(new AgentMcpService(presentation, mock(com.zwbd.agentnexus.sdui.workflow.WorkflowProcessingAgentService.class),
                 mock(com.zwbd.agentnexus.security.AgentTokenService.class), new AgentToolTransport(new ObjectMapper()), mock(AgentCreationToolService.class)));
         doReturn(new AgentMcpService.Access(false, false)).when(service).access();
         assertThat(service.tools()).noneMatch(t -> "set_volume".equals(t.get("name")));

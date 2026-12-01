@@ -23,7 +23,6 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Stateless Streamable HTTP MCP endpoint for deployed business triggers. */
-@RestController
 @RequestMapping("/api/v1/sdui/mcp/businesses")
 @RequiredArgsConstructor
 public class BusinessMcpController {

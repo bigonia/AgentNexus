@@ -5,24 +5,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 设备的完整业务配置（规则组列表）。
- *
- * <p>部署配置保存在平台，由平台合成为整机规则投影。终端不提供读取或 patch；通过
- * {@code business.scenes.replace} 原子替换完整规则投影。</p>
- *
- * <p><b>{@code configVersion} 不进入 wire。</b>终端不回显版本号，也没有版本仲裁能力；它只是平台侧的
- * 本地漂移检测与日志关联抓手。把它塞进 body 会让终端按未声明字段处理，徒增 {@code invalid_config}
- * 风险。缺口 G16 由此收敛为"平台侧自有字段"。</p>
- *
- * @param deviceId      仅平台侧使用，下发时不进入 body（04_PROTOCOL_MODEL.md §2：消息不重复携带设备标识）
- * @param configVersion 平台自增版本号，仅平台侧使用
- * @param scenes        规则组列表
- */
-public record BusinessConfig(String deviceId, long configVersion, List<BusinessScene> scenes) {
+/** Frozen deployment pages and rules; the device-wide wire revision is assigned on each install. */
+public record BusinessConfig(String deviceId, long configVersion, List<BusinessScene> scenes,
+                             List<BusinessPage> pages, String initialPageId) {
+
+    public BusinessConfig(String deviceId, long configVersion, List<BusinessScene> scenes) {
+        this(deviceId, configVersion, scenes, List.of(), null);
+    }
 
     public BusinessConfig {
         scenes = scenes == null ? List.of() : List.copyOf(scenes);
+        pages = pages == null ? List.of() : List.copyOf(pages);
     }
 
     /**
@@ -46,7 +39,7 @@ public record BusinessConfig(String deviceId, long configVersion, List<BusinessS
      * 名额。判断"有无活动业务"用绑定数，判断"能否跳过下发校验"也用绑定数（空配置没有动作可校验）。</p>
      */
     public boolean isEmpty() {
-        return scenes.stream().allMatch(BusinessScene::isEmpty);
+        return pages.isEmpty() && scenes.stream().allMatch(BusinessScene::isEmpty);
     }
 
     public boolean hasNoScenes() {
@@ -122,11 +115,11 @@ public record BusinessConfig(String deviceId, long configVersion, List<BusinessS
 
     /** 替换规则组列表，用于准备阶段注入 token。 */
     public BusinessConfig withScenes(List<BusinessScene> newScenes) {
-        return new BusinessConfig(deviceId, configVersion, newScenes);
+        return new BusinessConfig(deviceId, configVersion, newScenes, pages, initialPageId);
     }
 
     public BusinessConfig withVersion(long newVersion) {
-        return new BusinessConfig(deviceId, newVersion, scenes);
+        return new BusinessConfig(deviceId, newVersion, scenes, pages, initialPageId);
     }
 
     /**
@@ -156,7 +149,11 @@ public record BusinessConfig(String deviceId, long configVersion, List<BusinessS
         }
         Object version = persisted.get("configVersion");
         long restoredVersion = version instanceof Number number ? number.longValue() : 0L;
-        return new BusinessConfig(deviceId, restoredVersion, scenes);
+        List<BusinessPage> pages = new ArrayList<>();
+        if (persisted.get("pages") instanceof List<?> list) for (Object item : list) {
+            if (item instanceof Map<?, ?> page) pages.add(BusinessPage.fromPersisted(asMap(page)));
+        }
+        return new BusinessConfig(deviceId, restoredVersion, scenes, pages, (String) persisted.get("initial_page_id"));
     }
 
     @SuppressWarnings("unchecked")
@@ -172,6 +169,9 @@ public record BusinessConfig(String deviceId, long configVersion, List<BusinessS
      */
     public Map<String, Object> toWireBody() {
         Map<String, Object> body = new LinkedHashMap<>();
+        body.put("revision", "p_" + java.util.UUID.randomUUID().toString().replace("-", ""));
+        body.put("pages", pages.stream().map(BusinessPage::toWire).toList());
+        if (initialPageId != null) body.put("initial_page_id", initialPageId);
         body.put("scenes", scenes.stream().map(BusinessScene::toWire).toList());
         return body;
     }
@@ -180,6 +180,8 @@ public record BusinessConfig(String deviceId, long configVersion, List<BusinessS
     public Map<String, Object> toPersisted() {
         Map<String, Object> persisted = new LinkedHashMap<>();
         persisted.put("configVersion", configVersion);
+        persisted.put("pages", pages.stream().map(BusinessPage::toPersisted).toList());
+        if (initialPageId != null) persisted.put("initial_page_id", initialPageId);
         persisted.put("scenes", scenes.stream().map(BusinessScene::toPersisted).toList());
         return persisted;
     }

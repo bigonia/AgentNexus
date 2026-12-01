@@ -27,6 +27,7 @@ import java.util.Set;
 @Component
 public class BusinessConfigValidator {
 
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final V2ProtocolProperties properties;
 
     public BusinessConfigValidator(V2ProtocolProperties properties) {
@@ -80,11 +81,60 @@ public class BusinessConfigValidator {
             }
         }
 
+        validatePages(config, errors);
         if (errors.isEmpty()) {
             return ValidationResult.passed();
         }
         log.warn("业务配置校验失败: device={}, scenes={}, errors={}", config.deviceId(), scenes.size(), errors);
         return ValidationResult.failed(errors);
+    }
+
+    private void validatePages(BusinessConfig config, List<String> errors) {
+        Map<String, BusinessPage> pages = new java.util.LinkedHashMap<>();
+        if (config.pages().size() > 16) errors.add("页面数量超过终端上限16");
+        for (BusinessPage page : config.pages()) {
+            if (page.pageId() == null || !page.pageId().matches("[A-Za-z0-9_-]{1,64}")) { errors.add("页面 ID 无效"); continue; }
+            if (pages.putIfAbsent(page.pageId(), page) != null) errors.add("页面 ID 重复：" + page.pageId());
+            if (page.sceneId() != null && !config.hasScene(page.sceneId())) errors.add("页面引用不存在的规则组：" + page.pageId());
+            try {
+                if (!LocalPageLayout.NATIVE.contains(page.body().get("type"))) throw new IllegalArgumentException("只支持原生模板");
+                Map<String, Object> resolved = LocalPageLayout.resolve(page, page.values());
+                LocalPageLayout.validate(resolved);
+                if (!LocalPageLayout.valuesFor(page, resolved).keySet().equals(page.values().keySet())) throw new IllegalArgumentException("页面变量未全部引用");
+                if (JSON.writeValueAsBytes(page.body()).length > 2048)
+                    errors.add("页面 body 超过2048字节：" + page.pageId());
+                for (var value : page.values().entrySet()) if (!value.getKey().matches("[A-Za-z0-9_-]{1,64}")
+                        || value.getValue().getBytes(StandardCharsets.UTF_8).length > 240) errors.add("页面变量不符合终端限制");
+                BusinessScene rules = config.findScene(page.sceneId());
+                String conflict = menuConflictTrigger(rules, resolved.get("type").toString());
+                if (conflict != null) errors.add("菜单与原生按键冲突：" + conflict);
+                if ("menu_section".equals(resolved.get("type"))) for (Object raw : (List<?>) resolved.get("items")) {
+                    String token = (String) ((Map<?, ?>) raw).get("token");
+                    if (token.startsWith("local:") && (rules == null || rules.bindings().stream()
+                            .noneMatch(binding -> ("menu.select." + token.substring(6)).equals(binding.wireTrigger()))))
+                        errors.add("菜单引用不存在的本地动作：" + page.pageId());
+                }
+            } catch (Exception invalid) { errors.add("页面 " + page.pageId() + "：" + invalid.getMessage()); }
+        }
+        if (config.pages().isEmpty() ? config.initialPageId() != null : !pages.containsKey(config.initialPageId())) errors.add("初始页面不在页面目录中");
+        for (BusinessPage page : pages.values()) {
+            Set<String> visited = new HashSet<>();
+            BusinessPage cursor = page;
+            while (cursor != null && cursor.backPageId() != null) {
+                if (!visited.add(cursor.pageId())) { errors.add("父页关系存在循环：" + page.pageId()); break; }
+                cursor = pages.get(cursor.backPageId());
+                if (cursor == null) errors.add("父页面不存在：" + page.pageId());
+            }
+        }
+        config.triggers().stream().flatMap(binding -> binding.responses().stream()).filter(step -> ResponseStep.PAGE.equals(step.action()))
+                .filter(step -> !pages.containsKey(step.params().get("page_id"))).forEach(step -> errors.add("本地切页目标不存在：" + step.params().get("page_id")));
+        config.triggers().stream().flatMap(binding -> binding.responses().stream())
+                .filter(step -> "resource.consume".equals(step.action()) && step.params().containsKey("page_id"))
+                .filter(step -> !pages.containsKey(step.params().get("page_id")))
+                .forEach(step -> errors.add("资源消费目标页面不存在：" + step.params().get("page_id")));
+        try {
+            if (JSON.writeValueAsBytes(config.toWireBody()).length > 8192) errors.add("整机页面与规则包超过8192字节");
+        } catch (Exception error) { errors.add("页面包无法序列化"); }
     }
 
     /**
@@ -150,12 +200,19 @@ public class BusinessConfigValidator {
 
     private void validateResponses(CapabilitySchemaV2 schema, TriggerBinding binding, String path, List<String> errors) {
         List<ResponseStep> responses = binding.responses();
-        if (responses.size() < ResponseStep.MIN_PER_BINDING) {
+        if (binding.reportAfter()) {
+            if (responses.stream().anyMatch(step -> V2Names.ACTION_PLATFORM_REPORT.equals(step.action())))
+                errors.add(path + " report_after 与显式 emit 互斥");
+            if (binding.reportToken() == null || binding.reportToken().isBlank()
+                    || binding.reportToken().getBytes(StandardCharsets.UTF_8).length > TriggerBinding.REPORT_TOKEN_MAX_BYTES)
+                errors.add(path + " report_token 必须为1～95字节");
+        } else if (binding.reportToken() != null) errors.add(path + " report_token 需要 report_after");
+        if (responses.size() < ResponseStep.MIN_PER_BINDING && !binding.reportAfter()) {
             errors.add(path + ".steps 不能为空（终端要求 1～"
                     + ResponseStep.MAX_PER_BINDING + " 个动作）");
             return;
         }
-        if (responses.size() > properties.getMaxResponsesPerBinding()) {
+        if (responses.size() > Math.min(4, properties.getMaxResponsesPerBinding())) {
             errors.add(path + ".steps 数量 " + responses.size()
                     + " 超过上限 " + properties.getMaxResponsesPerBinding());
         }
@@ -171,6 +228,10 @@ public class BusinessConfigValidator {
         }
 
         CapabilitySchemaV2.TriggerSpec triggerSpec = schema.trigger(binding.triggerId());
+        if (triggerSpec == null && binding.source() == TriggerSource.MENU) triggerSpec = schema.trigger("menu.select");
+        if (binding.source() == TriggerSource.MENU && !binding.triggerId().matches("menu\\.select\\.[A-Za-z0-9_-]{1,48}"))
+            errors.add(path + " 菜单动作标识无效");
+        if (binding.wireTrigger().getBytes(StandardCharsets.UTF_8).length > 63) errors.add(path + " trigger 超过63字节");
         if (triggerSpec == null) {
             errors.add(path + ".triggerId 不在设备能力 Schema 中: " + binding.triggerId());
         } else if (!triggerSpec.configurable()) {
@@ -187,6 +248,23 @@ public class BusinessConfigValidator {
         if (action == null || action.isBlank()) {
             errors.add(path + ".action 不能为空");
             return;
+        }
+        if (ResponseStep.PAGE.equals(action)) {
+            if (!(step.params().get("page_id") instanceof String id) || !id.matches("[A-Za-z0-9_-]{1,64}") || step.params().size() != 1)
+                errors.add(path + " page 步骤必须只引用有效 page_id");
+            if (schema != null && schema.action(ResponseStep.PAGE) == null) errors.add(path + " 设备未声明本地切页");
+            return;
+        }
+        if ("resource.consume".equals(action)) {
+            if (!(step.params().get("sha256") instanceof String hash) || !hash.matches("[0-9a-f]{64}"))
+                errors.add(path + " 消费资源必须引用冻结 sha256");
+            for (String key : List.of("wait", "loop"))
+                if (step.params().containsKey(key) && !(step.params().get(key) instanceof Boolean))
+                    errors.add(path + " 参数 " + key + " 必须为布尔值");
+            if (step.params().containsKey("volume")) {
+                Integer volume = asInt(step.params().get("volume"));
+                if (volume == null || volume < 0 || volume > 100) errors.add(path + " 音量必须为0～100");
+            }
         }
         // business.interaction 是 do:emit 事件，终端能力 Schema 中未必声明为可绑定动作
         if (V2Names.ACTION_PLATFORM_REPORT.equals(action)) {

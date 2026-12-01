@@ -23,7 +23,7 @@ public class AppArtifactStore {
         jdbc.update("""
                 INSERT INTO sdui_app_artifact(id,user_id,kind,mime,size,hash,status,expires_at)
                 VALUES (?,?,?,?,?,?,'ready',?)
-                """, id, userId, kind, mime, size, hash, expiresAt);
+                """, id, userId, kind, mime, size, hash, java.sql.Timestamp.from(expiresAt));
         return new Artifact(id, kind, mime, size, hash, "ready", expiresAt);
     }
 
@@ -45,14 +45,22 @@ public class AppArtifactStore {
     @Transactional
     public String retain(String userId, String artifactId, String holder) {
         String id = UUID.randomUUID().toString();
-        jdbc.update("INSERT INTO sdui_app_artifact_reference(id,artifact_id,user_id,holder) VALUES (?,?,?,?)",
+        jdbc.update("INSERT INTO sdui_app_artifact_reference(id,artifact_id,user_id,holder) VALUES (?,?,?,?) ON CONFLICT (user_id,artifact_id,holder) DO NOTHING",
                 id, artifactId, userId, holder);
-        return id;
+        return jdbc.queryForObject("SELECT id FROM sdui_app_artifact_reference WHERE user_id=? AND artifact_id=? AND holder=?", String.class, userId, artifactId, holder);
     }
 
     @Transactional
     public void release(String userId, String referenceId) {
         jdbc.update("DELETE FROM sdui_app_artifact_reference WHERE id=? AND user_id=?", referenceId, userId);
+    }
+
+    public void releaseHolder(String userId, String holder) {
+        jdbc.update("DELETE FROM sdui_app_artifact_reference WHERE user_id=? AND holder=?", userId, holder);
+    }
+
+    public void refreshExpiry(String userId, String artifactId, Instant expires) {
+        jdbc.update("UPDATE sdui_app_artifact SET expires_at=GREATEST(expires_at,?) WHERE user_id=? AND id=?", java.sql.Timestamp.from(expires), userId, artifactId);
     }
 
     /** 回收已过期且无有效引用的产物，返回回收数量。 */
@@ -62,7 +70,7 @@ public class AppArtifactStore {
                 DELETE FROM sdui_app_artifact
                 WHERE user_id=? AND status='ready' AND expires_at < ?
                   AND NOT EXISTS (SELECT 1 FROM sdui_app_artifact_reference r WHERE r.artifact_id = sdui_app_artifact.id)
-                """, userId, now);
+                """, userId, java.sql.Timestamp.from(now));
     }
 
     private Artifact row(java.sql.ResultSet rs) throws java.sql.SQLException {

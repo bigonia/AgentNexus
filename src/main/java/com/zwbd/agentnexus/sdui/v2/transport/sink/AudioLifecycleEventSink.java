@@ -43,7 +43,8 @@ public class AudioLifecycleEventSink implements V2Contexts.EventSink {
                 log.warn("终端宣告录音开始被拒绝: device={}, error={}", deviceId, startResult.error());
             }
             if (startResult.ok()) {
-                uplinkConsumer.onStreamStarted(deviceId);
+                uplinkConsumer.onStreamStarted(deviceId, context.body() == null ? null
+                        : context.body().path("context").asText(null));
             }
             return;
         }

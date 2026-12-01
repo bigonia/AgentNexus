@@ -35,14 +35,14 @@ public record FrozenScenePlan(TriggerCatalog triggers,
     /** Physical bindings sharing a page are activated together, independent of the source flow. */
     public String sceneIdForUi(String uiKey) {
         if (uiKey == null) return null;
-        return uis.stream().anyMatch(ui -> uiKey.equals(ui.key()))
+        return triggers.entries().stream().anyMatch(entry -> entry.isDevice() && uiKey.equals(entry.ui())
+                && scenes.stream().anyMatch(scene -> entry.flowKey().equals(scene.name())))
                 ? SceneIdentity.idForUi(triggers.businessId(), uiKey) : null;
     }
 
     /** Actual grouped UI scenes plus external/menu execution scenes in the terminal projection. */
     public int projectedSceneCount() {
         java.util.Set<String> ids = new java.util.LinkedHashSet<>();
-        uis.forEach(ui -> ids.add(SceneIdentity.idForUi(triggers.businessId(), ui.key())));
         scenes.forEach(scene -> {
             var entry = triggers.entries().stream().filter(value -> scene.name().equals(value.flowKey()))
                     .findFirst().orElse(null);

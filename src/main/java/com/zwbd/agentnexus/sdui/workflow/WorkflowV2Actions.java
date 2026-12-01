@@ -71,7 +71,7 @@ public class WorkflowV2Actions {
     public Map<String, Spec> specs() {
         var specs = new LinkedHashMap<String, Spec>();
         specs.put("display.text", new Spec(object(Map.of("text", text(), "title", text()), "text"), Map.of(), "ui.show", true, "terminal_ack"));
-        specs.put("display.section", new Spec(object(Map.of("sectionType", text(), "fields", Map.of("type", "object")), "sectionType", "fields"), Map.of(), "ui.show", true, "terminal_ack"));
+        specs.put("display.section", new Spec(object(Map.of("sectionType", text(), "fields", Map.of("type", "object"), "pageId", text(), "backPageId", text()), "sectionType", "fields"), Map.of(), "ui.show", true, "terminal_ack"));
         specs.put("light.set", new Spec(object(Map.of("r", integer(0,255), "g", integer(0,255), "b", integer(0,255), "brightness", integer(0,100), "mode", Map.of("type","string","enum",List.of("solid","blink","breathe","rainbow","chase"))), "r","g","b","brightness"), Map.of(), "feedback.rgb.set", true, "terminal_ack"));
         specs.put("light.sequence", new Spec(object(Map.of("creationId", Map.of("type", "string", "minLength", 1, "maxLength", 36),
                 "repeat", integer(0, 65535), "brightness", integer(0, 100)), "creationId"), Map.of(), "feedback.rgb.sequence.play", true, "command_processed_not_playback_end"));
@@ -165,9 +165,12 @@ public class WorkflowV2Actions {
                 String template = action.equals("display.text") ? "text_section" : (String) args.get("sectionType");
                 @SuppressWarnings("unchecked") Map<String,Object> fields = action.equals("display.text")
                         ? Map.of("title", args.getOrDefault("title", ""), "text", args.get("text")) : (Map<String,Object>) args.get("fields");
+                Map<String, Object> section = new java.util.LinkedHashMap<>(Map.of("sectionId", "wf2-display", "sectionType", template, "fields", fields));
+                if (args.containsKey("pageId")) section.put("pageId", args.get("pageId"));
+                if (args.containsKey("backPageId")) section.put("backPageId", args.get("backPageId"));
                 java.util.function.Supplier<AgentOperationService.AgentResult> publish=() -> dispatcher.ordinaryOperation(() -> {
                             var sent = dispatcher.publishView(device, new DebugViewRequest("section",
-                                    Map.of("sectionId", "wf2-display", "sectionType", template, "fields", fields),
+                                    section,
                                     sceneId, null, null, null));
                             return new AgentOperationService.AgentResult(sent.ok(), action, device, sent.error(), null, Map.of("confirmation", "terminal_ack"));
                         });

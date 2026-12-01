@@ -29,6 +29,10 @@ public class AppInstallationService {
     private final CapabilityQueryService capabilities;
     private final ObjectMapper mapper;
 
+    private AppTerminalService terminal;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setTerminal(AppTerminalService terminal) { this.terminal = terminal; }
+
     private static final Map<String, Object> ID = Map.of("type", "string", "minLength", 1, "maxLength", 128);
 
     public List<Map<String, Object>> readTools() {
@@ -37,11 +41,11 @@ public class AppInstallationService {
 
     public List<Map<String, Object>> writeTools() {
         return List.of(
-                tool("app_install", "冻结业务修订并绑定逻辑角色到设备，校验归属与页面模板能力，返回可查询安装。终端的规则下沉与运行时执行仍待后续接通。",
+                tool("app_install", "冻结业务修订并绑定逻辑角色到设备，校验归属与页面模板能力，返回可查询安装。安装页面和规则，逐设备返回终端确认结果。",
                         object(Map.of("appId", ID, "revision", Map.of("type", "integer", "minimum", 1),
                                 "roleBindings", Map.of("type", "object"), "requestId", Map.of("type", "string", "maxLength", 128)),
                                 "appId", "roleBindings"), false),
-                tool("app_control", "对安装执行 enable、disable 或 uninstall；open 需运行时，尚未接通。",
+                tool("app_control", "对安装执行 enable、disable 或 uninstall；open 执行冻结定义的打开入口。",
                         object(Map.of("installationId", ID, "action", Map.of("type", "string", "enum", List.of("enable", "disable", "open", "uninstall"))),
                                 "installationId", "action"), false));
     }
@@ -61,7 +65,7 @@ public class AppInstallationService {
         String requestId = args.get("requestId") instanceof String s && !s.isBlank() ? s : null;
         @SuppressWarnings("unchecked")
         Map<String, Object> rawBindings = (Map<String, Object>) args.get("roleBindings");
-        if (rawBindings == null || rawBindings.isEmpty()) throw new OperationFailure("invalid_bindings", 400, "roleBindings 必须至少绑定一个角色", null);
+        if (rawBindings == null) throw new OperationFailure("invalid_bindings", 400, "roleBindings 必须提供角色映射", null);
         Map<String, String> bindings = new LinkedHashMap<>();
         rawBindings.forEach((role, device) -> {
             if (device instanceof String d && !d.isBlank()) bindings.put(role, d);
@@ -70,7 +74,7 @@ public class AppInstallationService {
 
         var definition = definitions.get(appId, revision);
         JsonNode roles = definition.definition().path("roles");
-        if (!roles.isObject() || roles.isEmpty()) throw new OperationFailure("invalid_definition", 400, "定义缺少 roles", null);
+        if (!roles.isObject()) throw new OperationFailure("invalid_definition", 400, "定义缺少 roles", null);
         Set<String> declared = new LinkedHashSet<>();
         roles.fieldNames().forEachRemaining(declared::add);
         if (!bindings.keySet().equals(declared)) {
@@ -88,6 +92,8 @@ public class AppInstallationService {
             }
         }
 
+        if (new LinkedHashSet<>(bindings.values()).size() != bindings.size())
+            throw new OperationFailure("invalid_bindings", 400, "不同角色必须绑定不同设备", null);
         List<AppInstallationStore.DeviceState> devices = new ArrayList<>();
         for (var binding : bindings.entrySet()) {
             devices.add(validateDevice(binding.getKey(), binding.getValue(), definition.definition()));
@@ -95,7 +101,8 @@ public class AppInstallationService {
         JsonNode initialState = definition.definition().has("initialState")
                 ? definition.definition().path("initialState") : mapper.createObjectNode();
         var saved = installations.create(null, GlobalContext.getUserId(), appId, definition.revision(), requestId, bindings, initialState, devices);
-        return summary(saved, "安装已冻结；终端规则下沉待后续接通，可用 app_invoke 运行外部入口");
+        terminal.install(saved);
+        return summary(installations.get(GlobalContext.getUserId(), saved.id()), "安装已冻结，逐设备检查终端安装结果");
     }
 
     private AppInstallationStore.DeviceState validateDevice(String role, String deviceId, JsonNode definition) {
@@ -106,11 +113,11 @@ public class AppInstallationService {
         for (var view : definition.path("views")) {
             if (!role.equals(view.path("role").asText())) continue;
             String type = view.path("sectionType").asText();
-            if (type.startsWith("custom.")) continue; // Lua 页面由 page_* 部署，安装时另行检查
+            if (type.startsWith("custom.")) continue; // Live module readiness is checked by installation preflight.
             if (!sectionTypes.contains(type)) return new AppInstallationStore.DeviceState(deviceId, role, "failed",
                     "设备未声明支持页面模板 " + type);
         }
-        return new AppInstallationStore.DeviceState(deviceId, role, "ready", null);
+        return new AppInstallationStore.DeviceState(deviceId, role, "pending", null);
     }
 
     private Map<String, Object> status(String installationId) {
@@ -120,10 +127,29 @@ public class AppInstallationService {
 
     private Map<String, Object> control(String installationId, String action) {
         return switch (action) {
-            case "enable" -> summary(installations.setEnabled(GlobalContext.getUserId(), installationId, true), "已启用");
-            case "disable" -> summary(installations.setEnabled(GlobalContext.getUserId(), installationId, false), "已禁用");
-            case "open" -> throw new OperationFailure("open_not_ready", 409, "open 需切换前台并执行 open 入口，尚未接通；可用 app_invoke 运行具名操作", null);
-            case "uninstall" -> summary(installations.uninstall(GlobalContext.getUserId(), installationId), "已卸载");
+            case "enable" -> {
+                var installation = installations.setEnabled(GlobalContext.getUserId(), installationId, true);
+                var definition = definitions.get(installation.appId(), installation.revision()).definition();
+                installations.roleBindings(installation).forEach((role, device) -> {
+                    var validation = validateDevice(role, device, definition);
+                    installations.deviceState(installation.id(), validation);
+                });
+                terminal.install(installation);
+                yield summary(installation, "已启用，检查逐设备安装结果");
+            }
+            case "disable" -> {
+                var installation = installations.setEnabled(GlobalContext.getUserId(), installationId, false);
+                installations.cancelProcessing(GlobalContext.getUserId(), installationId);
+                terminal.remove(installation);
+                yield summary(installation, "已禁用");
+            }
+            case "open" -> terminal.open(installations.get(GlobalContext.getUserId(), installationId));
+            case "uninstall" -> {
+                var installation = installations.setEnabled(GlobalContext.getUserId(), installationId, false);
+                installations.cancelProcessing(GlobalContext.getUserId(), installationId);
+                terminal.remove(installation);
+                yield summary(installations.uninstall(GlobalContext.getUserId(), installationId), "已卸载");
+            }
             default -> throw new IllegalArgumentException("action 必须为 enable、disable、open 或 uninstall");
         };
     }
@@ -142,13 +168,23 @@ public class AppInstallationService {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("deviceId", d.deviceId()); row.put("role", d.role()); row.put("status", d.status());
             if (d.error() != null) row.put("error", d.error());
+            JsonNode projection = installations.projection(installation.id(), d.deviceId());
+            if (projection != null && projection.has("config")) {
+                row.put("pages", projection.path("config").path("pages").size());
+                row.put("ruleGroups", projection.path("config").path("scenes").size());
+                row.put("platformContinuations", projection.path("routes").size());
+            }
             return row;
         }).toList());
-        result.put("terminalRulesInstalled", false);
-        result.put("runtimeReady", false);
+        var deviceStates = installations.devices(installation.id());
+        boolean ready = installation.enabled() && "installed".equals(installation.status())
+                && deviceStates.size() == installations.roleBindings(installation).size()
+                && deviceStates.stream().allMatch(d -> "ready".equals(d.status())) && installations.runtimeReady(installation.id());
+        result.put("terminalRulesInstalled", ready && !deviceStates.isEmpty());
+        result.put("runtimeReady", ready);
         if (notice != null) result.put("notice", notice);
         result.put("nextAction", installation.enabled()
-                ? "安装已冻结且角色/能力已校验；终端规则下沉与统一运行时（app_invoke/app_run）尚未接通"
+                ? "检查 devices；就绪后 app_control(action=open) 打开，app_invoke 调用操作，app_run 查询结果"
                 : "安装已禁用；可 app_control(action=enable) 重新启用");
         return result;
     }

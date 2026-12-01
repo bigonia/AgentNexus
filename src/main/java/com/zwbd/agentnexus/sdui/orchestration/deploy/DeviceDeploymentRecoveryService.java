@@ -7,7 +7,6 @@ import org.springframework.stereotype.Service;
 
 /** 重连和重启统一按冻结计划重新安装，仅处理本次上线的设备。 */
 @Slf4j
-@Service
 public class DeviceDeploymentRecoveryService implements DeviceDeploymentRecovery {
     private final BusinessDeploymentStore deployments;
     private final DeploymentService deploymentService;

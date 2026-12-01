@@ -30,7 +30,7 @@ class LocalExecutionCompilerTest {
         var result = SceneCompiler.compile(definition, catalog, DeviceRole.LOCAL, schema);
         var restored = ScenePlanCodec.decode("business", ScenePlanCodec.toMap(catalog, result.scenes(), result.platformSteps(), List.of()));
         assertEquals(result.scenes(), restored.scenes());
-        var dependencies = new com.zwbd.agentnexus.sdui.orchestration.resource.BusinessMaterialService(null, null, null, null, null)
+        var dependencies = new com.zwbd.agentnexus.sdui.orchestration.resource.BusinessMaterialService(null, null, null, null)
                 .dependencies(Map.of("device", restored), new com.zwbd.agentnexus.sdui.orchestration.deploy.DeviceBindings("device", List.of()));
         long resources = result.scenes().stream().flatMap(scene -> scene.bindings().stream())
                 .flatMap(binding -> binding.responses().stream()).filter(response -> response.resource() != null).count();

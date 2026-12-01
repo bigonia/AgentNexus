@@ -9,6 +9,9 @@ import java.util.HexFormat;
 public final class SceneIdentity {
     private SceneIdentity() { }
 
+    public static String pageId(String businessId, String uiKey) { return "page-" + idForFlow(businessId, uiKey).substring(3); }
+    public static String menuId(String flowKey) { return idForFlow(flowKey).substring(3); }
+
     public static String idForUi(String uiKey) {
         return "ui-" + idForFlow(uiKey).substring(3);
     }

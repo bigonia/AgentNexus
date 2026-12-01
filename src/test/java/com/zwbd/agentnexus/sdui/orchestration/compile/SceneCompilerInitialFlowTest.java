@@ -21,18 +21,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SceneCompilerInitialFlowTest {
 
     @Test
-    void longLocalSequenceReservesRoomForMonitoringAndContinuation() {
+    void localSequenceUsesAllFourBusinessSlotsBeforeContinuation() {
         var off = new FlowStep(DeviceRole.LOCAL, "feedback.rgb.off", Map.of(), Map.of(), null, Map.of());
-        var flow = Flow.of("lights", FlowEntry.external("lights", Map.of()), List.of(off, off, off));
+        var flow = Flow.of("lights", FlowEntry.external("lights", Map.of()), List.of(off, off, off, off, off));
         var definition = BusinessDefinition.of("biz", "Lights", "", DeviceSlots.LOCAL_ONLY, List.of(), List.of(flow), false);
         var triggers = TriggerCatalog.ofFrozen("biz", List.of(TriggerEntry.external("lights", "lights", Map.of())), null);
         var schema = new DeviceCapabilities(List.of(new DeviceCapabilities.Action("feedback.rgb.off", List.of(),
                 List.of("request", "binding"))), null);
         var result = SceneCompiler.compile(definition, triggers, DeviceRole.LOCAL, schema);
         assertTrue(result.ok(), result.messages().toString());
-        assertEquals(2, result.platformSteps().size());
-        assertEquals(List.of(1, 2), result.platformSteps().stream().map(step -> step.stepIndex()).toList());
-        assertEquals(2, result.scenes().get(0).bindings().get(0).responses().size());
+        assertEquals(1, result.platformSteps().size());
+        assertEquals(4, result.platformSteps().get(0).stepIndex());
+        assertEquals(4, result.scenes().get(0).bindings().get(0).responses().size());
+        assertTrue(result.scenes().get(0).bindings().get(0).reportAfter());
     }
 
     @Test
@@ -83,8 +84,8 @@ class SceneCompilerInitialFlowTest {
         assertEquals(List.of("system.volume.set", "feedback.rgb.off"), result.platformSteps().stream()
                 .map(step -> step.step().action()).toList());
         assertEquals(1, result.scenes().size());
-        assertEquals(1, result.scenes().get(0).bindings().get(0).responses().size());
-        assertEquals("business.interaction", result.scenes().get(0).bindings().get(0).responses().get(0).action());
+        assertTrue(result.scenes().get(0).bindings().get(0).responses().isEmpty());
+        assertTrue(result.scenes().get(0).bindings().get(0).reportAfter());
     }
 
     @Test
@@ -106,7 +107,7 @@ class SceneCompilerInitialFlowTest {
         assertEquals("flows[0].steps[0].action", result.problems().get(0).location());
     }
     @Test
-    void menuConfirmationRunsEveryActionOnPlatformAndPreservesFrozenBinding() {
+    void menuConfirmationSinksLocalPrefixAndReportsAfterForPlatformContinuation() {
         Flow flow = Flow.of("details", FlowEntry.device("menu", "menu.item.1"), List.of(
                 new FlowStep(DeviceRole.LOCAL, "feedback.rgb.off", Map.of(), Map.of(), null, Map.of()),
                 new FlowStep(DeviceRole.LOCAL, "ui.show", Map.of(), Map.of(), "details-page", Map.of())));
@@ -121,13 +122,19 @@ class SceneCompilerInitialFlowTest {
         SceneCompiler.Result result = SceneCompiler.compile(definition, triggers, DeviceRole.LOCAL, capabilities);
 
         assertTrue(result.ok(), result.messages().toString());
-        assertEquals(List.of("feedback.rgb.off", "ui.show"), result.platformSteps().stream()
+        // 菜单触发同样执行连续本地前缀，之后由绑定收尾上报交给平台续接。
+        assertEquals(List.of("ui.show"), result.platformSteps().stream()
                 .map(step -> step.step().action()).toList());
-        assertEquals(List.of("business.interaction"), result.scenes().get(0).bindings().get(0).responses()
-                .stream().map(response -> response.action()).toList());
+        var binding = result.scenes().get(0).bindings().get(0);
+        assertEquals(List.of("feedback.rgb.off"), binding.responses().stream()
+                .map(response -> response.action()).toList());
+        assertTrue(binding.reportAfter());
         var frozen = ScenePlanCodec.decode("menu-business", ScenePlanCodec.toMap(
                 triggers, result.scenes(), result.platformSteps(), definition.uis()));
-        assertEquals("menu.item.1", frozen.scenes().get(0).bindings().get(0).name());
+        var frozenBinding = frozen.scenes().get(0).bindings().get(0);
+        assertEquals("menu.item.1", frozenBinding.name());
+        assertEquals(binding.responses(), frozenBinding.responses());
+        assertTrue(frozenBinding.reportAfter());
     }
 
     @Test

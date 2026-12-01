@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
  * Schema 分片接收器（首字节 {@code 0x31}）。
  *
  * <p>只负责把分片交给组装器；序号的连续性与长度限制由 {@link SchemaStreamAssembler} 判定，
- * 收尾与校验发生在 {@code device.schema.end} 事件里——两者必须成对，否则半截 Schema
+ * 窗口边界与最终校验发生在平台按窗请求的推进流程里——两者必须对齐，否则半截 Schema
  * 会被误当成可信能力。</p>
  *
  * <p>没有 {@code device.schema.begin} 就到达的分片不建立隐式流，直接丢弃并记录：
