@@ -21,7 +21,12 @@ public final class V2Contexts {
     public record RequestContext(String deviceId, long generation, String requestId, JsonNode body) {}
 
     /** 终端主动上报的事件上下文。{@code name} 是实际收到的消息名，供多名称接收器区分语义。 */
-    public record EventContext(String deviceId, long generation, String name, JsonNode body) {}
+    public record EventContext(String deviceId, long generation, String name, JsonNode body,
+                               long receivedUtcMs, long receivedNanos) {
+        public EventContext(String deviceId,long generation,String name,JsonNode body) {
+            this(deviceId,generation,name,body,System.currentTimeMillis(),System.nanoTime());
+        }
+    }
 
     /** 终端上传的二进制数据上下文。 */
     public record BinaryContext(String deviceId, long generation, byte[] payload) {}

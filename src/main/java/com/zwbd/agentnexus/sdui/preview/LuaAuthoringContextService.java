@@ -43,7 +43,7 @@ public class LuaAuthoringContextService {
         context.set("api", mapper.valueToTree(List.of("ui.size() -> width,height", "ui.background(color)",
                 "ui.label(x,y,w,h,text,color,font) -> objectId; font=1/2/3 均14px，自动换行",
                 "ui.box(x,y,w,h,color,radius) -> objectId", "颜色为0xRRGGBB；所有坐标、宽高需落在屏幕内",
-                "仅 base/math/string/table；无 require/io/os/load；静态预览拒绝 ui.pulse 与 math.randomseed",
+                "Schema14终端增加 sdui.time()、sdui.on_time_tick(1000|60000,callback)、ui.set_text(objectId,text)；静态预览暂不支持时钟API，需终端验证", "仅 base/math/string/table；无 require/io/os/load；静态预览拒绝 ui.pulse 与 math.randomseed",
                 "math.random 使用固定种子20261126；整包替换时保留原模块全部页面并分别提供样例")));
         context.put("example", "--[=[SDUI_SECTION_V1\n{\"extension_api\":1,\"sections\":[{\"type\":\"custom.status\",\"title\":\"状态\",\"fields\":[{\"name\":\"message\",\"kind\":\"string\",\"required\":true,\"max_bytes\":96}]}]}\n]=]\nreturn {sections={[\"custom.status\"]=function(body) ui.background(0x09121C) ui.label(4,4,120,120,body.message,0xFFFFFF,1) return true end}}");
         if (includeSource && !current.path("moduleSha256").asText().isBlank()) {

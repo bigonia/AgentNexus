@@ -169,6 +169,9 @@ drawthings:
   default-cfg-scale: 7.0
 
 sdui:
+  time:
+    # Set only after verifying the host clock; -1 disables synchronization.
+    platform-clock-error-ms: ${SDUI_PLATFORM_CLOCK_ERROR_MS:-1}
   agent-access:
     public-base-url: ${SDUI_AGENT_PUBLIC_BASE_URL:https://sdui.wavelets.cn}
   resources:

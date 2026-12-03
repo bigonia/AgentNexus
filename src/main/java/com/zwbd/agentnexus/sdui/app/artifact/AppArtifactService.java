@@ -56,6 +56,31 @@ public class AppArtifactService {
         return Map.of("artifactId", saved.id(), "reused", false, "kind", kind, "size", bytes.length, "hash", hash);
     }
 
+    public Map<String, Object> uploadFile(String userId, String kind, String mime, java.nio.file.Path source) {
+        requireKindMime(kind, mime);
+        try {
+            long size = java.nio.file.Files.size(source);
+            if (size == 0) throw new OperationFailure("invalid_artifact", 400, "产物文件不能为空", null);
+            String hash = filesHash(source);
+            files.write(hash, source);
+            return register(userId, kind, mime, size, hash);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("产物文件不可用", e);
+        }
+    }
+
+    public static String filesHash(java.nio.file.Path source) throws java.io.IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (var input = java.nio.file.Files.newInputStream(source)) {
+                byte[] buffer = new byte[64 * 1024];
+                int length;
+                while ((length = input.read(buffer)) != -1) digest.update(buffer, 0, length);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+
     /** 读取产物字节（归属校验）。 */
     public byte[] content(String userId, String artifactId) {
         var artifact = store.get(userId, artifactId);

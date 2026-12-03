@@ -35,7 +35,10 @@ public enum BinaryDataType {
     SCHEMA_CHUNK(0x31),
 
     /** SD resource block (platform to terminal only). */
-    SD_RESOURCE_BLOCK(0x41);
+    SD_RESOURCE_BLOCK(0x41),
+
+    /** Device resource reads, terminal to platform. */
+    SD_RESOURCE_READ_BLOCK(0x42);
 
     private final int code;
 
@@ -49,7 +52,7 @@ public enum BinaryDataType {
 
     /** Whether this binary type is valid from the terminal to the platform. */
     public boolean isTerminalUplink() {
-        return this == AUDIO_UPLINK || this == SCHEMA_CHUNK;
+        return this == AUDIO_UPLINK || this == SCHEMA_CHUNK || this == SD_RESOURCE_READ_BLOCK;
     }
 
     /** 首字节取值，便于日志与断言。 */

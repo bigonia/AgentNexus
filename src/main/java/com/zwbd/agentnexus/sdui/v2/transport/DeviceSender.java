@@ -93,7 +93,15 @@ public class DeviceSender {
         return sendText(deviceId, json, null);
     }
 
+    public boolean sendControl(String deviceId, JsonNode envelope, long expectedGeneration, Runnable beforeWrite) {
+        return sendText(deviceId, codec.toJson(envelope), expectedGeneration, beforeWrite);
+    }
+
     private boolean sendText(String deviceId, String json, Long expectedGeneration) {
+        return sendText(deviceId,json,expectedGeneration,()->{});
+    }
+
+    private boolean sendText(String deviceId, String json, Long expectedGeneration, Runnable beforeWrite) {
         int messageBytes = json == null ? 0 : json.getBytes(StandardCharsets.UTF_8).length;
         if (messageBytes > properties.getMaxMessageBytes()) {
             log.warn("Text 消息超过 WebSocket 上限，拒绝发送: device={}, bytes={}, limit={}",
@@ -121,6 +129,7 @@ public class DeviceSender {
                     || (expectedGeneration != null && !connections.isCurrent(deviceId, expectedGeneration))) {
                 return false;
             }
+            beforeWrite.run();
             return writeText(selected, json);
         } finally {
             if (selected.outboundLock().isHeldByCurrentThread()) {

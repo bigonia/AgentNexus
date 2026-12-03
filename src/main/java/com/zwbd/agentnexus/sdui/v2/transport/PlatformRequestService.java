@@ -173,6 +173,12 @@ public class PlatformRequestService {
             throw new IllegalArgumentException("RGB mode 必须为 solid/blink/breathe/rainbow/chase");
         }
 
+        if (name.startsWith("audio.capture.")) {
+            var captureBody=new java.util.LinkedHashMap<String,Object>();
+            if(body instanceof Map<?,?> values) values.forEach((key,value)->captureBody.put(String.valueOf(key),value));
+            captureBody.putIfAbsent("mode","stream");
+            body=captureBody;
+        }
         if (localPages != null) body = localPages.guardBody(deviceId, name, body);
         String requestId = newRequestId();
         long generation = connections.currentGeneration(deviceId);
@@ -223,7 +229,9 @@ public class PlatformRequestService {
         public long connectionGeneration() { return generation; }
         public CompletableFuture<Outcome> result() { return exposedResult; }
 
-        public boolean dispatch() {
+        public boolean dispatch() { return dispatch(()->{}); }
+
+        public boolean dispatch(Runnable beforeWrite) {
             if (envelope == null || result.isDone()) return false;
             if (!dispatched.compareAndSet(false, true)) throw new IllegalStateException("request already dispatched");
             String requestKey = key(deviceId, requestId);
@@ -239,8 +247,8 @@ public class PlatformRequestService {
             }
             pendingRequests.register(deviceId, requestId, name, timeoutMs);
             boolean sent = rgbControl != null && name.startsWith("feedback.rgb.")
-                    ? rgbControl.send(deviceId, () -> sender.sendControl(deviceId, envelope, generation))
-                    : sender.sendControl(deviceId, envelope, generation);
+                    ? rgbControl.send(deviceId, () -> sender.sendControl(deviceId, envelope, generation, beforeWrite))
+                    : sender.sendControl(deviceId, envelope, generation, beforeWrite);
             if (!sent) {
                 pendingRequests.complete(deviceId, requestId, false, ProtocolErrors.QUEUE_FULL);
                 settle(requestKey, Outcome.failure(ProtocolErrors.QUEUE_FULL));

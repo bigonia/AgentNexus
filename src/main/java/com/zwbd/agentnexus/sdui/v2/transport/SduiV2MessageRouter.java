@@ -89,6 +89,10 @@ public class SduiV2MessageRouter {
     // ── 文本帧 ──────────────────────────────────────────────────────────────
 
     public void onText(String deviceId, long generation, String json) {
+        onText(deviceId,generation,json,System.currentTimeMillis(),System.nanoTime());
+    }
+
+    public void onText(String deviceId, long generation, String json, long receivedUtcMs, long receivedNanos) {
         if (!sender.isCurrentGeneration(deviceId, generation)) {
             log.debug("忽略旧连接控制报文: device={}, generation={}", deviceId, generation);
             return;
@@ -118,7 +122,7 @@ public class SduiV2MessageRouter {
             return;
         }
         if (envelope instanceof Envelope.Event event) {
-            handleEvent(deviceId, generation, event);
+            handleEvent(deviceId, generation, event, receivedUtcMs, receivedNanos);
         }
     }
 
@@ -143,7 +147,7 @@ public class SduiV2MessageRouter {
         }
     }
 
-    private void handleEvent(String deviceId, long generation, Envelope.Event event) {
+    private void handleEvent(String deviceId, long generation, Envelope.Event event, long receivedUtcMs, long receivedNanos) {
         V2Contexts.EventSink sink = eventSinks.get(event.name());
         if (sink == null) {
             log.debug("没有接收器，事件被忽略: device={}, name={}", deviceId, event.name());
@@ -152,7 +156,7 @@ public class SduiV2MessageRouter {
         try {
             // platform.interaction 会驱动工作流运行、读部署记录并写运行记录，全部是租户表
             tenantContext.runWith(deviceId, () ->
-                    sink.onEvent(new V2Contexts.EventContext(deviceId, generation, event.name(), event.body())));
+                    sink.onEvent(new V2Contexts.EventContext(deviceId, generation, event.name(), event.body(), receivedUtcMs, receivedNanos)));
         } catch (ProtocolException e) {
             log.warn("事件处理失败: device={}, name={}, error={}", deviceId, event.name(), e.code());
         } catch (RuntimeException e) {

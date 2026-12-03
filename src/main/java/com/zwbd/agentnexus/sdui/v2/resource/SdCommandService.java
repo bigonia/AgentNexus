@@ -171,7 +171,7 @@ public class SdCommandService {
         // The negotiated action and its correlated event are the capability source.
         // Family-level helpers over-gate independent operations (for example image show
         // when display status has not been delivered by the terminal yet).
-        return V2Names.AUDIO_PLAYBACK_STATUS.equals(command) || command.startsWith("display.lua.") || V2Names.DISPLAY_IMAGE_STATUS.equals(command) || V2Names.DISPLAY_INFO_GET.equals(command) || command.startsWith("resource.") || command.startsWith("storage.status.")
+        return command.startsWith("audio.recording.") || command.startsWith("time.") || command.startsWith("feedback.rgb.sync.") || V2Names.AUDIO_PLAYBACK_STATUS.equals(command) || command.startsWith("display.lua.") || V2Names.DISPLAY_IMAGE_STATUS.equals(command) || V2Names.DISPLAY_INFO_GET.equals(command) || command.startsWith("resource.") || command.startsWith("storage.status.")
                 || command.startsWith("display.resource.") || command.startsWith("audio.resource.");
     }
 

@@ -28,6 +28,10 @@ public class AudioLifecycleEventSink implements V2Contexts.EventSink {
         this.uplinkConsumer = uplinkConsumer;
     }
 
+    private com.zwbd.agentnexus.sdui.v2.local.LocalRecordingService localRecordings;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setLocalRecordings(@org.springframework.context.annotation.Lazy com.zwbd.agentnexus.sdui.v2.local.LocalRecordingService service) { this.localRecordings=service; }
+
     @Override
     public List<String> names() {
         return List.of(V2Names.AUDIO_CAPTURE_STARTED, V2Names.AUDIO_CAPTURE_STOPPED);
@@ -36,7 +40,12 @@ public class AudioLifecycleEventSink implements V2Contexts.EventSink {
     @Override
     public void onEvent(V2Contexts.EventContext context) {
         String deviceId = context.deviceId();
+        if (context.body() != null && "local".equals(context.body().path("mode").asText())) {
+            localRecordings.captureEvent(context);
+            return;
+        }
 
+        if (context.body()==null||!"stream".equals(context.body().path("mode").asText())) return;
         if (V2Names.AUDIO_CAPTURE_STARTED.equals(context.name())) {
             var startResult = audioStreamService.start(deviceId, AudioStreamService.Direction.UPLINK);
             if (!startResult.ok()) {

@@ -31,7 +31,9 @@ public record ResponseStep(String action, Map<String, Object> params) {
     public static final int MAX_PER_BINDING = 4;
 
     public ResponseStep {
-        params = params == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(params));
+        var values = new LinkedHashMap<String,Object>(params == null ? Map.of() : params);
+        if (action != null && action.startsWith("audio.capture.")) values.putIfAbsent("mode","stream");
+        params = Map.copyOf(values);
     }
 
     public static ResponseStep of(String action) {

@@ -62,6 +62,7 @@ public class SduiV2WebSocketHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
+        long receivedUtcMs=System.currentTimeMillis(), receivedNanos=System.nanoTime();
         String deviceId = connections.deviceIdOfSession(session.getId());
         if (deviceId == null) {
             log.debug("未绑定设备的连接发送文本帧，已忽略: session={}", session.getId());
@@ -71,7 +72,7 @@ public class SduiV2WebSocketHandler extends TextWebSocketHandler {
         if (generation == null) {
             return;
         }
-        router.onText(deviceId, generation, message.getPayload());
+        router.onText(deviceId, generation, message.getPayload(), receivedUtcMs, receivedNanos);
     }
 
     @Override

@@ -35,6 +35,23 @@ public class AppArtifactFiles {
         }
     }
 
+    /** Copies with a bounded buffer; long recordings never become one in-memory byte array. */
+    public void write(String hash, Path source) {
+        Path target = path(hash);
+        if (Files.exists(target)) return;
+        Path pending = null;
+        try {
+            Files.createDirectories(target.getParent());
+            pending = Files.createTempFile(target.getParent(), "artifact-", ".pending");
+            Files.copy(source, pending, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.move(pending, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            throw new IllegalStateException("产物文件写入失败", e);
+        } finally {
+            if (pending != null) try { Files.deleteIfExists(pending); } catch (IOException ignored) { }
+        }
+    }
+
     public byte[] read(String hash) {
         try {
             return Files.readAllBytes(path(hash));
